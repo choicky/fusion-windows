@@ -549,6 +549,8 @@ if(BUILD_TESTING)
     target_link_libraries(tsf_context_registry PRIVATE MockBackend ole32 uuid)
     add_test(NAME tsf_context_registry_churn COMMAND tsf_context_registry churn)
     add_test(NAME tsf_context_registry_dead COMMAND tsf_context_registry dead)
+    add_test(NAME tsf_context_registry_async_eviction COMMAND tsf_context_registry async_eviction)
+    add_test(NAME tsf_context_registry_eviction_blocked COMMAND tsf_context_registry eviction_blocked)
   endif()
   # The candidate popup itself, on Windows: a stored layout value proves nothing about the
   # window, so this creates the real popup (the same window class, layout and paint path

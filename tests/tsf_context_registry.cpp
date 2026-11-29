@@ -2,7 +2,10 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <set>
+#include <string>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -133,6 +136,14 @@ public:
   STDMETHODIMP GetGlobalCompartment(ITfCompartmentMgr **) override { return E_NOTIMPL; }
 };
 
+class Composition final : public TestCom<ITfComposition> {
+public:
+  STDMETHODIMP GetRange(ITfRange **) override { return E_NOTIMPL; }
+  STDMETHODIMP ShiftStart(TfEditCookie, ITfRange *) override { return E_NOTIMPL; }
+  STDMETHODIMP ShiftEnd(TfEditCookie, ITfRange *) override { return E_NOTIMPL; }
+  STDMETHODIMP EndComposition(TfEditCookie) override { return E_NOTIMPL; }
+};
+
 struct Field {
   Document document;
   Context context{document};
@@ -251,6 +262,72 @@ void churn() {
   }
 }
 
+void async_eviction() {
+  Fixture fixture;
+  auto &old = fixture.field();
+  auto &entry = fixture.resolve(old);
+  entry.async_in_flight = true;
+  entry.layout_reprobe_pending = true;
+  const auto generation = entry.generation;
+  const auto cid = entry.semantic.context_id();
+  const auto held = fixture.registry.hold_entry(&entry);
+  require(held && fixture.registry.find_entry_alive(held.get(), generation) == held.get(),
+          "the session could not resolve its live entry");
+  for (int i = 0; i < 9; ++i)
+    fixture.resolve(fixture.field());
+
+  require(!fixture.registry.find_entry(&old.context), "async flags prevented LRU eviction");
+  require(!fixture.registry.find_entry_alive(held.get(), generation),
+          "a late session can still resolve the evicted entry");
+  require(fixture.reasons == std::vector<std::string_view>{"lru"}, "expected one LRU eviction");
+  require(fixture.backend.calls == std::vector<std::pair<std::uint64_t, char>>{{cid, 'r'}, {cid, 'u'}},
+          "LRU victim was not reset then unbound");
+}
+
+void eviction_blocked() {
+  constexpr char log[] = "tsf-context-registry-blocked.log";
+  require(SetEnvironmentVariableA("FUSION_TSF_LOG", log) &&
+              SetEnvironmentVariableA("FUSION_TSF_DIAGNOSTICS", "1"),
+          "could not configure diagnostics");
+  Composition composition;
+  Fixture fixture;
+  auto &queued = fixture.resolve(fixture.field());
+  const auto queued_key = fixture.key(queued, true);
+  require(queued_key.frontend.size() == 1, "missing frontend callback");
+  queued.semantic.enqueue_state(queued_key.frontend.front().key, "n");
+  require(queued.semantic.pending().size() == 1, "fixture failed to queue frontend work");
+
+  auto &recorded = fixture.resolve(fixture.field());
+  require(fixture.key(recorded, true).frontend.size() == 1 &&
+              recorded.semantic.core().records().size() == 1,
+          "fixture failed to retain an owned key");
+
+  auto &cleanup = fixture.resolve(fixture.field());
+  cleanup.cleanup.retain(cleanup.generation, &composition);
+  require(cleanup.cleanup.pending(), "fixture failed to retain cleanup intent");
+
+  for (int i = 0; i < 6; ++i) {
+    auto &entry = fixture.resolve(fixture.field());
+    composition.AddRef();
+    entry.composition = &composition;
+  }
+
+  // Leave the last composition focused and admit a background context. The focused entry
+  // must not be included in the composition count, even though it also blocks eviction.
+  auto &incoming = fixture.field();
+  require(fixture.registry.resolve(&incoming.context, &fixture.thread, &fixture.backend,
+                                   fixture.teardown),
+          "dirty entries prevented creation below the hard limit");
+  require(fixture.registry.size() == 10 && fixture.reasons.empty() &&
+              fixture.backend.calls.empty(),
+          "an entry with real work or a live composition was evicted");
+  std::ifstream input(log);
+  const std::string contents((std::istreambuf_iterator<char>(input)), {});
+  require(contents.find("ENTRY_EVICT_BLOCKED reason=no-clean entries=9 records=2 audit=1 "
+                        "pending=1 composition=5 cleanup=1") != std::string::npos,
+          "blocked diagnostic did not report the per-condition non-focused counts");
+}
+
 void dead() {
   Fixture fixture;
   auto &old = fixture.field();
@@ -278,6 +355,10 @@ int main(int argc, char **argv) {
       churn();
     else if (std::string_view(argv[1]) == "dead")
       dead();
+    else if (std::string_view(argv[1]) == "async_eviction")
+      async_eviction();
+    else if (std::string_view(argv[1]) == "eviction_blocked")
+      eviction_blocked();
     else
       require(false, "unknown mode");
     return 0;

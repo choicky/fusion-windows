@@ -44,11 +44,31 @@ bool detached(const ContextEntry &entry) {
   }
 }
 
-bool clean_for_eviction(ContextEntry &entry) {
+struct EvictionBlockers {
+  std::size_t records = 0;
+  std::size_t audit = 0;
+  std::size_t pending = 0;
+  std::size_t composition = 0;
+  std::size_t cleanup = 0;
+};
+
+bool clean_for_eviction(ContextEntry &entry, EvictionBlockers &blockers) {
   const auto summary =
       summarize_teardown(entry.semantic.core().records(), entry.semantic.pending().size());
-  return summary.records == 0 && !summary.needs_audit() && !entry.cleanup.pending() &&
-         entry.composition == nullptr && !entry.async_in_flight && !entry.layout_reprobe_pending;
+  const bool records = summary.records != 0;
+  const bool audit = summary.needs_audit();
+  const bool pending = summary.queued != 0;
+  const bool composition = entry.composition != nullptr;
+  const bool cleanup = entry.cleanup.pending();
+  blockers.records += records;
+  blockers.audit += audit;
+  blockers.pending += pending;
+  blockers.composition += composition;
+  blockers.cleanup += cleanup;
+  // AsyncPumpSession and LayoutReprobeSession use find_entry_alive(entry, generation).
+  // A late grant is a no-op after teardown, as it is on pop and deactivate. A blurred
+  // Firefox field may never grant the session and leave its in-flight flag set indefinitely.
+  return !records && !audit && !pending && !composition && !cleanup;
 }
 
 } // namespace
@@ -196,12 +216,17 @@ void ContextRegistry::evict_lru(ITfContext *top, bool incoming_focused,
       kRecentContextLimit + (focused ? 1 : 0) - (incoming_focused ? 0 : 1);
   while (entries_.size() > retained_limit) {
     ContextEntry *oldest = nullptr;
+    EvictionBlockers blockers;
     for (auto &entry : entries_)
-      if (entry.get() != focused && clean_for_eviction(*entry) &&
+      if (entry.get() != focused && clean_for_eviction(*entry, blockers) &&
           (!oldest || entry->last_use_ < oldest->last_use_))
         oldest = entry.get();
     if (!oldest) {
-      diag::diagf("ENTRY_EVICT_BLOCKED", "reason=no-clean entries=%zu", entries_.size());
+      diag::diagf("ENTRY_EVICT_BLOCKED",
+                  "reason=no-clean entries=%zu records=%zu audit=%zu pending=%zu composition=%zu "
+                  "cleanup=%zu",
+                  entries_.size(), blockers.records, blockers.audit, blockers.pending,
+                  blockers.composition, blockers.cleanup);
       return;
     }
     evict(*oldest, "lru", teardown);
