@@ -14,8 +14,7 @@
 // context teardown fences what can be fenced and emits one audit record for
 // whatever remained unresolved.
 
-#include "mock_backend.hpp"
-#include "tsf/candidate_view.hpp"
+#include "tsf/context_registry.hpp"
 #include "tsf/com_ptr.hpp"
 #include "tsf/display_attribute.hpp"
 #include "tsf/lifecycle.hpp"
@@ -31,100 +30,14 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <vector>
 
 namespace fusion::tsf {
-#ifdef FUSION_WITH_FCITX5
-using ServiceBackend = fusion::Backend;
-#else
-using ServiceBackend = fusion::test::MockBackend;
-#endif
-
-enum class InputScopeClass { Unknown, Ordinary, Sensitive };
-
-struct ContextEntry {
-  ~ContextEntry() {
-    release_layout_sink(); // before the context reference goes: it is what to unadvise
-    if (composition) {
-      composition->Release();
-    }
-    if (context) {
-      context->Release();
-    }
-    if (document_mgr) {
-      document_mgr->Release();
-    }
-  }
-  ITfDocumentMgr *document_mgr = nullptr; // ref-held; null for detached contexts
-  ComRef<IUnknown> identity;
-  ITfContext *context = nullptr; // ref-held identity key
-  std::uint64_t generation = 1;  // bumped when the entry is destroyed
-  ITfComposition *composition = nullptr;
-  SemanticController semantic;
-  CleanupIntent cleanup;
-  ComRef<IUnknown> cleanup_identity;
-  SelfEnd self_end;
-  bool async_in_flight = false;
-  // The current selection's TSF InputScope classification. Sensitive scopes
-  // are never sent to Fcitx; unknown metadata preserves ordinary-field
-  // behavior but is recorded as unknown.
-  InputScopeClass input_scope = InputScopeClass::Unknown;
-  // Last link identity observed for this context, purely for diagnostics: a
-  // change means a disconnect, reconnect or incarnation/connection move.
-  LinkStatus observed_link{};
-  bool link_observed = false;
-
-  ContextEntry(std::uint64_t context_id, std::size_t capacity, ServiceBackend &backend,
-               ITfDocumentMgr *dim, ITfContext *pic);
-
-  // R46: drop this context's ITfTextLayoutSink registration. TSF holds the sink's only
-  // reference, so unadvising is also what releases it; a cookie of 0 means there is nothing
-  // to unadvise and the call does nothing.
-  void release_layout_sink();
-
-  // Stage 5 candidate presentation. Real frontend only: the view is created
-  // lazily when a non-empty page must be shown and hidden on an empty page or a
-  // fenced projection. candidate_anchor remembers the last caret position the
-  // read-only probe resolved, so paging keeps the popup glued to the text.
-  std::unique_ptr<CandidateView> candidates;
-  POINT candidate_anchor{};
-  bool candidate_anchor_valid = false;
-  // R46: the anchor of the last probe that resolved one in this context. A text store that
-  // answers TS_E_NOLAYOUT for the range it was asked about has not laid the text out yet;
-  // the page then stays where this context's text last had a place instead of disappearing
-  // for the rest of the word. Kept across compositions on purpose: R46 also fires on the
-  // first key, when this context has no composition range to ask.
-  POINT candidate_anchor_last{};
-  bool candidate_anchor_last_valid = false;
-  // R49: the application window the candidate popup is owned by, decided per entry — the
-  // context's view window (ITfContextView::GetWnd) or, when no view reports one, the thread
-  // focus. `candidate_owner_from_view` records which, for the one diagnostic line per show.
-  HWND candidate_owner = nullptr;
-  bool candidate_owner_from_view = false;
-  // R46: the layout-change sink advised on this context, so a layout that arrives after a
-  // TS_E_NOLAYOUT probe re-places the page that is already on screen. Cookie only.
-  DWORD layout_sink_cookie = 0;
-  // R46: one re-probe is enough for one layout. Set when a notification asks for the async
-  // session, cleared when that session runs, so a burst of notifications cannot stack a
-  // session per notification behind the same popup.
-  bool layout_reprobe_pending = false;
-  // R46: a page exists but had no anchor to be placed at, so it is off screen waiting for a
-  // layout change to supply one. Without the flag that page could never be re-placed: the
-  // notification path only looked at a *visible* popup, and this one has nothing on screen.
-  // Cleared by any show, any hide (every product-path hide goes through
-  // `TextService::hide_candidate_page`), an empty page, and the teardown of the layout
-  // relationship — so a page hidden because focus moved is never waiting for a layout.
-  bool candidate_page_deferred = false;
-};
-
 class TextService final : public ITfTextInputProcessor,
                           public ITfKeyEventSink,
                           public ITfThreadMgrEventSink,
                           public ITfCompositionSink,
                           public ITfDisplayAttributeProvider {
 public:
-  static constexpr std::size_t kLedgerCapacity = 64; // development bound
-
   TextService();
   ~TextService();
 
@@ -299,10 +212,6 @@ private:
   // explicit terminals, unbind the Host context and fence late results by
   // bumping the entry generation. Never resolves P0-A/P0-B responsibility.
   void reconcile_context_teardown(ContextEntry &entry, const char *reason);
-  // Authoritative document-manager lookup for an entry whose document manager was
-  // not recorded at creation (the context was not the focused top context then).
-  bool context_reports_document(ContextEntry &entry, ITfDocumentMgr *pdim);
-
   std::atomic<ULONG> ref_count_{1};
   ComRef<ITfThreadMgr> thread_mgr_;
   TfClientId client_id_ = TF_CLIENTID_NULL;
@@ -323,7 +232,7 @@ private:
 #else
   fusion::test::MockBackend backend_;
 #endif
-  std::vector<std::shared_ptr<ContextEntry>> entries_;
+  ContextRegistry registry_;
   // U6: document managers whose window has already been given the open default. An
   // entry is released when TSF reports that document manager destroyed, so a reused
   // identity counts as new; the set is cleared on Deactivate and bounded without
@@ -338,8 +247,6 @@ private:
   // never left alive with a pointer to a released one (DestroyWindow also drops its posted
   // messages). 0 while no deferred work has ever been armed on this activation.
   HWND deferred_reset_window_ = nullptr;
-  std::uint64_t next_context_id_ = 1;
-  std::uint64_t next_generation_ = 1;
   bool handling_key_ = false; // reentrancy guard (D072 §7.5)
   // Diagnostics only: how many context teardowns had to record unresolved
   // responsibility. Not a ledger and not an admission policy.

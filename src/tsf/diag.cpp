@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -123,5 +124,14 @@ void event(const char *name, const char *details) {
 void info(const char *name, const char *details) { event(name, details); }
 
 void warn(const char *name, const char *details) { event(name, details); }
+
+void detail::diagf(const char *name, const char *fmt, ...) {
+  char buffer[512];
+  va_list args;
+  va_start(args, fmt);
+  std::vsnprintf(buffer, sizeof(buffer), fmt, args);
+  va_end(args);
+  diag::event(name, buffer);
+}
 
 } // namespace fusion::tsf::diag

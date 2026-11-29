@@ -72,6 +72,7 @@ if(WIN32 AND MSVC)
     src/tsf/candidate_view.cpp
     src/tsf/display_attribute.cpp
     src/tsf/service.cpp
+    src/tsf/context_registry.cpp
     src/tsf/register.cpp
     src/tsf/dll.cpp
     src/tsf/fusiontsf.def)

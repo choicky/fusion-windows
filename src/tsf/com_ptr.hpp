@@ -50,4 +50,17 @@ private:
   T *ptr_ = nullptr;
 };
 
+namespace detail {
+
+// QI helper: wraps the new reference (QI addref'd) in a ComRef.
+template <typename T> ComRef<T> qi(IUnknown *object, const IID &iid) {
+  T *raw = nullptr;
+  if (object == nullptr || FAILED(object->QueryInterface(iid, reinterpret_cast<void **>(&raw)))) {
+    return ComRef<T>();
+  }
+  return ComRef<T>(raw);
+}
+
+} // namespace detail
+
 } // namespace fusion::tsf

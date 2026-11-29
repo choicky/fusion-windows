@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <cinttypes>
-#include <cstdarg>
 #include <cstdio>
 #include <cwchar>
 #include <optional>
@@ -36,14 +35,8 @@ constexpr GUID kGuidPropInputScope{
 // window classes, so a TIP unload cannot leave a class pointing at unloaded code.
 constexpr const wchar_t kDeferredResetClassName[] = L"FusionTsfDeferredReset";
 
-// QI helper: wraps the new reference (QI addref'd) in a ComRef.
-template <typename T> ComRef<T> qi(IUnknown *object, const IID &iid) {
-  T *raw = nullptr;
-  if (object == nullptr || FAILED(object->QueryInterface(iid, reinterpret_cast<void **>(&raw)))) {
-    return ComRef<T>();
-  }
-  return ComRef<T>(raw);
-}
+using detail::qi;
+using diag::detail::diagf;
 
 bool move_caret(ITfContext *context, ITfRange *range, TfEditCookie ec) {
   ComRef<ITfRange> caret;
@@ -55,15 +48,6 @@ bool move_caret(ITfContext *context, ITfRange *range, TfEditCookie ec) {
   selection.style.ase = TF_AE_NONE;
   selection.style.fInterimChar = FALSE;
   return SUCCEEDED(context->SetSelection(ec, 1, &selection));
-}
-
-void diagf(const char *name, const char *fmt, ...) {
-  char buffer[512];
-  va_list args;
-  va_start(args, fmt);
-  std::vsnprintf(buffer, sizeof(buffer), fmt, args);
-  va_end(args);
-  diag::event(name, buffer);
 }
 
 std::wstring widen(const std::string &text) {
@@ -920,22 +904,6 @@ private:
 } // namespace
 
 // ---------------------------------------------------------------------------
-// ContextEntry
-// ---------------------------------------------------------------------------
-
-ContextEntry::ContextEntry(std::uint64_t context_id, std::size_t capacity, ServiceBackend &backend,
-                           ITfDocumentMgr *dim, ITfContext *pic)
-    : document_mgr(dim), context(pic), semantic(context_id, capacity + 1, backend, 1) {
-  if (document_mgr) {
-    document_mgr->AddRef();
-  }
-  if (context) {
-    context->AddRef();
-    context->QueryInterface(IID_IUnknown, reinterpret_cast<void **>(identity.out()));
-  }
-}
-
-// ---------------------------------------------------------------------------
 // TextService — IUnknown
 // ---------------------------------------------------------------------------
 
@@ -1063,7 +1031,7 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
 
 STDMETHODIMP TextService::Deactivate() {
   diagf("DEACTIVATE", "tid=%lu entries=%zu", static_cast<unsigned long>(client_id_),
-        entries_.size());
+        registry_.size());
   // U6: the next activation starts a new tracking set (the previous window pointers
   // are no longer meaningful).
   open_declarations_.clear();
@@ -1085,8 +1053,10 @@ STDMETHODIMP TextService::Deactivate() {
   // delivered. Every entry still holding an armed reset is flushed here, on the thread that
   // armed it, outside an edit session; the teardown door below is the backstop for entries
   // destroyed after this point.
-  for (auto &entry : entries_)
-    flush_backend_reset(*entry, ResetSource::Deactivate);
+  registry_.visit([&](ContextEntry &entry) {
+    flush_backend_reset(entry, ResetSource::Deactivate);
+    return false;
+  });
   close_deferred_reset_window();
   if (lifecycle_obligation(LifecycleEvent::Deactivate).end_context)
     destroy_all_entries("deactivate");
@@ -1101,10 +1071,8 @@ STDMETHODIMP TextService::Deactivate() {
 }
 
 void TextService::destroy_all_entries(const char *reason) {
-  for (auto &entry : entries_) {
-    reconcile_context_teardown(*entry, reason);
-  }
-  entries_.clear();
+  registry_.clear(reason,
+                  [this](ContextEntry &entry, const char *why) { reconcile_context_teardown(entry, why); });
 }
 
 void TextService::reconcile_context_teardown(ContextEntry &entry, const char *reason) {
@@ -1144,19 +1112,6 @@ void TextService::reconcile_context_teardown(ContextEntry &entry, const char *re
   }
 }
 
-bool TextService::context_reports_document(ContextEntry &entry, ITfDocumentMgr *pdim) {
-  // An entry created while its context was not the focused document's top context
-  // has no recorded document manager; ask the live context instead so document
-  // destruction cannot leave a semantically live Fusion context (and its Host
-  // binding) behind. A failed or foreign lookup keeps the previous behaviour.
-  if (pdim == nullptr || entry.context == nullptr)
-    return false;
-  ComRef<ITfDocumentMgr> document;
-  if (FAILED(entry.context->GetDocumentMgr(document.out())) || !document)
-    return false;
-  return document.get() == pdim;
-}
-
 // ---------------------------------------------------------------------------
 // TextService — ITfKeyEventSink
 // ---------------------------------------------------------------------------
@@ -1169,11 +1124,13 @@ STDMETHODIMP TextService::OnSetFocus(BOOL fForeground) {
   // record intact so a later dispatch can re-present it.
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::ThreadForeground);
   if (!fForeground) {
-    for (auto &entry : entries_)
-      hide_candidate_page(*entry);
+    registry_.visit([&](ContextEntry &entry) {
+      hide_candidate_page(entry);
+      return false;
+    });
   }
   diagf("FOCUS_FOREGROUND", "fg=%d entries=%zu end_context=%d", fForeground ? 1 : 0,
-        entries_.size(), obligation.end_context ? 1 : 0);
+        registry_.size(), obligation.end_context ? 1 : 0);
   return S_OK;
 }
 
@@ -1493,7 +1450,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
 STDMETHODIMP TextService::OnInitDocumentMgr(ITfDocumentMgr *pdim) {
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::DocumentCreated);
   diagf("DOCMGR_INIT", "dim=%p entries=%zu end_context=%d", static_cast<void *>(pdim),
-        entries_.size(), obligation.end_context ? 1 : 0);
+        registry_.size(), obligation.end_context ? 1 : 0);
   return S_OK;
 }
 
@@ -1504,23 +1461,10 @@ STDMETHODIMP TextService::OnUninitDocumentMgr(ITfDocumentMgr *pdim) {
   // window that reuses the same pointer value; keeping it would make that window look
   // already-declared.
   open_declarations_.forget(pdim);
-  std::size_t reclaimed = 0;
-  for (auto it = entries_.begin(); it != entries_.end();) {
-    ContextEntry &entry = **it;
-    const bool recorded = entry.document_mgr != nullptr && entry.document_mgr == pdim;
-    const bool reported = !recorded && context_reports_document(entry, pdim);
-    if (obligation.end_context && (recorded || reported)) {
-      diagf("ENTRY_DESTROY", "cid=%" PRIu64 " via=%s", entry.semantic.context_id(),
-            reported ? "context-document" : "recorded-document");
-      reconcile_context_teardown(entry, reported ? "docmgr-reported" : "docmgr");
-      it = entries_.erase(it);
-      ++reclaimed;
-    } else {
-      ++it;
-    }
-  }
+  const auto reclaimed = registry_.erase_document(pdim, obligation.end_context,
+      [this](ContextEntry &item, const char *reason) { reconcile_context_teardown(item, reason); });
   diagf("DOCMGR_UNINIT", "dim=%p reclaimed=%zu entries=%zu", static_cast<void *>(pdim), reclaimed,
-        entries_.size());
+        registry_.size());
   return S_OK;
 }
 
@@ -1531,17 +1475,11 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *pdimFocus, ITfDocumentMgr *
   // each document manager at that moment, which is the evidence the OPEN
   // continuity sub-boundary needs.
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::FocusChanged);
-  std::size_t in_focus = 0;
-  std::size_t in_previous = 0;
-  for (const auto &entry : entries_) {
-    if (pdimFocus != nullptr && entry->document_mgr == pdimFocus)
-      ++in_focus;
-    if (pdimPrevFocus != nullptr && entry->document_mgr == pdimPrevFocus)
-      ++in_previous;
-  }
+  const auto in_focus = registry_.count_recorded(pdimFocus);
+  const auto in_previous = registry_.count_recorded(pdimPrevFocus);
   diagf("FOCUS_CHANGED",
         "dim=%p prev=%p entries=%zu in_focus=%zu in_previous=%zu end_context=%d reset_epoch=0",
-        static_cast<void *>(pdimFocus), static_cast<void *>(pdimPrevFocus), entries_.size(),
+        static_cast<void *>(pdimFocus), static_cast<void *>(pdimPrevFocus), registry_.size(),
         in_focus, in_previous, obligation.end_context ? 1 : 0);
   // U6: a document manager this service has not seen is a new application window.
   // Declaring the open default here (and never from a key path) means a new window
@@ -1568,24 +1506,20 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *pdimFocus, ITfDocumentMgr *
   // incarnation advance, no projection or semantic-state discard. When focus
   // returns, the next admitted dispatch re-presents through sync_candidate_view.
   if (pdimPrevFocus != nullptr && pdimPrevFocus != pdimFocus) {
-    for (auto &entry : entries_) {
-      const bool was_in_previous =
-          entry->document_mgr == pdimPrevFocus || context_reports_document(*entry, pdimPrevFocus);
-      if (was_in_previous) {
-        hide_candidate_page(*entry);
-        // R51: a separate, narrower obligation than the page above, and not what it looks
-        // like. Focus leaving the document is not the application ending this input: the
-        // composition may well live on behind the lost focus, and then nothing was armed, so
-        // this call issues no reset, logs nothing and changes nothing. What it does run is only
-        // the intent `note_composition_terminated()` already armed — `flush_backend_reset`
-        // answers that flag and clears it, so this door is here to keep an armed intent from
-        // outliving the typing that made it. It runs directly, rather than being posted,
-        // because this callback carries no edit cookie and is already on the thread the reset
-        // belongs to; when it gets there first, the wake-up it beat drains to an empty intent
-        // and the reset still happens exactly once.
-        flush_backend_reset(*entry, ResetSource::FocusOut);
-      }
-    }
+    registry_.visit_document(pdimPrevFocus, [&](ContextEntry &entry) {
+      hide_candidate_page(entry);
+      // R51: a separate, narrower obligation than the page above, and not what it looks
+      // like. Focus leaving the document is not the application ending this input: the
+      // composition may well live on behind the lost focus, and then nothing was armed, so
+      // this call issues no reset, logs nothing and changes nothing. What it does run is only
+      // the intent `note_composition_terminated()` already armed — `flush_backend_reset`
+      // answers that flag and clears it, so this door is here to keep an armed intent from
+      // outliving the typing that made it. It runs directly, rather than being posted,
+      // because this callback carries no edit cookie and is already on the thread the reset
+      // belongs to; when it gets there first, the wake-up it beat drains to an empty intent
+      // and the reset still happens exactly once.
+      flush_backend_reset(entry, ResetSource::FocusOut);
+    });
   }
   return S_OK;
 }
@@ -1599,12 +1533,10 @@ STDMETHODIMP TextService::OnPushContext(ITfContext *pic) {
   ContextEntry *entry = pic != nullptr ? find_entry(pic) : nullptr;
   diagf("CONTEXT_PUSH", "ctx=%p cid=%" PRIu64 " known=%d entries=%zu end_context=%d",
         static_cast<void *>(pic), entry != nullptr ? entry->semantic.context_id() : 0,
-        entry != nullptr ? 1 : 0, entries_.size(), obligation.end_context ? 1 : 0);
+        entry != nullptr ? 1 : 0, registry_.size(), obligation.end_context ? 1 : 0);
   if (obligation.end_context && entry != nullptr) {
-    reconcile_context_teardown(*entry, "push");
-    entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
-                                  [&](const auto &item) { return item.get() == entry; }),
-                   entries_.end());
+    registry_.erase(*entry, "push",
+        [this](ContextEntry &item, const char *reason) { reconcile_context_teardown(item, reason); });
   } else if (entry != nullptr) {
     // The entry lives on, but a context first seen before this push was advised only when
     // it was created. Push is the moment TSF says this context is being worked on, so it
@@ -1619,13 +1551,11 @@ STDMETHODIMP TextService::OnPopContext(ITfContext *pic) {
   ContextEntry *entry = pic != nullptr ? find_entry(pic) : nullptr;
   diagf("CONTEXT_POP", "ctx=%p cid=%" PRIu64 " known=%d entries=%zu end_context=%d",
         static_cast<void *>(pic), entry != nullptr ? entry->semantic.context_id() : 0,
-        entry != nullptr ? 1 : 0, entries_.size(), obligation.end_context ? 1 : 0);
+        entry != nullptr ? 1 : 0, registry_.size(), obligation.end_context ? 1 : 0);
   if (obligation.end_context && entry != nullptr) {
     diagf("ENTRY_FENCE", "pop cid=%" PRIu64, entry->semantic.context_id());
-    reconcile_context_teardown(*entry, "pop");
-    entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
-                                  [&](const auto &item) { return item.get() == entry; }),
-                   entries_.end());
+    registry_.erase(*entry, "pop",
+        [this](ContextEntry &item, const char *reason) { reconcile_context_teardown(item, reason); });
   } else if (entry != nullptr) {
     // Popped but not torn down: this context is no longer the one being edited, so a
     // layout change in it must not re-place a candidate window that belongs elsewhere.
@@ -1657,50 +1587,51 @@ STDMETHODIMP TextService::GetDisplayAttributeInfo(REFGUID guid, ITfDisplayAttrib
 
 STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ecWrite,
                                                   ITfComposition *pComposition) {
-  for (auto &entry : entries_) {
+  registry_.visit([&](ContextEntry &entry) {
     const auto callback_identity = qi<IUnknown>(pComposition, IID_IUnknown);
-    const auto live_identity = qi<IUnknown>(entry->composition, IID_IUnknown);
+    const auto live_identity = qi<IUnknown>(entry.composition, IID_IUnknown);
     if (callback_identity && callback_identity.get() == live_identity.get()) {
       // Accounting for the external authority event (D072 §9): report what the
       // reconciliation had to settle, so an externally destroyed composition is
       // auditable rather than silently absorbed.
       const TeardownSummary before =
-          summarize_teardown(entry->semantic.core().records(), entry->semantic.pending().size());
-      if (entry->self_end.terminated(entry->generation, callback_identity.get(), [&] {
-            entry->semantic.note_composition_terminated();
-            entry->cleanup.reconciled();
+          summarize_teardown(entry.semantic.core().records(), entry.semantic.pending().size());
+      if (entry.self_end.terminated(entry.generation, callback_identity.get(), [&] {
+            entry.semantic.note_composition_terminated();
+            entry.cleanup.reconciled();
           })) {
-        diagf("COMPOSITION_SELF_END", "cid=%" PRIu64, entry->semantic.context_id());
+        diagf("COMPOSITION_SELF_END", "cid=%" PRIu64, entry.semantic.context_id());
         // R51: this path re-arms the intent the cleanup session just armed, and if that wake-up
         // has already been spent the re-arm would otherwise sit unanswered. Asking again is the
         // idempotent move: while the wake-up is still queued the arm coalesces into it and
         // nothing extra is posted, and the reset itself runs only while the intent is armed.
-        request_backend_reset(*entry, ResetSource::Terminated);
-        return S_OK;
+        request_backend_reset(entry, ResetSource::Terminated);
+        return true;
       }
       // External authority event (D072 §9): reconcile the projection; queued
       // and pending work reaches explicit terminals, never silent loss. The text
       // the app keeps loses its composition styling (presentation only).
       ITfRange *terminated_range = nullptr;
-      if (SUCCEEDED(entry->composition->GetRange(&terminated_range)) && terminated_range) {
+      if (SUCCEEDED(entry.composition->GetRange(&terminated_range)) && terminated_range) {
         ComRef<ITfRange> held(terminated_range);
-        if (!clear_display_attributes(entry->context, held.get(), ecWrite))
+        if (!clear_display_attributes(entry.context, held.get(), ecWrite))
           diagf("DISPLAY_ATTRIBUTE", "clear-failed terminated");
       }
-      entry->composition->Release();
-      entry->composition = nullptr;
-      hide_candidate_page(*entry); // the composition the candidates belonged to is gone
+      entry.composition->Release();
+      entry.composition = nullptr;
+      hide_candidate_page(entry); // the composition the candidates belonged to is gone
       diagf("COMPOSITION_TERMINATED",
             "cid=%" PRIu64 " owned=%zu pending_effects=%zu uncertain=%zu queued=%zu remaining=%zu",
-            entry->semantic.context_id(), before.records, before.pending_effects, before.uncertain,
-            before.queued, entry->semantic.pending().size());
+            entry.semantic.context_id(), before.records, before.pending_effects, before.uncertain,
+            before.queued, entry.semantic.pending().size());
       // R51: the app ended the composition, so the Host still holds a preedit for input that
       // no longer exists. `ecWrite` is TSF's edit cookie, so this callback is the one place the
       // reset may not be attempted: hand the wake-up to this thread's loop instead.
-      request_backend_reset(*entry, ResetSource::Terminated);
-      break;
+      request_backend_reset(entry, ResetSource::Terminated);
+      return true;
     }
-  }
+    return false;
+  });
   return S_OK;
 }
 
@@ -1709,76 +1640,28 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ecWrite,
 // ---------------------------------------------------------------------------
 
 std::shared_ptr<ContextEntry> TextService::hold_entry(ContextEntry *entry) {
-  for (auto &item : entries_)
-    if (item.get() == entry)
-      return item;
-  return {};
+  return registry_.hold_entry(entry);
 }
 
 ContextEntry *TextService::find_entry(ITfContext *pic) {
-  auto identity = qi<IUnknown>(pic, IID_IUnknown);
-  if (!identity)
-    return nullptr;
-  for (auto &entry : entries_) {
-    if (entry->identity.get() == identity.get()) {
-      return entry.get();
-    }
-  }
-  return nullptr;
+  return registry_.find_entry(pic);
 }
 
 ContextEntry *TextService::find_entry_alive(void *entry, std::uint64_t generation) {
-  for (auto &candidate : entries_) {
-    if (candidate.get() == entry && same_entry_generation(generation, candidate->generation)) {
-      return candidate.get();
-    }
-  }
-  return nullptr;
+  return registry_.find_entry_alive(entry, generation);
 }
 
 ContextEntry *TextService::resolve_or_create_entry(ITfContext *pic) {
-  if (ContextEntry *found = find_entry(pic)) {
-    // Idempotent, and cheap when already advised: an entry whose sink was released by a
-    // pop gets one back the first time it is used again.
-    advise_layout_sink(*found);
-    return found;
-  }
-  if (!qi<IUnknown>(pic, IID_IUnknown) || entries_.size() >= kLedgerCapacity)
-    return nullptr;
-  ITfDocumentMgr *dim = nullptr;
-  if (thread_mgr_) {
-    if (SUCCEEDED(thread_mgr_->GetFocus(&dim)) && dim != nullptr) {
-      ITfContext *top = nullptr;
-      const bool matches = SUCCEEDED(dim->GetTop(&top)) && top != nullptr && top == pic;
-      if (top != nullptr) {
-        top->Release();
-      }
-      if (!matches) {
-        dim->Release();
-        dim = nullptr;
-      }
-    } else {
-      dim = nullptr;
-    }
-  }
 #ifdef FUSION_WITH_FCITX5
-  // Bounded reconnect on the context path: a Host that became available after
-  // the context was first needed is reachable without an IME switch. Failure is
-  // fail-open (the key stays application-owned), never a semantic verdict.
-  if (!backend_ || !backend_->ensure_link(std::chrono::milliseconds(200)))
-    return nullptr;
+  auto *entry = registry_.resolve(pic, thread_mgr_.get(), backend_.get());
+#else
+  auto *entry = registry_.resolve(pic, thread_mgr_.get(), &backend_);
 #endif
-  auto entry =
-      std::make_shared<ContextEntry>(next_context_id_++, kLedgerCapacity, backend(), dim, pic);
-  if (dim)
-    dim->Release(); // ContextEntry retains its own reference; release GetFocus's.
-  entry->generation = next_generation_++;
-  ContextEntry *raw = entry.get();
-  entries_.push_back(std::move(entry));
-  diagf("ENTRY_CREATE", "cid=%" PRIu64 " ctx=%p dim=%p entries=%zu", raw->semantic.context_id(),
-        static_cast<void *>(pic), static_cast<void *>(dim), entries_.size());
-  advise_layout_sink(*raw);
-  return raw;
+  // Idempotent, and cheap when already advised: an entry whose sink was released by a
+  // pop gets one back the first time it is used again.
+  if (entry != nullptr)
+    advise_layout_sink(*entry);
+  return entry;
 }
 
 class InputScopeProbe final : public ITfEditSession {
@@ -2595,26 +2478,6 @@ void TextService::advise_layout_sink(ContextEntry &entry) {
     return;
   }
   entry.layout_sink_cookie = cookie;
-}
-
-void ContextEntry::release_layout_sink() {
-  // The layout relationship is over, so nothing in this entry waits for a layout change any
-  // more — including a page deferred for want of an anchor. Cleared before the cookie test,
-  // because the flag can be set on a context whose sink was never advised.
-  layout_reprobe_pending = false;
-  candidate_page_deferred = false;
-  if (layout_sink_cookie == 0)
-    return;
-  const DWORD cookie = layout_sink_cookie;
-  layout_sink_cookie = 0;
-  if (context == nullptr)
-    return;
-  ITfSource *source = nullptr;
-  if (SUCCEEDED(context->QueryInterface(IID_ITfSource, reinterpret_cast<void **>(&source))) &&
-      source != nullptr) {
-    source->UnadviseSink(cookie);
-    source->Release();
-  }
 }
 
 void TextService::note_layout_change(void *entry, std::uint64_t generation) {
