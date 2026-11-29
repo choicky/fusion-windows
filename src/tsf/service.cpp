@@ -35,9 +35,6 @@ constexpr GUID kGuidPropInputScope{
 // window classes, so a TIP unload cannot leave a class pointing at unloaded code.
 constexpr const wchar_t kDeferredResetClassName[] = L"FusionTsfDeferredReset";
 
-using detail::qi;
-using diag::detail::diagf;
-
 bool move_caret(ITfContext *context, ITfRange *range, TfEditCookie ec) {
   ComRef<ITfRange> caret;
   if (FAILED(range->Clone(caret.out())) || FAILED(caret->Collapse(ec, TF_ANCHOR_END))) {
@@ -168,11 +165,11 @@ void diag_key_arrival(ITfContext *pic, WPARAM vk, LPARAM lparam, std::uint64_t c
   // line carry `seq` at all, because the privacy policy reduces a details string carrying `vk=`
   // to a marker.
   if (const char *mod = modifier_name(vk, lparam)) {
-    diagf("KEY_ARRIVAL", "mod=%s down ctx=%p cid=%" PRIu64 " seq=%" PRIu64, mod,
+    diag::diagf("KEY_ARRIVAL", "mod=%s down ctx=%p cid=%" PRIu64 " seq=%" PRIu64, mod,
           static_cast<void *>(pic), context_id, seq);
     return;
   }
-  diagf("KEY_ARRIVAL", "seq=%" PRIu64 " ctx=%p cid=%" PRIu64, seq, static_cast<void *>(pic),
+  diag::diagf("KEY_ARRIVAL", "seq=%" PRIu64 " ctx=%p cid=%" PRIu64, seq, static_cast<void *>(pic),
         context_id);
 }
 
@@ -220,7 +217,7 @@ public:
   STDMETHODIMP DoEditSession(TfEditCookie ec) override {
     ContextEntry *entry = service_->find_entry_alive(entry_, generation_);
     if (entry == nullptr) {
-      diagf("FENCE", "kind=state stale-entry key.seq=%" PRIu64, key_.sequence);
+      diag::diagf("FENCE", "kind=state stale-entry key.seq=%" PRIu64, key_.sequence);
       return S_OK;
     }
     if (entry->cleanup.pending()) {
@@ -235,7 +232,7 @@ public:
     }
     const fusion::EditResult observed = service_->apply_state_text(*entry, ec, text_, mutated);
     const fusion::Result settled = entry->semantic.settle_state(key_, observed);
-    diagf("SETTLE_STATE", "key.seq=%" PRIu64 " observed=%d settled=%d mutated=%d", key_.sequence,
+    diag::diagf("SETTLE_STATE", "key.seq=%" PRIu64 " observed=%d settled=%d mutated=%d", key_.sequence,
           static_cast<int>(observed), static_cast<int>(settled), mutated ? 1 : 0);
     if (settled == fusion::Result::Blocked) {
       // An earlier record is still unresolved: keep this owned key queued for a
@@ -293,7 +290,7 @@ public:
   STDMETHODIMP DoEditSession(TfEditCookie ec) override {
     ContextEntry *entry = service_->find_entry_alive(entry_, generation_);
     if (entry == nullptr) {
-      diagf("FENCE", "kind=effect stale-entry key.seq=%" PRIu64, key_.sequence);
+      diag::diagf("FENCE", "kind=effect stale-entry key.seq=%" PRIu64, key_.sequence);
       return S_OK;
     }
     if (entry->cleanup.pending()) {
@@ -304,7 +301,7 @@ public:
     // and revalidation, immediately before the real document mutation.
     auto ticket = entry->semantic.open_effect(key_);
     if (!ticket) {
-      diagf("EFFECT_OPEN_BLOCKED", "key.seq=%" PRIu64, key_.sequence);
+      diag::diagf("EFFECT_OPEN_BLOCKED", "key.seq=%" PRIu64, key_.sequence);
       entry->semantic.enqueue_effect(key_, narrow(text_));
       service_->schedule_async_pump(*entry);
       return S_OK;
@@ -312,7 +309,7 @@ public:
     bool mutated = false;
     const fusion::EditResult observed = service_->apply_effect_text(*entry, ec, text_, mutated);
     const fusion::Result settled = entry->semantic.settle_effect(*ticket, observed);
-    diagf("SETTLE_EFFECT", "key.seq=%" PRIu64 " observed=%d settled=%d mutated=%d", key_.sequence,
+    diag::diagf("SETTLE_EFFECT", "key.seq=%" PRIu64 " observed=%d settled=%d mutated=%d", key_.sequence,
           static_cast<int>(observed), static_cast<int>(settled), mutated ? 1 : 0);
     if (observed == fusion::EditResult::RefusedNoMutation && settled == fusion::Result::Accepted) {
       entry->semantic.enqueue_effect(key_, narrow(text_));
@@ -408,7 +405,7 @@ public:
   STDMETHODIMP DoEditSession(TfEditCookie ec) override {
     ContextEntry *entry = service_->find_entry_alive(entry_, generation_);
     if (entry == nullptr) {
-      diagf("FENCE", "kind=cleanup stale-entry");
+      diag::diagf("FENCE", "kind=cleanup stale-entry");
       return S_OK;
     }
     const auto current = qi<IUnknown>(entry->composition, IID_IUnknown);
@@ -432,7 +429,7 @@ public:
     });
     if (!result)
       return S_OK;
-    diagf(*result ? "CLEANUP_DONE" : "CLEANUP_FAILED", "cid=%" PRIu64,
+    diag::diagf(*result ? "CLEANUP_DONE" : "CLEANUP_FAILED", "cid=%" PRIu64,
           entry->semantic.context_id());
     return *result ? S_OK : E_FAIL;
   }
@@ -485,7 +482,7 @@ public:
   STDMETHODIMP DoEditSession(TfEditCookie ec) override {
     ContextEntry *entry = service_->find_entry_alive(entry_, generation_);
     if (entry == nullptr) {
-      diagf("FENCE", "kind=async-pump stale-entry");
+      diag::diagf("FENCE", "kind=async-pump stale-entry");
       return S_OK;
     }
     if (entry->cleanup.pending()) {
@@ -513,7 +510,7 @@ public:
       bool mutated = false;
       const fusion::EditResult observed = service_->apply_state_text(*entry, ec, latest, mutated);
       entry->semantic.settle_queued_states(observed);
-      diagf("PUMP_STATE", "observed=%d queue=%zu", static_cast<int>(observed),
+      diag::diagf("PUMP_STATE", "observed=%d queue=%zu", static_cast<int>(observed),
             entry->semantic.pending().size());
     } else if (!pending.empty() && pending.front().kind == fusion::Kind::Effect) {
       const PendingWork work = pending.front();
@@ -523,10 +520,10 @@ public:
         const fusion::EditResult observed =
             service_->apply_effect_text(*entry, ec, widen(work.text), mutated);
         const fusion::Result settled = entry->semantic.settle_effect(*ticket, observed);
-        diagf("PUMP_EFFECT", "key.seq=%" PRIu64 " observed=%d settled=%d", work.key.sequence,
+        diag::diagf("PUMP_EFFECT", "key.seq=%" PRIu64 " observed=%d settled=%d", work.key.sequence,
               static_cast<int>(observed), static_cast<int>(settled));
       } else {
-        diagf("PUMP_EFFECT_OPEN_BLOCKED", "key.seq=%" PRIu64, work.key.sequence);
+        diag::diagf("PUMP_EFFECT_OPEN_BLOCKED", "key.seq=%" PRIu64, work.key.sequence);
       }
     }
     service_->note_async_done(*entry, entry->semantic.pending().size() < before);
@@ -585,7 +582,7 @@ void probe_anchor(ContextEntry &entry, TfEditCookie ec, ProbeTrigger trigger) {
   entry.candidate_owner = owner;
   entry.candidate_owner_from_view = owner_from_view;
   if (FAILED(view_hr) || !view) {
-    diagf("ANCHOR_PROBE", "stage=no-active-view hr=0x%08lX", static_cast<unsigned long>(view_hr));
+    diag::diagf("ANCHOR_PROBE", "stage=no-active-view hr=0x%08lX", static_cast<unsigned long>(view_hr));
     return;
   }
   ComRef<ITfRange> range;
@@ -600,7 +597,7 @@ void probe_anchor(ContextEntry &entry, TfEditCookie ec, ProbeTrigger trigger) {
     const HRESULT selection_hr =
         entry.context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched);
     if (FAILED(selection_hr) || fetched == 0 || selection.range == nullptr) {
-      diagf("ANCHOR_PROBE", "stage=no-range source=selection hr=0x%08lX fetched=%lu",
+      diag::diagf("ANCHOR_PROBE", "stage=no-range source=selection hr=0x%08lX fetched=%lu",
             static_cast<unsigned long>(selection_hr), static_cast<unsigned long>(fetched));
       return;
     }
@@ -647,7 +644,7 @@ void probe_anchor(ContextEntry &entry, TfEditCookie ec, ProbeTrigger trigger) {
   if (!decision.placed) {
     // A probe with no anchor to keep: the page defers, and this is the line the R46 report
     // is read from (`stage=text-ext … hr=0x80040206`).
-    diagf("ANCHOR_PROBE", "stage=text-ext source=%s hr=0x%08lX", source,
+    diag::diagf("ANCHOR_PROBE", "stage=text-ext source=%s hr=0x%08lX", source,
           static_cast<unsigned long>(hr));
     return;
   }
@@ -661,19 +658,19 @@ void probe_anchor(ContextEntry &entry, TfEditCookie ec, ProbeTrigger trigger) {
     // R46: there was no layout for this range right now, and the page stays at the place
     // this context's text last had one. The failing code is kept in the line so the two
     // cases — no layout yet, and no probe that ever succeeded — are told apart.
-    diagf("ANCHOR_PROBE", "stage=ok source=%s hr=0x%08lX anchor=%ld,%ld", decision.source,
+    diag::diagf("ANCHOR_PROBE", "stage=ok source=%s hr=0x%08lX anchor=%ld,%ld", decision.source,
           static_cast<unsigned long>(hr), decision.anchor.x, decision.anchor.y);
     return;
   }
   if (decision.range != nullptr) {
     // R46: a layout notification's re-probe resolved a rectangle. `source` says which path
     // produced it, `range` says which range it was measured on.
-    diagf("ANCHOR_PROBE", "stage=ok source=%s range=%s rect=%ld,%ld,%ld,%ld clipped=%d",
+    diag::diagf("ANCHOR_PROBE", "stage=ok source=%s range=%s rect=%ld,%ld,%ld,%ld clipped=%d",
           decision.source, decision.range, rect.left, rect.top, rect.right, rect.bottom,
           clipped != FALSE ? 1 : 0);
     return;
   }
-  diagf("ANCHOR_PROBE", "stage=ok source=%s rect=%ld,%ld,%ld,%ld clipped=%d", decision.source,
+  diag::diagf("ANCHOR_PROBE", "stage=ok source=%s rect=%ld,%ld,%ld,%ld clipped=%d", decision.source,
         rect.left, rect.top, rect.right, rect.bottom, clipped != FALSE ? 1 : 0);
 }
 
@@ -912,9 +909,9 @@ TextService::TextService() {
   HMODULE module = nullptr;
   GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                          GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                     reinterpret_cast<LPCWSTR>(&diagf), &module);
+                     reinterpret_cast<LPCWSTR>(&diag::diagf), &module);
   GetModuleFileNameW(module, module_path, 1024);
-  diagf("SERVICE_CREATED", "this=%p build=%s dll=%ls", static_cast<void *>(this),
+  diag::diagf("SERVICE_CREATED", "this=%p build=%s dll=%ls", static_cast<void *>(this),
         fusion::kBuildIdentity, module_path);
 }
 
@@ -975,21 +972,21 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
     try {
       backend_ = std::make_unique<fusion::ipc::IpcBackend>(
           fusion::ipc::compute_pipe_name(), [](std::uint64_t cid) noexcept {
-            diagf("BIND_REFUSED", "cid=%" PRIu64, cid);
+            diag::diagf("BIND_REFUSED", "cid=%" PRIu64, cid);
           });
       if (!backend_->ensure_link(std::chrono::milliseconds(200))) {
         const auto failure = backend_->last_connect_failure();
         // The aggregate used to be the whole message; the stage, the Win32 code
         // and — for the identity check — whether an API failed or the server was
         // somebody else are what tell the four cases apart.
-        diagf("IPC_HOST_UNREACHABLE",
+        diag::diagf("IPC_HOST_UNREACHABLE",
               "stage=%s win32=%lu identity=%s fail-open PASS, reconnect armed",
               connect_stage_name(failure.stage), failure.win32_error,
               identity_failure_name(failure.identity));
         // Fail open: activate without a link, all keys PASS until a Host answers.
       }
     } catch (const std::exception &error) {
-      diagf("IPC_HOST_CONNECT_FAILED", "%s, fail-open PASS", error.what());
+      diag::diagf("IPC_HOST_CONNECT_FAILED", "%s, fail-open PASS", error.what());
       // Fail open: activate without a link.
     }
   }
@@ -1001,13 +998,13 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
   // projected (text + caret), just unstyled.
   display_atoms_ = register_display_attribute_atoms();
   if (!display_atoms_.valid())
-    diagf("DISPLAY_ATTRIBUTE", "atoms-unavailable");
+    diag::diagf("DISPLAY_ATTRIBUTE", "atoms-unavailable");
   auto keystroke_mgr = thread_mgr_.as<ITfKeystrokeMgr>(IID_ITfKeystrokeMgr);
   // fForeground=TRUE: the sink takes the foreground key-event position, which
   // is how a keyboard TIP actually receives OnKeyDown deliveries.
   if (!keystroke_mgr ||
       FAILED(keystroke_mgr->AdviseKeyEventSink(tid, static_cast<ITfKeyEventSink *>(this), TRUE))) {
-    diagf("ACTIVATE", "advise-key-failed");
+    diag::diagf("ACTIVATE", "advise-key-failed");
     Deactivate();
     return E_FAIL;
   }
@@ -1015,7 +1012,7 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
   if (!source || FAILED(source->AdviseSink(IID_ITfThreadMgrEventSink,
                                            static_cast<ITfThreadMgrEventSink *>(this),
                                            &thread_event_cookie_))) {
-    diagf("ACTIVATE", "advise-thread-events-failed");
+    diag::diagf("ACTIVATE", "advise-thread-events-failed");
     Deactivate();
     return E_FAIL;
   }
@@ -1028,12 +1025,12 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
   // logged change rather than a write that happened before anyone was listening.
   advise_openclose_sink();
   declare_keyboard_open("activation");
-  diagf("ACTIVATE", "tid=%lu", static_cast<unsigned long>(tid));
+  diag::diagf("ACTIVATE", "tid=%lu", static_cast<unsigned long>(tid));
   return S_OK;
 }
 
 STDMETHODIMP TextService::Deactivate() {
-  diagf("DEACTIVATE", "tid=%lu entries=%zu", static_cast<unsigned long>(client_id_),
+  diag::diagf("DEACTIVATE", "tid=%lu entries=%zu", static_cast<unsigned long>(client_id_),
         registry_.size());
   // U6: the next activation starts a new tracking set (the previous window pointers
   // are no longer meaningful).
@@ -1067,7 +1064,7 @@ STDMETHODIMP TextService::Deactivate() {
   // R53 measurement: the last key may still be waiting for its K, and a T that answered TRUE
   // with no K is only knowable at the next key — or here, where the thread stops receiving them.
   key_pairing().flush();
-  diagf("KEY_PAIRING", "%s", key_pairing().summary().c_str());
+  diag::diagf("KEY_PAIRING", "%s", key_pairing().summary().c_str());
   // TSF contract: release the thread manager before returning.
   thread_mgr_.reset();
   return S_OK;
@@ -1105,13 +1102,13 @@ void TextService::reconcile_context_teardown(ContextEntry &entry, const char *re
       if (record.terminal == fusion::Terminal::FailedNoEffect)
         ++fenced_no_effect;
     }
-    diagf("CONTEXT_TEARDOWN",
+    diag::diagf("CONTEXT_TEARDOWN",
           "reason=%s cid=%" PRIu64 " owned=%zu pending_effects=%zu uncertain=%zu queued=%zu "
           "fenced_uncertain=%zu fenced_no_effect=%zu unresolved_teardowns=%" PRIu64,
           reason, context_id, summary.records, summary.pending_effects, summary.uncertain,
           summary.queued, fenced_uncertain, fenced_no_effect, unresolved_teardowns_);
   } else {
-    diagf("CONTEXT_TEARDOWN", "reason=%s cid=%" PRIu64 " owned=%zu clean=1", reason, context_id,
+    diag::diagf("CONTEXT_TEARDOWN", "reason=%s cid=%" PRIu64 " owned=%zu clean=1", reason, context_id,
           summary.records);
   }
 }
@@ -1133,7 +1130,7 @@ STDMETHODIMP TextService::OnSetFocus(BOOL fForeground) {
       return false;
     });
   }
-  diagf("FOCUS_FOREGROUND", "fg=%d entries=%zu end_context=%d", fForeground ? 1 : 0,
+  diag::diagf("FOCUS_FOREGROUND", "fg=%d entries=%zu end_context=%d", fForeground ? 1 : 0,
         registry_.size(), obligation.end_context ? 1 : 0);
   return S_OK;
 }
@@ -1192,10 +1189,10 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
     // T answers eligibility and dispatches nothing, so the two fields a dispatch would answer
     // are written here as the constants they are — the key was not sent and has no result.
     // The dispatch half of the same press is the `BACKEND` line in OnKeyDown.
-    diagf("TEST_KEY", "mod=%s down eligible=%d seq=%" PRIu64 " sent=0 result=none", mod,
+    diag::diagf("TEST_KEY", "mod=%s down eligible=%d seq=%" PRIu64 " sent=0 result=none", mod,
           *pfEaten ? 1 : 0, seq);
   } else {
-    diagf("TEST_KEY", "seq=%" PRIu64 " eligible=%d sent=0 result=none", seq, *pfEaten ? 1 : 0);
+    diag::diagf("TEST_KEY", "seq=%" PRIu64 " eligible=%d sent=0 result=none", seq, *pfEaten ? 1 : 0);
   }
   return S_OK;
 }
@@ -1225,10 +1222,10 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lpa
   if (const char *mod = modifier_name(wparam, lparam)) {
     // As in T for a press: the release test claims or declines, it never dispatches. Whether
     // the release reached the engine and what it answered is the `BACKEND` line in OnKeyUp.
-    diagf("TEST_KEY_UP", "mod=%s up eligible=%d seq=%" PRIu64 " sent=0 result=none", mod,
+    diag::diagf("TEST_KEY_UP", "mod=%s up eligible=%d seq=%" PRIu64 " sent=0 result=none", mod,
           *pfEaten ? 1 : 0, seq);
   } else {
-    diagf("TEST_KEY_UP", "seq=%" PRIu64 " eligible=%d sent=0 result=none", seq, *pfEaten ? 1 : 0);
+    diag::diagf("TEST_KEY_UP", "seq=%" PRIu64 " eligible=%d sent=0 result=none", seq, *pfEaten ? 1 : 0);
   }
   return S_OK;
 }
@@ -1263,12 +1260,12 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
     if (const char *mod = modifier_name(wparam, lparam)) {
       // A declined release is the event R52 needs: which modifier, and which of the three
       // gates it stopped at. Same fields, one shape that survives the privacy policy.
-      diagf("RELEASE_DECLINED", "mod=%s up policy=%d cleanup=%d pending=%zu user=%d", mod,
+      diag::diagf("RELEASE_DECLINED", "mod=%s up policy=%d cleanup=%d pending=%zu user=%d", mod,
             hard_policy_allows(*entry) ? 1 : 0, entry->cleanup.pending() ? 1 : 0,
             entry->semantic.pending().size(),
             entry->semantic.pass_probe() != fusion::Pass::Clear ? 1 : 0);
     } else {
-      diagf("RELEASE_DECLINED", "vk=0x%03llX policy=%d cleanup=%d pending=%zu user=%d",
+      diag::diagf("RELEASE_DECLINED", "vk=0x%03llX policy=%d cleanup=%d pending=%zu user=%d",
             static_cast<unsigned long long>(wparam), hard_policy_allows(*entry) ? 1 : 0,
             entry->cleanup.pending() ? 1 : 0, entry->semantic.pending().size(),
             entry->semantic.pass_probe() != fusion::Pass::Clear ? 1 : 0);
@@ -1281,11 +1278,11 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
   const std::uint64_t seq = key_pairing().on_key_up(key_event_id(wparam, lparam));
   const SemanticDecision decision = entry->semantic.release_key(action);
   if (const char *mod = modifier_name(wparam, lparam)) {
-    diagf("BACKEND", "mod=%s up sent=%d result=%s route=%s ops=%zu seq=%" PRIu64, mod,
+    diag::diagf("BACKEND", "mod=%s up sent=%d result=%s route=%s ops=%zu seq=%" PRIu64, mod,
           decision.backend_session_id != 0 ? 1 : 0, dispatch_result(decision),
           route_name(decision.route), decision.frontend.size(), seq);
   } else {
-    diagf("BACKEND", "symbolic=%s route=%s eaten=%d ops=%zu", decision.symbolic.c_str(),
+    diag::diagf("BACKEND", "symbolic=%s route=%s eaten=%d ops=%zu", decision.symbolic.c_str(),
           route_name(decision.route), decision.eaten ? 1 : 0, decision.frontend.size());
   }
   if (decision.route != SemanticDecision::Route::FailOpen &&
@@ -1329,16 +1326,16 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   // counters answer "did the host call T and K for the same key" and a refusal is still a K.
   const std::uint64_t seq = key_pairing().on_key_down(key_event_id(wparam, lparam));
   if (key_pairing().summary_due())
-    diagf("KEY_PAIRING", "%s", key_pairing().summary().c_str());
+    diag::diagf("KEY_PAIRING", "%s", key_pairing().summary().c_str());
   if (handling_key_) {
     // D072 §7.5: key-callback reentrancy is not assumed impossible; refuse to
     // nest ownership handling.
-    diagf("REENTRANT_KEY", "vk=0x%03llX", static_cast<unsigned long long>(wparam));
+    diag::diagf("REENTRANT_KEY", "vk=0x%03llX", static_cast<unsigned long long>(wparam));
     if (auto *current = find_entry(pic);
         current &&
         (current->cleanup.pending() || current->semantic.pass_probe() != fusion::Pass::Clear)) {
       const auto cancelled = current->semantic.cancel_pass_recovery();
-      diagf("CANCELLED_RECOVERY", "reentrant key.seq=%" PRIu64, cancelled.sequence);
+      diag::diagf("CANCELLED_RECOVERY", "reentrant key.seq=%" PRIu64, cancelled.sequence);
       *pfEaten = TRUE;
       current->semantic.retire_terminals();
     }
@@ -1346,7 +1343,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   }
   ContextEntry *entry = resolve_or_create_entry(pic);
   if (entry == nullptr) {
-    diagf("UNKNOWN_CONTEXT", "vk=0x%03llX ctx=%p", static_cast<unsigned long long>(wparam),
+    diag::diagf("UNKNOWN_CONTEXT", "vk=0x%03llX ctx=%p", static_cast<unsigned long long>(wparam),
           static_cast<void *>(pic));
     return S_OK; // fail-open: the key stays application-owned
   }
@@ -1358,7 +1355,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   const bool win = (GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0;
   const KeyAction action = physical_key(wparam, lparam);
   diag_key_arrival(pic, wparam, lparam, entry->semantic.context_id(), seq);
-  diagf("CLASSIFY", "type=%d policy=%d ctrl=%d alt=%d win=%d", static_cast<int>(action.type),
+  diag::diagf("CLASSIFY", "type=%d policy=%d ctrl=%d alt=%d win=%d", static_cast<int>(action.type),
         policy_allows ? 1 : 0, ctrl ? 1 : 0, alt ? 1 : 0, win ? 1 : 0);
 
   entry->semantic.retire_terminals();
@@ -1378,11 +1375,11 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   }
   const SemanticDecision decision = entry->semantic.begin_key(action, policy_allows);
   if (const char *mod = modifier_name(wparam, lparam)) {
-    diagf("BACKEND", "mod=%s down sent=%d result=%s route=%s", mod,
+    diag::diagf("BACKEND", "mod=%s down sent=%d result=%s route=%s", mod,
           decision.backend_session_id != 0 ? 1 : 0, dispatch_result(decision),
           route_name(decision.route));
   } else {
-    diagf("BACKEND", "symbolic=%s intent=%d route=%s eaten=%d", decision.symbolic.c_str(),
+    diag::diagf("BACKEND", "symbolic=%s intent=%d route=%s eaten=%d", decision.symbolic.c_str(),
           static_cast<int>(decision.intent), route_name(decision.route), decision.eaten ? 1 : 0);
   }
 
@@ -1394,7 +1391,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
                        link.host_incarnation != entry->observed_link.host_incarnation ||
                        link.connection_generation != entry->observed_link.connection_generation;
     if (moved) {
-      diagf("LINK", "state=%d incarnation=%llu generation=%llu semantic_ready=%d route=%s",
+      diag::diagf("LINK", "state=%d incarnation=%llu generation=%llu semantic_ready=%d route=%s",
             static_cast<int>(link.state), static_cast<unsigned long long>(link.host_incarnation),
             static_cast<unsigned long long>(link.connection_generation),
             entry->semantic.semantic_ready() ? 1 : 0, route_name(decision.route));
@@ -1404,7 +1401,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   }
 
   if (decision.backend_session_id)
-    diagf("FCITX_BATCH", "session=%" PRIu64 " stimulus=%" PRIu64 " ops=%zu",
+    diag::diagf("FCITX_BATCH", "session=%" PRIu64 " stimulus=%" PRIu64 " ops=%zu",
           decision.backend_session_id, decision.stimulus_id, decision.operation_count);
   if (entry->semantic.real_frontend() && decision.route != SemanticDecision::Route::FailOpen &&
       decision.route != SemanticDecision::Route::CancelledRecovery) {
@@ -1432,7 +1429,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
     break;
   case SemanticDecision::Route::FailOpen:
     // D072 §4: fail-open is allowed before ownership only.
-    diagf("OWN_FAIL_OPEN", "vk=0x%03llX policy=%d", static_cast<unsigned long long>(wparam),
+    diag::diagf("OWN_FAIL_OPEN", "vk=0x%03llX policy=%d", static_cast<unsigned long long>(wparam),
           policy_allows ? 1 : 0);
     handle_pass_key(*entry, decision, pfEaten);
     break;
@@ -1453,7 +1450,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
 
 STDMETHODIMP TextService::OnInitDocumentMgr(ITfDocumentMgr *pdim) {
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::DocumentCreated);
-  diagf("DOCMGR_INIT", "dim=%p entries=%zu end_context=%d", static_cast<void *>(pdim),
+  diag::diagf("DOCMGR_INIT", "dim=%p entries=%zu end_context=%d", static_cast<void *>(pdim),
         registry_.size(), obligation.end_context ? 1 : 0);
   return S_OK;
 }
@@ -1469,7 +1466,7 @@ STDMETHODIMP TextService::OnUninitDocumentMgr(ITfDocumentMgr *pdim) {
       pdim, obligation.end_context,
       [this](ContextEntry &item, const char *reason) { reconcile_context_teardown(item, reason); });
   // ENTRY_DESTROY names every reclaimed entry when the document held more than one.
-  diagf("DOCMGR_UNINIT", "dim=%p cid=%" PRIu64 " known=%d reclaimed=%zu entries=%zu",
+  diag::diagf("DOCMGR_UNINIT", "dim=%p cid=%" PRIu64 " known=%d reclaimed=%zu entries=%zu",
         static_cast<void *>(pdim), result.first_cid, result.reclaimed != 0 ? 1 : 0,
         result.reclaimed, registry_.size());
   return S_OK;
@@ -1485,7 +1482,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *pdimFocus, ITfDocumentMgr *
   registry_.touch_top(pdimFocus);
   const auto in_focus = registry_.count_recorded(pdimFocus);
   const auto in_previous = registry_.count_recorded(pdimPrevFocus);
-  diagf("FOCUS_CHANGED",
+  diag::diagf("FOCUS_CHANGED",
         "dim=%p prev=%p entries=%zu in_focus=%zu in_previous=%zu end_context=%d reset_epoch=0",
         static_cast<void *>(pdimFocus), static_cast<void *>(pdimPrevFocus), registry_.size(),
         in_focus, in_previous, obligation.end_context ? 1 : 0);
@@ -1504,7 +1501,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *pdimFocus, ITfDocumentMgr *
     case OpenDeclarationTracker::Mark::AlreadyTracked:
       break; // this window was declared already: the user's choice stays final
     case OpenDeclarationTracker::Mark::AtCapacity:
-      diagf("KEYBOARD_OPEN", "declared reason=new_document skipped=tracking-capacity");
+      diag::diagf("KEYBOARD_OPEN", "declared reason=new_document skipped=tracking-capacity");
       break;
     }
   }
@@ -1546,7 +1543,7 @@ STDMETHODIMP TextService::OnPushContext(ITfContext *pic) {
   // created lazily on its first use; nothing is ended or rebound here.
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::ContextPushed);
   ContextEntry *entry = pic != nullptr ? find_entry(pic) : nullptr;
-  diagf("CONTEXT_PUSH", "ctx=%p cid=%" PRIu64 " known=%d entries=%zu end_context=%d",
+  diag::diagf("CONTEXT_PUSH", "ctx=%p cid=%" PRIu64 " known=%d entries=%zu end_context=%d",
         static_cast<void *>(pic), entry != nullptr ? entry->semantic.context_id() : 0,
         entry != nullptr ? 1 : 0, registry_.size(), obligation.end_context ? 1 : 0);
   if (obligation.end_context && entry != nullptr) {
@@ -1565,11 +1562,11 @@ STDMETHODIMP TextService::OnPopContext(ITfContext *pic) {
   touch_focused_top(pic);
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::ContextPopped);
   ContextEntry *entry = pic != nullptr ? find_entry(pic) : nullptr;
-  diagf("CONTEXT_POP", "ctx=%p cid=%" PRIu64 " known=%d entries=%zu end_context=%d",
+  diag::diagf("CONTEXT_POP", "ctx=%p cid=%" PRIu64 " known=%d entries=%zu end_context=%d",
         static_cast<void *>(pic), entry != nullptr ? entry->semantic.context_id() : 0,
         entry != nullptr ? 1 : 0, registry_.size(), obligation.end_context ? 1 : 0);
   if (obligation.end_context && entry != nullptr) {
-    diagf("ENTRY_FENCE", "pop cid=%" PRIu64, entry->semantic.context_id());
+    diag::diagf("ENTRY_FENCE", "pop cid=%" PRIu64, entry->semantic.context_id());
     registry_.erase(*entry, "pop",
         [this](ContextEntry &item, const char *reason) { reconcile_context_teardown(item, reason); });
   } else if (entry != nullptr) {
@@ -1616,7 +1613,7 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ecWrite,
             entry.semantic.note_composition_terminated();
             entry.cleanup.reconciled();
           })) {
-        diagf("COMPOSITION_SELF_END", "cid=%" PRIu64, entry.semantic.context_id());
+        diag::diagf("COMPOSITION_SELF_END", "cid=%" PRIu64, entry.semantic.context_id());
         // R51: this path re-arms the intent the cleanup session just armed, and if that wake-up
         // has already been spent the re-arm would otherwise sit unanswered. Asking again is the
         // idempotent move: while the wake-up is still queued the arm coalesces into it and
@@ -1631,12 +1628,12 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ecWrite,
       if (SUCCEEDED(entry.composition->GetRange(&terminated_range)) && terminated_range) {
         ComRef<ITfRange> held(terminated_range);
         if (!clear_display_attributes(entry.context, held.get(), ecWrite))
-          diagf("DISPLAY_ATTRIBUTE", "clear-failed terminated");
+          diag::diagf("DISPLAY_ATTRIBUTE", "clear-failed terminated");
       }
       entry.composition->Release();
       entry.composition = nullptr;
       hide_candidate_page(entry); // the composition the candidates belonged to is gone
-      diagf("COMPOSITION_TERMINATED",
+      diag::diagf("COMPOSITION_TERMINATED",
             "cid=%" PRIu64 " owned=%zu pending_effects=%zu uncertain=%zu queued=%zu remaining=%zu",
             entry.semantic.context_id(), before.records, before.pending_effects, before.uncertain,
             before.queued, entry.semantic.pending().size());
@@ -1709,7 +1706,7 @@ public:
 
   STDMETHODIMP DoEditSession(TfEditCookie ec) override {
     if (!entry_ || entry_->generation != generation_ || entry_->context == nullptr) {
-      diagf("INPUT_SCOPE", "class=unknown reason=stale-entry");
+      diag::diagf("INPUT_SCOPE", "class=unknown reason=stale-entry");
       return S_OK;
     }
     entry_->input_scope = InputScopeClass::Unknown;
@@ -1767,7 +1764,7 @@ void refresh_input_scope(TextService &service, ContextEntry &entry) {
   auto hold = service.hold_entry(&entry);
   if (!hold) {
     entry.input_scope = InputScopeClass::Unknown;
-    diagf("INPUT_SCOPE", "class=unknown reason=entry-not-live");
+    diag::diagf("INPUT_SCOPE", "class=unknown reason=entry-not-live");
     return;
   }
   auto *probe = new InputScopeProbe(std::move(hold), entry.generation);
@@ -1779,14 +1776,14 @@ void refresh_input_scope(TextService &service, ContextEntry &entry) {
   probe->Release();
   if (outer != S_OK || inner != S_OK) {
     entry.input_scope = InputScopeClass::Unknown;
-    diagf("INPUT_SCOPE", "class=unknown request=non-sync outer=0x%08lX inner=0x%08lX",
+    diag::diagf("INPUT_SCOPE", "class=unknown request=non-sync outer=0x%08lX inner=0x%08lX",
           static_cast<unsigned long>(outer), static_cast<unsigned long>(inner));
     return;
   }
   const char *classification = entry.input_scope == InputScopeClass::Sensitive  ? "sensitive"
                                : entry.input_scope == InputScopeClass::Ordinary ? "ordinary"
                                                                                 : "unknown";
-  diagf("INPUT_SCOPE", "class=%s", classification);
+  diag::diagf("INPUT_SCOPE", "class=%s", classification);
 }
 
 // U6: the owner decided that a newly opened application window starts with Fusion
@@ -1812,7 +1809,7 @@ bool TextService::declare_keyboard_open(const char *reason) {
   if (FAILED(
           compartments->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, compartment.out())) ||
       !compartment) {
-    diagf("KEYBOARD_OPEN", "declared reason=%s unavailable=1", reason);
+    diag::diagf("KEYBOARD_OPEN", "declared reason=%s unavailable=1", reason);
     return false;
   }
   const bool was_closed = !read_openclose(compartment.get()).value_or(false);
@@ -1829,12 +1826,12 @@ bool TextService::declare_keyboard_open(const char *reason) {
     openclose_self_write_ = false;
     VariantClear(&value);
     if (FAILED(hr)) {
-      diagf("KEYBOARD_OPEN", "declared reason=%s set_failed=0x%08lX", reason,
+      diag::diagf("KEYBOARD_OPEN", "declared reason=%s set_failed=0x%08lX", reason,
             static_cast<unsigned long>(hr));
       return false;
     }
   }
-  diagf("KEYBOARD_OPEN", "declared reason=%s was_closed=%d", reason, was_closed ? 1 : 0);
+  diag::diagf("KEYBOARD_OPEN", "declared reason=%s was_closed=%d", reason, was_closed ? 1 : 0);
   // The compartment reads open on both routes that reach here: it already did, or this call
   // just wrote it.
   return true;
@@ -1845,18 +1842,18 @@ void TextService::advise_openclose_sink() {
     return;
   auto compartments = qi<ITfCompartmentMgr>(thread_mgr_.get(), IID_ITfCompartmentMgr);
   if (!compartments) {
-    diagf("OPENCLOSE", "sink=unavailable reason=no-compartment-mgr");
+    diag::diagf("OPENCLOSE", "sink=unavailable reason=no-compartment-mgr");
     return;
   }
   if (FAILED(compartments->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
                                           openclose_compartment_.out())) ||
       !openclose_compartment_) {
-    diagf("OPENCLOSE", "sink=unavailable reason=no-compartment");
+    diag::diagf("OPENCLOSE", "sink=unavailable reason=no-compartment");
     return;
   }
   auto source = qi<ITfSource>(openclose_compartment_.get(), IID_ITfSource);
   if (!source) {
-    diagf("OPENCLOSE", "sink=unavailable reason=no-source");
+    diag::diagf("OPENCLOSE", "sink=unavailable reason=no-source");
     openclose_compartment_.reset();
     return;
   }
@@ -1868,7 +1865,7 @@ void TextService::advise_openclose_sink() {
   // deletes the sink and this thread's creation reference is dropped either way.
   sink->Release();
   if (FAILED(hr) || cookie == 0) {
-    diagf("OPENCLOSE", "sink=unavailable reason=advise-failed hr=0x%08lX",
+    diag::diagf("OPENCLOSE", "sink=unavailable reason=advise-failed hr=0x%08lX",
           static_cast<unsigned long>(hr));
     openclose_compartment_.reset();
     return;
@@ -1905,7 +1902,7 @@ void TextService::note_openclose_change() {
   const char *new_state = !state ? "unknown" : (*state ? "open" : "closed");
   // No cid on this line: GUID_COMPARTMENT_KEYBOARD_OPENCLOSE is a *thread* compartment, so the
   // identity that owns it is the thread, which every log line already carries as `tid=`.
-  diagf("OPENCLOSE", "old=%s new=%s source=%s", old_state, new_state,
+  diag::diagf("OPENCLOSE", "old=%s new=%s source=%s", old_state, new_state,
         take_openclose_self_write() ? "self" : "other");
 }
 
@@ -1939,7 +1936,7 @@ bool TextService::hard_policy_allows(ContextEntry &entry) {
         // An unreadable compartment is not a policy verdict: only a compartment that does say
         // "closed" blocks the key, exactly as before this reading was shared with the sink.
         if (const auto state = read_openclose(compartment.get()); state && !*state) {
-          diagf("HARD_POLICY", "openclose=closed");
+          diag::diagf("HARD_POLICY", "openclose=closed");
           return false;
         }
       }
@@ -1947,7 +1944,7 @@ bool TextService::hard_policy_allows(ContextEntry &entry) {
   }
   refresh_input_scope(*this, entry);
   if (entry.input_scope == InputScopeClass::Sensitive) {
-    diagf("SENSITIVE_SCOPE", "admission=blocked");
+    diag::diagf("SENSITIVE_SCOPE", "admission=blocked");
     return false;
   }
   if (entry.context != nullptr) {
@@ -1964,7 +1961,7 @@ bool TextService::hard_policy_allows(ContextEntry &entry) {
                                  (value.vt == VT_BOOL && value.boolVal != VARIANT_FALSE);
             VariantClear(&value);
             if (blocked) {
-              diagf("HARD_POLICY", "guid-blocked");
+              diag::diagf("HARD_POLICY", "guid-blocked");
               return false;
             }
           }
@@ -1987,14 +1984,14 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
     }
     auto composition_mgr = qi<ITfContextComposition>(entry.context, IID_ITfContextComposition);
     if (!composition_mgr) {
-      diagf("STATE_REFUSED", "reason=no-context-composition");
+      diag::diagf("STATE_REFUSED", "reason=no-context-composition");
       return fusion::EditResult::RefusedNoMutation;
     }
     TF_SELECTION selection{};
     ULONG fetched = 0;
     if (FAILED(entry.context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
         fetched == 0 || selection.range == nullptr) {
-      diagf("STATE_REFUSED", "reason=no-selection");
+      diag::diagf("STATE_REFUSED", "reason=no-selection");
       return fusion::EditResult::RefusedNoMutation;
     }
     // GetSelection addrefs the range; the ComRef takes over that reference.
@@ -2007,20 +2004,20 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
     if (FAILED(composition_mgr->StartComposition(
             ec, anchor.get(), static_cast<ITfCompositionSink *>(this), &composition)) ||
         composition == nullptr) {
-      diagf("STATE_REFUSED", "reason=start-composition");
+      diag::diagf("STATE_REFUSED", "reason=start-composition");
       return fusion::EditResult::RefusedNoMutation;
     }
     entry.composition = composition;
-    diagf("COMPOSITION_START", "cid=%" PRIu64, entry.semantic.context_id());
+    diag::diagf("COMPOSITION_START", "cid=%" PRIu64, entry.semantic.context_id());
   }
   ITfRange *range = nullptr;
   if (FAILED(entry.composition->GetRange(&range)) || range == nullptr) {
-    diagf("STATE_REFUSED", "reason=no-range");
+    diag::diagf("STATE_REFUSED", "reason=no-range");
     return fusion::EditResult::RefusedNoMutation;
   }
   ComRef<ITfRange> composition_range(range);
   if (FAILED(composition_range->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size())))) {
-    diagf("STATE_INDETERMINATE", "reason=settext");
+    diag::diagf("STATE_INDETERMINATE", "reason=settext");
     return fusion::EditResult::Indeterminate;
   }
   mutated = true;
@@ -2030,14 +2027,14 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
   if (FAILED(composition_range->GetText(ec, 0, readback.data(), static_cast<ULONG>(text.size()),
                                         &length)) ||
       length != text.size() || readback.compare(0, length, text) != 0) {
-    diagf("STATE_READBACK", "mismatch len=%lu want=%zu", length, text.size());
+    diag::diagf("STATE_READBACK", "mismatch len=%lu want=%zu", length, text.size());
     return observed_edit(true, false, false);
   }
   if (presentation != nullptr && !text.empty() &&
       !apply_display_attributes(entry.context, composition_range.get(), ec, *presentation,
                                 display_atoms_)) {
     // Presentation only: the composition text itself is applied and read back.
-    diagf("DISPLAY_ATTRIBUTE", "apply-failed ranges=%zu", presentation->ranges.size());
+    diag::diagf("DISPLAY_ATTRIBUTE", "apply-failed ranges=%zu", presentation->ranges.size());
   }
   // The caret is part of the Fcitx preedit contract (engine byte cursor, mapped
   // to UTF-16 by layout_preedit); a hidden or absent cursor keeps it at the end.
@@ -2060,12 +2057,12 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
   if (entry.composition != nullptr) {
     ITfRange *range = nullptr;
     if (FAILED(entry.composition->GetRange(&range)) || range == nullptr) {
-      diagf("EFFECT_REFUSED", "reason=no-range");
+      diag::diagf("EFFECT_REFUSED", "reason=no-range");
       return fusion::EditResult::RefusedNoMutation;
     }
     ComRef<ITfRange> composition_range(range);
     if (FAILED(composition_range->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size())))) {
-      diagf("EFFECT_INDETERMINATE", "reason=settext");
+      diag::diagf("EFFECT_INDETERMINATE", "reason=settext");
       return fusion::EditResult::Indeterminate;
     }
     mutated = true;
@@ -2074,36 +2071,36 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
     if (FAILED(composition_range->GetText(ec, 0, readback.data(), static_cast<ULONG>(text.size()),
                                           &length)) ||
         length != text.size() || readback.compare(0, length, text) != 0) {
-      diagf("EFFECT_INDETERMINATE", "readback len=%lu want=%zu", length, text.size());
+      diag::diagf("EFFECT_INDETERMINATE", "readback len=%lu want=%zu", length, text.size());
       return observed_edit(true, false, false);
     }
     // Committed text keeps no composition styling (presentation only).
     if (!clear_display_attributes(entry.context, composition_range.get(), ec))
-      diagf("DISPLAY_ATTRIBUTE", "clear-failed");
+      diag::diagf("DISPLAY_ATTRIBUTE", "clear-failed");
     if (!move_caret(entry.context, composition_range.get(), ec)) {
       return observed_edit(true, true, false);
     }
     if (!end_composition(entry, ec)) {
       return observed_edit(true, false, false);
     }
-    diagf("EFFECT_APPLIED", "via=composition len=%zu", text.size());
+    diag::diagf("EFFECT_APPLIED", "via=composition len=%zu", text.size());
     return fusion::EditResult::AppliedReadback;
   }
   auto insertion = qi<ITfInsertAtSelection>(entry.context, IID_ITfInsertAtSelection);
   if (!insertion) {
-    diagf("EFFECT_REFUSED", "reason=no-insert-at-selection");
+    diag::diagf("EFFECT_REFUSED", "reason=no-insert-at-selection");
     return fusion::EditResult::RefusedNoMutation;
   }
   ITfRange *inserted = nullptr;
   if (FAILED(insertion->InsertTextAtSelection(ec, 0, text.c_str(), static_cast<LONG>(text.size()),
                                               &inserted))) {
-    diagf("EFFECT_INDETERMINATE", "reason=insert");
+    diag::diagf("EFFECT_INDETERMINATE", "reason=insert");
     return fusion::EditResult::Indeterminate;
   }
   mutated = true;
   ComRef<ITfRange> inserted_range(inserted);
   if (!inserted_range) {
-    diagf("EFFECT_INDETERMINATE", "reason=no-inserted-range");
+    diag::diagf("EFFECT_INDETERMINATE", "reason=no-inserted-range");
     return fusion::EditResult::Indeterminate;
   }
   std::wstring readback(text.size() + 1, L'\0');
@@ -2111,13 +2108,13 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
   if (FAILED(inserted_range->GetText(ec, 0, readback.data(), static_cast<ULONG>(text.size()),
                                      &length)) ||
       length != text.size() || readback.compare(0, length, text) != 0) {
-    diagf("EFFECT_INDETERMINATE", "readback len=%lu want=%zu", length, text.size());
+    diag::diagf("EFFECT_INDETERMINATE", "readback len=%lu want=%zu", length, text.size());
     return observed_edit(true, false, false);
   }
   if (!move_caret(entry.context, inserted_range.get(), ec)) {
     return observed_edit(true, true, false);
   }
-  diagf("EFFECT_APPLIED", "via=insert len=%zu", text.size());
+  diag::diagf("EFFECT_APPLIED", "via=insert len=%zu", text.size());
   return fusion::EditResult::AppliedReadback;
 }
 
@@ -2134,14 +2131,14 @@ bool TextService::end_composition(ContextEntry &entry, TfEditCookie ec) {
   const HRESULT hr = ending->EndComposition(ec);
   entry.self_end = {};
   if (FAILED(hr)) {
-    diagf("COMPOSITION_END_FAILED", "hr=0x%08lX", static_cast<unsigned long>(hr));
+    diag::diagf("COMPOSITION_END_FAILED", "hr=0x%08lX", static_cast<unsigned long>(hr));
     return false;
   }
   if (entry.composition == ending.get()) {
     entry.composition->Release();
     entry.composition = nullptr;
   }
-  diagf("COMPOSITION_END", "cid=%" PRIu64, entry.semantic.context_id());
+  diag::diagf("COMPOSITION_END", "cid=%" PRIu64, entry.semantic.context_id());
   return true;
 }
 
@@ -2162,7 +2159,7 @@ bool TextService::request_sync_session(ContextEntry &entry, ITfEditSession *sess
   inner = E_FAIL;
   outer =
       entry.context->RequestEditSession(client_id_, session, TF_ES_SYNC | TF_ES_READWRITE, &inner);
-  diagf("SYNC_REQUEST", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
+  diag::diagf("SYNC_REQUEST", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
         static_cast<unsigned long>(inner));
   return SUCCEEDED(outer) && SUCCEEDED(inner);
 }
@@ -2180,11 +2177,11 @@ void TextService::schedule_async_pump(ContextEntry &entry) {
   session->Release();
   if (async_admitted(outer, inner)) {
     entry.async_in_flight = true;
-    diagf("ASYNC_ADMITTED", "outer=0x%08lX inner=0x%08lX queue=%zu",
+    diag::diagf("ASYNC_ADMITTED", "outer=0x%08lX inner=0x%08lX queue=%zu",
           static_cast<unsigned long>(outer), static_cast<unsigned long>(inner),
           entry.semantic.pending().size());
   } else {
-    diagf("ASYNC_REFUSED", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
+    diag::diagf("ASYNC_REFUSED", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
           static_cast<unsigned long>(inner));
   }
 }
@@ -2226,7 +2223,7 @@ std::size_t TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
       entry.semantic.settle_front_state(work.key, observed);
     }
     if (GetEnvironmentVariableW(L"FUSION_TSF_FRONTEND_TRACE", nullptr, 0))
-      diagf("FRONTEND_SETTLE", "seq=%" PRIu64 " observed=%d mutated=%d", work.key.sequence,
+      diag::diagf("FRONTEND_SETTLE", "seq=%" PRIu64 " observed=%d mutated=%d", work.key.sequence,
             static_cast<int>(observed), mutated ? 1 : 0);
     if (observed != EditResult::AppliedReadback)
       break;
@@ -2239,7 +2236,7 @@ void TextService::settle_frontend_work(ContextEntry &entry, const SemanticDecisi
                                        BOOL *pfEaten) {
   for (const auto &work : decision.frontend) {
     if (GetEnvironmentVariableW(L"FUSION_TSF_FRONTEND_TRACE", nullptr, 0))
-      diagf("FRONTEND_OP", "stimulus=%" PRIu64 " seq=%" PRIu64 " type=%d text=%s",
+      diag::diagf("FRONTEND_OP", "stimulus=%" PRIu64 " seq=%" PRIu64 " type=%d text=%s",
             decision.stimulus_id, work.key.sequence, static_cast<int>(work.operation.type),
             work.operation.text.c_str());
     if (work.operation.type == BackendOperation::Type::CommitText)
@@ -2275,7 +2272,7 @@ bool TextService::request_readonly_sync(ContextEntry &entry, ITfEditSession *ses
   inner = E_FAIL;
   outer =
       entry.context->RequestEditSession(client_id_, session, TF_ES_SYNC | TF_ES_READWRITE, &inner);
-  diagf("SYNC_READ", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
+  diag::diagf("SYNC_READ", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
         static_cast<unsigned long>(inner));
   return SUCCEEDED(outer) && SUCCEEDED(inner);
 }
@@ -2300,7 +2297,7 @@ void TextService::flush_backend_reset(ContextEntry &entry, ResetSource source) {
   // resets rather than chances a reset was asked for. It carries no key, no text and no engine
   // state — the reason names the boundary, `ok` is the Host's answer.
   if (flush.issued && reset_is_deferred(source))
-    diagf("BACKEND_RESET", "reason=%s cid=%" PRIu64 " ok=%d", reset_source_name(source),
+    diag::diagf("BACKEND_RESET", "reason=%s cid=%" PRIu64 " ok=%d", reset_source_name(source),
           entry.semantic.context_id(), flush.ok ? 1 : 0);
 }
 
@@ -2334,7 +2331,7 @@ bool TextService::ensure_deferred_reset_window() {
   // RegisterClassExW for the same name would fail, so it is never attempted.
   static const bool registered = register_deferred_reset_class();
   if (!registered) {
-    diagf("BACKEND_RESET", "window=class-unavailable deferred=unavailable");
+    diag::diagf("BACKEND_RESET", "window=class-unavailable deferred=unavailable");
     return false;
   }
   // HWND_MESSAGE: a message-only window, so it has no surface, no z-order and nothing to place
@@ -2343,7 +2340,7 @@ bool TextService::ensure_deferred_reset_window() {
   const HWND window = CreateWindowExW(0, kDeferredResetClassName, L"Fusion", WS_POPUP, 0, 0, 0, 0,
                                       HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
   if (window == nullptr) {
-    diagf("BACKEND_RESET", "window=create-failed win32=%lu deferred=unavailable",
+    diag::diagf("BACKEND_RESET", "window=create-failed win32=%lu deferred=unavailable",
           static_cast<unsigned long>(GetLastError()));
     return false;
   }
@@ -2370,7 +2367,7 @@ bool TextService::post_deferred_reset_wakeup() {
       PostMessageW(deferred_reset_window_, deferred_reset_message, 0, 0) != FALSE;
   if (!delivered) {
     if (deferred_reset_window_ != nullptr)
-      diagf("BACKEND_RESET", "post-failed win32=%lu", static_cast<unsigned long>(GetLastError()));
+      diag::diagf("BACKEND_RESET", "post-failed win32=%lu", static_cast<unsigned long>(GetLastError()));
     // The intents stay queued and the in-flight mark is released, so the next arm — of this
     // same entry or any other — posts again. Until it does, each entry still carries its own
     // intent, which is exactly the state the boundary doors read.
@@ -2412,7 +2409,7 @@ void TextService::drain_deferred_resets() {
       // The entry this intent named was torn down and its generation moved; the teardown door
       // ran the reset (and unbound the Host context) on the way out, so there is nothing left
       // for this wake-up to do.
-      diagf("FENCE", "kind=deferred-reset stale-entry cid=%" PRIu64, entry->semantic.context_id());
+      diag::diagf("FENCE", "kind=deferred-reset stale-entry cid=%" PRIu64, entry->semantic.context_id());
       continue;
     }
     flush_backend_reset(*entry, intent.source);
@@ -2426,7 +2423,7 @@ void TextService::sync_candidate_view(ContextEntry &entry) {
   if (!page) {
     // No displayed projection: an empty page (hide signal) or a fenced dispatch.
     hide_candidate_page(entry);
-    diagf("CANDIDATE_VIEW", "hidden reason=no-page cid=%" PRIu64, entry.semantic.context_id());
+    diag::diagf("CANDIDATE_VIEW", "hidden reason=no-page cid=%" PRIu64, entry.semantic.context_id());
     return;
   }
   if (!entry.candidates)
@@ -2443,7 +2440,7 @@ void TextService::sync_candidate_view(ContextEntry &entry) {
     // The page existed but could not be placed, so it is hidden — after R46 only when this
     // context has no anchor to keep. The anchor probe line above names the failing stage;
     // this one records the consequence.
-    diagf("CANDIDATE_VIEW",
+    diag::diagf("CANDIDATE_VIEW",
           "hidden reason=no-anchor deferred=1 cid=%" PRIu64, entry.semantic.context_id());
     hide_candidate_page(entry); // never show a page we cannot place near its text
     // A page deferred for want of an anchor is exactly the page a later layout change can
@@ -2458,12 +2455,12 @@ void TextService::sync_candidate_view(ContextEntry &entry) {
         entry.candidates->ensure_created(this, &entry, entry.generation, entry.candidate_owner,
                                          entry.candidate_owner_from_view);
     if (!entry.candidate_page_deferred)
-      diagf("CANDIDATE_VIEW", "create-failed cid=%" PRIu64, entry.semantic.context_id());
+      diag::diagf("CANDIDATE_VIEW", "create-failed cid=%" PRIu64, entry.semantic.context_id());
     return;
   }
   if (!entry.candidates->ensure_created(this, &entry, entry.generation, entry.candidate_owner,
                                         entry.candidate_owner_from_view)) {
-    diagf("CANDIDATE_VIEW", "create-failed cid=%" PRIu64, entry.semantic.context_id());
+    diag::diagf("CANDIDATE_VIEW", "create-failed cid=%" PRIu64, entry.semantic.context_id());
     return;
   }
   entry.candidates->show(*page, entry.candidate_anchor);
@@ -2492,7 +2489,7 @@ void TextService::advise_layout_sink(ContextEntry &entry) {
     // information still keeps the page at its last good anchor (R46); it is only not
     // re-probed when the layout finally arrives. No key path and no ownership decision
     // depends on this call succeeding.
-    diagf("LAYOUT_SINK", "advise-failed hr=0x%08lX cid=%" PRIu64, static_cast<unsigned long>(hr),
+    diag::diagf("LAYOUT_SINK", "advise-failed hr=0x%08lX cid=%" PRIu64, static_cast<unsigned long>(hr),
           entry.semantic.context_id());
     return;
   }
@@ -2502,7 +2499,7 @@ void TextService::advise_layout_sink(ContextEntry &entry) {
 void TextService::note_layout_change(void *entry, std::uint64_t generation) {
   ContextEntry *target = find_entry_alive(entry, generation);
   if (target == nullptr) {
-    diagf("FENCE", "kind=layout-change stale-entry gen=%" PRIu64, generation);
+    diag::diagf("FENCE", "kind=layout-change stale-entry gen=%" PRIu64, generation);
     return;
   }
   // A page on screen has its placement re-read; a page deferred for want of an anchor has
@@ -2523,9 +2520,9 @@ void TextService::note_layout_change(void *entry, std::uint64_t generation) {
   session->Release();
   if (async_admitted(outer, inner)) {
     target->layout_reprobe_pending = true;
-    diagf("LAYOUT_CHANGE", "reprobe=admitted cid=%" PRIu64, target->semantic.context_id());
+    diag::diagf("LAYOUT_CHANGE", "reprobe=admitted cid=%" PRIu64, target->semantic.context_id());
   } else {
-    diagf("LAYOUT_CHANGE", "reprobe=refused outer=0x%08lX inner=0x%08lX cid=%" PRIu64,
+    diag::diagf("LAYOUT_CHANGE", "reprobe=refused outer=0x%08lX inner=0x%08lX cid=%" PRIu64,
           static_cast<unsigned long>(outer), static_cast<unsigned long>(inner),
           target->semantic.context_id());
   }
@@ -2534,7 +2531,7 @@ void TextService::note_layout_change(void *entry, std::uint64_t generation) {
 void TextService::place_candidate_from_anchor(void *entry, std::uint64_t generation) {
   ContextEntry *target = find_entry_alive(entry, generation);
   if (target == nullptr) {
-    diagf("FENCE", "kind=reposition stale-entry gen=%" PRIu64, generation);
+    diag::diagf("FENCE", "kind=reposition stale-entry gen=%" PRIu64, generation);
     return;
   }
   if (target->candidates == nullptr)
@@ -2555,19 +2552,19 @@ void TextService::on_candidate_hit(void *entry, std::uint64_t generation, Candid
                                    std::int32_t index) {
   ContextEntry *target = find_entry_alive(entry, generation);
   if (target == nullptr) {
-    diagf("FENCE", "kind=candidate stale-entry gen=%" PRIu64, generation);
+    diag::diagf("FENCE", "kind=candidate stale-entry gen=%" PRIu64, generation);
     return;
   }
   if (handling_key_) {
     // Serialized on the UI thread, but a candidate action is never nested in a
     // key dispatch; refuse rather than re-enter ownership handling.
-    diagf("CANDIDATE_REENTRANT", "index=%d", static_cast<int>(index));
+    diag::diagf("CANDIDATE_REENTRANT", "index=%d", static_cast<int>(index));
     return;
   }
   auto lifetime_guard = hold_entry(target);
   handling_key_ = true;
   const SemanticDecision decision = target->semantic.begin_candidate_action(action, index);
-  diagf("CANDIDATE_ACTION", "action=%d index=%d route=%s eaten=%d", static_cast<int>(action),
+  diag::diagf("CANDIDATE_ACTION", "action=%d index=%d route=%s eaten=%d", static_cast<int>(action),
         static_cast<int>(index), route_name(decision.route), decision.eaten ? 1 : 0);
   if (decision.route != SemanticDecision::Route::FailOpen)
     settle_frontend_work(*target, decision, nullptr);
@@ -2591,7 +2588,7 @@ void TextService::drain_prior_effect(ContextEntry &entry) {
       // prior unresolved effect before letting this key pass.
       auto work = entry.semantic.drain_work();
       if (work && work->kind == fusion::Kind::Effect) {
-        diagf("DRAIN", "key.seq=%" PRIu64, work->key.sequence);
+        diag::diagf("DRAIN", "key.seq=%" PRIu64, work->key.sequence);
         auto *session =
             new EffectEditSession(*this, entry, entry.generation, work->key, widen(work->text));
         HRESULT outer = E_FAIL;
@@ -2599,13 +2596,13 @@ void TextService::drain_prior_effect(ContextEntry &entry) {
         const bool executed = request_sync_session(entry, session, outer, inner);
         session->Release();
         if (!executed) {
-          diagf("DRAIN_REFUSED", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
+          diag::diagf("DRAIN_REFUSED", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
                 static_cast<unsigned long>(inner));
           schedule_async_pump(entry);
         }
       }
     } else {
-      diagf("PASS_FENCE", "probe=%d", static_cast<int>(probe));
+      diag::diagf("PASS_FENCE", "probe=%d", static_cast<int>(probe));
     }
   }
 }
@@ -2622,7 +2619,7 @@ void TextService::handle_pass_key(ContextEntry &entry, const SemanticDecision &d
         return;
       }
     }
-    diagf("PASS", "genuine symbolic=%s", decision.symbolic.c_str());
+    diag::diagf("PASS", "genuine symbolic=%s", decision.symbolic.c_str());
     *pfEaten = FALSE;
     return;
   }
@@ -2633,7 +2630,7 @@ void TextService::cancel_current_key(ContextEntry &entry, BOOL *pfEaten) {
   // D072 §7.3: the key cannot lawfully pass; explicit CANCELLED recovery.
   const fusion::Key cancelled = entry.semantic.cancel_pass_recovery();
   if (cancelled.sequence != 0) {
-    diagf("CANCELLED_RECOVERY", "key.seq=%" PRIu64, cancelled.sequence);
+    diag::diagf("CANCELLED_RECOVERY", "key.seq=%" PRIu64, cancelled.sequence);
     *pfEaten = TRUE;
   } else {
     // The fixture reserves a recovery record and retires settled cancellations.
@@ -2659,18 +2656,18 @@ void TextService::handle_owned_state(ContextEntry &entry, const SemanticDecision
     // Never fake synchronous success: queue the owned key for async execution.
     entry.semantic.enqueue_state(*decision.key, decision.text);
     schedule_async_pump(entry);
-    diagf("STATE_ASYNC_FALLBACK", "key.seq=%" PRIu64, decision.key->sequence);
+    diag::diagf("STATE_ASYNC_FALLBACK", "key.seq=%" PRIu64, decision.key->sequence);
   }
 }
 
 void TextService::handle_owned_effect(ContextEntry &entry, const SemanticDecision &decision) {
   const fusion::Result proposed = entry.semantic.propose_effect(*decision.key);
-  diagf("HOST_COMMIT", "key.seq=%" PRIu64 " settled=%d", decision.key->sequence,
+  diag::diagf("HOST_COMMIT", "key.seq=%" PRIu64 " settled=%d", decision.key->sequence,
         static_cast<int>(proposed));
   if (proposed != fusion::Result::Accepted) {
     // Ownership already taken: settle explicitly rather than pretend.
     const fusion::Result cancelled = entry.semantic.host().cancel(*decision.key);
-    diagf("EFFECT_CANCELLED", "key.seq=%" PRIu64 " settled=%d", decision.key->sequence,
+    diag::diagf("EFFECT_CANCELLED", "key.seq=%" PRIu64 " settled=%d", decision.key->sequence,
           static_cast<int>(cancelled));
     return;
   }
@@ -2683,7 +2680,7 @@ void TextService::handle_owned_effect(ContextEntry &entry, const SemanticDecisio
   if (!executed) {
     entry.semantic.enqueue_effect(*decision.key, decision.text);
     schedule_async_pump(entry);
-    diagf("EFFECT_ASYNC_FALLBACK", "key.seq=%" PRIu64, decision.key->sequence);
+    diag::diagf("EFFECT_ASYNC_FALLBACK", "key.seq=%" PRIu64, decision.key->sequence);
   }
 }
 
@@ -2705,7 +2702,7 @@ void TextService::handle_reject_cleanup(ContextEntry &entry) {
   session->Release();
   if (!executed) {
     entry.cleanup.refused(serial);
-    diagf("CLEANUP_DEFERRED", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
+    diag::diagf("CLEANUP_DEFERRED", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
           static_cast<unsigned long>(inner));
     schedule_cleanup(entry);
   }
@@ -2722,7 +2719,7 @@ void TextService::schedule_cleanup(ContextEntry &entry) {
   session->Release();
   if (!async_admitted(outer, inner))
     entry.cleanup.refused(serial); // intent remains; next real key provides another opportunity
-  diagf("CLEANUP_ASYNC_REQUEST", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
+  diag::diagf("CLEANUP_ASYNC_REQUEST", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
         static_cast<unsigned long>(inner));
 }
 

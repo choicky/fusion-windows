@@ -21,10 +21,7 @@ void warn(const char *name, const char *details);
 // Test/driver support: upper bound honored for the auto-truncate behavior.
 inline constexpr std::size_t kMaxFileBytes = 2u * 1024u * 1024u;
 
-namespace detail {
-// Formats the event details in a bounded buffer and emits the event.
-// Logging failures are ignored, as in event().
+// Logs one event from its name and printf-style details, truncating at the buffer size and ignoring failures as in event().
 void diagf(const char *name, const char *fmt, ...);
-} // namespace detail
 
 } // namespace fusion::tsf::diag

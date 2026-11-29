@@ -13,9 +13,6 @@ namespace fusion::tsf {
 
 namespace {
 
-using detail::qi;
-using diag::detail::diagf;
-
 constexpr std::size_t kLedgerCapacity = 64; // Per-entry owned-key ledger, before the recovery slot.
 // Fcitx keeps per-field state such as Chinese/English. This bounds how many recently
 // used fields keep that state in addition to the focused top context.
@@ -153,7 +150,7 @@ ContextEntry *ContextRegistry::resolve(ITfContext *pic, ITfThreadMgr *thread_mgr
   const bool incoming_focused = top.get() == pic;
   evict_lru(top.get(), incoming_focused, teardown);
   if (entries_.size() >= kContextHardLimit) {
-    diagf("ENTRY_CAPACITY", "entries=%zu", entries_.size());
+    diag::diagf("ENTRY_CAPACITY", "entries=%zu", entries_.size());
     return nullptr;
   }
 
@@ -164,7 +161,7 @@ ContextEntry *ContextRegistry::resolve(ITfContext *pic, ITfThreadMgr *thread_mgr
   touch(*entry);
   ContextEntry *raw = entry.get();
   entries_.push_back(std::move(entry));
-  diagf("ENTRY_CREATE", "cid=%" PRIu64 " ctx=%p dim=%p entries=%zu", raw->semantic.context_id(),
+  diag::diagf("ENTRY_CREATE", "cid=%" PRIu64 " ctx=%p dim=%p entries=%zu", raw->semantic.context_id(),
         static_cast<void *>(pic), static_cast<void *>(dim), entries_.size());
   return raw;
 }
@@ -204,7 +201,7 @@ void ContextRegistry::evict_lru(ITfContext *top, bool incoming_focused,
           (!oldest || entry->last_use_ < oldest->last_use_))
         oldest = entry.get();
     if (!oldest) {
-      diagf("ENTRY_EVICT_BLOCKED", "reason=no-clean entries=%zu", entries_.size());
+      diag::diagf("ENTRY_EVICT_BLOCKED", "reason=no-clean entries=%zu", entries_.size());
       return;
     }
     evict(*oldest, "lru", teardown);
@@ -221,7 +218,7 @@ void ContextRegistry::evict(ContextEntry &entry, const char *reason, const Teard
   held->release_tsf_refs();
   held->cleanup_identity.reset();
   held->identity.reset();
-  diagf("ENTRY_EVICT", "cid=%" PRIu64 " reason=%s entries=%zu", cid, reason, size());
+  diag::diagf("ENTRY_EVICT", "cid=%" PRIu64 " reason=%s entries=%zu", cid, reason, size());
 }
 
 bool ContextRegistry::context_reports_document(ContextEntry &entry, ITfDocumentMgr *pdim) {
@@ -269,7 +266,7 @@ ContextRegistry::erase_document(ITfDocumentMgr *pdim, bool end_context, const Te
     if (end_context && (recorded || reported)) {
       if (result.reclaimed == 0)
         result.first_cid = entry.semantic.context_id();
-      diagf("ENTRY_DESTROY", "cid=%" PRIu64 " via=%s", entry.semantic.context_id(),
+      diag::diagf("ENTRY_DESTROY", "cid=%" PRIu64 " via=%s", entry.semantic.context_id(),
             reported ? "context-document" : "recorded-document");
       teardown(entry, reported ? "docmgr-reported" : "docmgr");
       it = entries_.erase(it);

@@ -8,8 +8,6 @@
 #include <windowsx.h>
 
 #include <algorithm>
-#include <cstdarg>
-#include <cstdio>
 #include <string>
 #include <utility>
 
@@ -49,17 +47,6 @@ std::wstring to_wide(const std::string &text) {
                           result.data(), count) != count)
     return {};
   return result;
-}
-
-// One content-free structured line, formatted here because `diag::event` takes the finished
-// string.
-void diagf(const char *name, const char *fmt, ...) {
-  char buffer[512];
-  va_list args;
-  va_start(args, fmt);
-  std::vsnprintf(buffer, sizeof(buffer), fmt, args);
-  va_end(args);
-  diag::event(name, buffer);
 }
 
 RECT to_rect(const LayoutRect &rect) { return RECT{rect.left, rect.top, rect.right, rect.bottom}; }
@@ -389,7 +376,7 @@ void CandidateView::note_shown() {
   // reason to lose the candidates, and the line says which case a report is looking at.
   const char *owner_source =
       owner_ == nullptr ? "none" : (owner_from_view_ ? "view" : "focus");
-  diagf("CANDIDATE_VIEW",
+  diag::diagf("CANDIDATE_VIEW",
         "shown owner=%p owner-source=%s rect=%ld,%ld,%ld,%ld topmost=1 immersive=%d",
         static_cast<void *>(owner_), owner_source, rect.left, rect.top, rect.right, rect.bottom,
         immersive);
