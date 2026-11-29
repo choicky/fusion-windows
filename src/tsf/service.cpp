@@ -1223,9 +1223,9 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
   bool mapped = entry->semantic.routes_key(action) && entry->semantic.engine_has_work_for(action);
   *pfEaten = entry->cleanup.pending() || entry->semantic.pass_probe() != fusion::Pass::Clear ||
              (mapped && hard_policy_allows(*entry));
-  // R53 measurement: the sequence number is what pairs this line with the `KEY_ARRIVAL` and
-  // `BACKEND` lines of the same physical key, so the log can answer "did T and K pair" without
-  // the log ever naming the key.
+  // R53 measurement: the sequence number pairs this line with the `KEY_ARRIVAL` line of the
+  // same physical key. An ordinary key's `BACKEND` line carries no seq, so the log can answer
+  // "did T and K pair" through the arrival without ever naming the key.
   const std::uint64_t seq = record_test_key();
   if (const char *mod = modifier_name(wparam, lparam)) {
     // T answers eligibility and dispatches nothing, so the two fields a dispatch would answer

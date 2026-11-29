@@ -1,6 +1,20 @@
 cmake_minimum_required(VERSION 3.20)
 project(FusionWindowsStage1 LANGUAGES CXX)
 
+# The matrix summary names the product-code commit this tree was configured from; no SHA is
+# hard-coded, and a tree without git records that it has no build identity.
+find_package(Git QUIET)
+if(GIT_FOUND)
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE FUSION_PRODUCT_SOURCE_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+endif()
+if(NOT FUSION_PRODUCT_SOURCE_COMMIT)
+  set(FUSION_PRODUCT_SOURCE_COMMIT "unknown build identity")
+endif()
+
 option(FUSION_WITH_FCITX5 "Enable the Stage 4A out-of-process Fcitx Host (FusionHost.exe + IPC)" OFF)
 option(FUSION_WITH_SETTINGS_UI "Build the upstream-derived FusionSettings.exe process" OFF)
 # The real-engine integration test types into the Host it connects to, so it runs
@@ -162,11 +176,8 @@ if(BUILD_TESTING)
     target_link_libraries(stage3c PRIVATE FusionFcitxHost MockBackend)
     add_test(NAME stage3c_faithful_frontend COMMAND stage3c)
 
-    # R53 measurement: the full keyboard matrix against the real pinned engine. The full run is
-    # a manual measurement (`key_matrix <outdir>`); the suite runs the subset the known cases
-    # need, so a regression in what the stopgap claims fails here.
-    # R53 measurement: a long-run soak of the real Host on a throwaway profile. Not a ctest
-    # entry — it runs for hours and measures rather than asserts.
+    # R53 measurement: a long-run soak of the real Host with Fcitx user data disabled. Not a
+    # ctest entry — it runs for hours and measures rather than asserts.
     add_executable(soak
       tests/soak.cpp
       src/ipc/pipe_client.cpp
@@ -179,9 +190,13 @@ if(BUILD_TESTING)
     target_compile_options(soak PRIVATE /W4 /WX /utf-8)
     target_link_libraries(soak PRIVATE MockBackend psapi)
 
+    # R53 measurement: the full keyboard matrix against the real pinned engine. The full run is
+    # a manual measurement (`key_matrix <outdir>`); the suite runs the subset the known cases
+    # need, so a regression in what the stopgap claims fails here.
     add_executable(key_matrix tests/key_matrix.cpp src/tsf/key_map.cpp src/tsf/semantic.cpp)
     target_include_directories(key_matrix PRIVATE src)
-    target_compile_definitions(key_matrix PRIVATE FUSION_WITH_FCITX5)
+    target_compile_definitions(key_matrix PRIVATE FUSION_WITH_FCITX5
+                               FUSION_PRODUCT_SOURCE_COMMIT="${FUSION_PRODUCT_SOURCE_COMMIT}")
     target_compile_options(key_matrix PRIVATE /W4 /WX /utf-8)
     target_link_libraries(key_matrix PRIVATE FusionFcitxHost MockBackend)
     add_test(NAME key_matrix_known_cases COMMAND key_matrix "${CMAKE_BINARY_DIR}" --quick)

@@ -17,9 +17,9 @@
 // The four cases the R53 stopgap claims are asserted; every other cell is recorded. A cell that
 // cannot be reached is reported with the reason, never skipped silently.
 //
-// Characters are the ones `ToUnicodeEx` returns for this thread's keyboard layout with the
-// matrix's own modifier state, which is exactly what the product's `physical_key` passes to
-// `translate_key`; nothing here re-implements the product's classification.
+// Characters are the ones `ToUnicodeEx` returns for this thread's keyboard layout with the same
+// modifier state the product's `physical_key` passes from `GetKeyboardState` — Shift, Ctrl, Alt
+// and NumLock — before it calls `translate_key`; nothing here re-implements the classification.
 
 #include "fusion/backend.hpp"
 #include "tsf/key_map.hpp"
@@ -148,7 +148,7 @@ const KeyDef kKeys[] = {
     {0x39, "9", "digit", kNoKeysym, 0x0A, false, true},
     // OEM punctuation, including the 102nd key.
     {0xBA, "OEM_1", "oem", kNoKeysym, 0x27, false, true},
-    {0xBB, "OEM_PLUS", "oem", kNoKeysym, 0x0C, false, true},
+    {0xBB, "OEM_PLUS", "oem", kNoKeysym, 0x0D, false, true},
     {0xBC, "OEM_COMMA", "oem", kNoKeysym, 0x33, false, true},
     {0xBD, "OEM_MINUS", "oem", kNoKeysym, 0x0C, false, true},
     {0xBE, "OEM_PERIOD", "oem", kNoKeysym, 0x34, false, true},
@@ -311,7 +311,7 @@ struct Modifier {
 const Modifier kModifiers[] = {
     {"none", false, false, false},     {"shift", true, false, false},
     {"ctrl", false, true, false},      {"alt", false, false, true},
-    {"ctrl+shift", true, true, false}, {"ctrl+alt", true, true, true},
+    {"ctrl+shift", true, true, false}, {"ctrl+alt", false, true, true},
 };
 
 // X11 state bits, the shape `BackendStimulus::modifiers` carries. The shell only ever sends the
@@ -402,13 +402,18 @@ std::string utf8_of(char32_t code) {
   return text;
 }
 
-// The character `physical_key` would hand to `translate_key`: ToUnicodeEx with the matrix's own
-// modifier state, against this thread's layout. A dead key (count < 0) and a multi-unit result
-// are not text this matrix can present, and are reported as "no character".
-char32_t character_for(const KeyDef &key, bool shift, bool numlock) {
+// The character `physical_key` would hand to `translate_key`: the same ToUnicodeEx call on the
+// keyboard state the product builds from GetKeyboardState, with every modifier of this cell set
+// and flag 4 leaving dead-key state untouched. A dead key (count < 0) and a multi-unit result are
+// not text this matrix can present, and are reported as "no character".
+char32_t character_for(const KeyDef &key, const Modifier &modifier, bool numlock) {
   BYTE state[256] = {};
-  if (shift)
+  if (modifier.shift)
     state[VK_SHIFT] = 0x80;
+  if (modifier.ctrl)
+    state[VK_CONTROL] = 0x80;
+  if (modifier.alt)
+    state[VK_MENU] = 0x80;
   if (numlock)
     state[VK_NUMLOCK] = 0x01;
   wchar_t text[8] = {};
@@ -422,7 +427,7 @@ char32_t character_for(const KeyDef &key, bool shift, bool numlock) {
 }
 
 KeyAction action_for(const KeyDef &key, const Modifier &modifier, bool numlock) {
-  const char32_t character = key.text ? character_for(key, modifier.shift, numlock) : 0;
+  const char32_t character = key.text ? character_for(key, modifier, numlock) : 0;
   return translate_key(key.vk, modifier.ctrl, modifier.alt, false, character, modifier.shift,
                        false, key.scan);
 }
@@ -497,20 +502,15 @@ bool reach_state(SemanticController &controller, State state, Document &doc, std
   };
   switch (state) {
   case State::Inactive: {
-    // F6 is bound in this backend's own instance as Fcitx's own trigger key, which is how
-    // stage3c reaches the off state: a global key is handled before any input method and does
-    // not need an active context. The toggle's own batch reports the state the context was in
-    // *before* it, so the shell still believes the engine is on; one more key is needed for it
-    // to learn the off state, and that key has to be one an active engine would compose —
-    // a character-less key is forwarded by both states and would teach nothing. The letter is
-    // therefore delivered by the R44 fallback, which is the stopgap's own first-key behaviour.
     (void)press(translate_key(0x74, false, false, false)); // bind and activate the context
     if (!toggle_off())
       return false;
-    // The toggle's own batch reports the state the context was in *before* it, so the shell
-    // still believes the engine is on; one more key is needed for it to learn the off state,
-    // and it has to be one an active engine would compose — a character-less key is forwarded
-    // by both states and would teach nothing.
+    // The lone Shift is the toggle: no engine trigger key is bound here. Its own batch reports
+    // the state the context was in *before* it, so the shell still believes the engine is on;
+    // one more key is needed for it to learn the off state, and that key has to be one an active
+    // engine would compose — a character-less key is forwarded by both states and would teach
+    // nothing. The letter is therefore delivered by the R44 fallback, which is the stopgap's own
+    // first-key behaviour.
     (void)press(translate_key(0x58, false, false, false, U'x'));
     // The check is the engine's, not the shell's: an active engine would have started a
     // composition on that letter, and the off slot forwards it. Asking the shell's own predicate
@@ -645,7 +645,7 @@ Cell measure_cell(Fixture &fixture, const KeyDef &key, State state, const Modifi
   }
 
   const bool numlock = key.numpad && !key.numlock_off;
-  const char32_t character = key.text ? character_for(key, modifier.shift, numlock) : 0;
+  const char32_t character = key.text ? character_for(key, modifier, numlock) : 0;
   const KeyAction action = action_for(key, modifier, numlock);
   // The keysym the key carries on its own. `translate_key` returns before its keysym table for
   // a Ctrl/Alt/Win chord (that is the platform policy), so a chord's own action has none; the
@@ -767,7 +767,8 @@ const char *const kClasses[] = {"letter",     "digit",  "oem",    "function",
 const char *const kModifierNames[] = {"none", "shift", "ctrl", "alt", "ctrl+shift", "ctrl+alt"};
 const char *const kVerdicts[] = {"ok", "LOST", "MISSED", "FALLBACK", "RECOVERY", "unreached"};
 
-void write_summary(const std::string &path, const std::vector<Cell> &cells) {
+void write_summary(const std::string &path, const std::vector<Cell> &cells,
+                   const std::string &product_commit) {
   std::ofstream out(path, std::ios::binary);
   require(out.good(), "cannot open the summary output");
   std::map<std::string, int> by_verdict;
@@ -780,12 +781,13 @@ void write_summary(const std::string &path, const std::vector<Cell> &cells) {
   }
 
   out << "# R53 key matrix — measured result\n\n";
-  out << "Produced by `tests/key_matrix.cpp` against the pinned engine, current `main` (R53 "
-         "stopgap included). One row per (key, state, modifier); the CSV beside this file is the "
-         "full matrix. `T` is the answer `OnTestKeyDown` gives (the shell's `routes_key` and "
-         "`engine_has_work_for`, with the hard policy allowed); `K` is the key path's own result; "
-         "`engine` is what Fcitx answered, either from the batch the dispatch produced or from a "
-         "direct probe of a second context in the same state.\n\n";
+  out << "Produced by `tests/key_matrix.cpp` against the pinned engine, built from product-code "
+         "commit " << product_commit << " (R53 stopgap included). One row per (key, state, "
+         "modifier); the CSV beside this file is the full matrix. `T` is the answer "
+         "`OnTestKeyDown` gives (the shell's `routes_key` and `engine_has_work_for`, with the hard "
+         "policy allowed); `K` is the key path's own result; `engine` is what Fcitx answered, "
+         "either from the batch the dispatch produced or from a direct probe of a second context "
+         "in the same state.\n\n";
   out << "Total cells: **" << cells.size() << "**\n\n";
   out << "| verdict | cells |\n|---|---|\n";
   for (const char *verdict : kVerdicts)
@@ -916,8 +918,7 @@ int main(int argc, char **argv) {
 
     // The owner's own profile shape: one input method (双拼), which is what makes the engine's
     // modifier-only "temporarily switch" binding a toggle into its off slot rather than a switch
-    // to a second method. F6 is bound as the engine's own trigger key so the off state can also
-    // be reached without a modifier-only release.
+    // to a second method; no engine trigger key is bound.
     Fixture fixture;
     FcitxBackendOptions base;
     base.fixture_input_methods = {"shuangpin"};
@@ -965,7 +966,7 @@ int main(int argc, char **argv) {
     const std::string csv = out_dir + "/key-matrix.csv";
     const std::string summary = out_dir + "/key-matrix-summary.md";
     write_csv(csv, cells);
-    write_summary(summary, cells);
+    write_summary(summary, cells, FUSION_PRODUCT_SOURCE_COMMIT);
     check_known_cases(cells);
     std::printf("PASS key matrix: %zu cells, CSV %s, summary %s\n", cells.size(), csv.c_str(),
                 summary.c_str());

@@ -1,17 +1,16 @@
-// R53 measurement: a long-run soak of the product Host on a throwaway profile.
+// R53 measurement: a long-run soak of the product Host with Fcitx user data disabled.
 //
-// Not a test and not a gate: it runs FusionHost.exe with its own pipe, its own Fcitx
-// configuration and data directories, and several client connections typing at once, and it
-// records the series the reviewer asked for — memory, handles, threads, per-key round-trip
-// latency, and what the engine's own user-data writes did to that latency.
+// Not a test and not a gate: it runs FusionHost.exe on its own pipe with several client
+// connections typing at once, and records the series the reviewer asked for — memory, handles,
+// threads and per-key round-trip latency.
 //
-// It never touches %APPDATA%\Fcitx5, and that costs the soak one of the series it was meant to
-// record. Measured: this runtime does not honour FCITX_CONFIG_HOME/FCITX_DATA_HOME on Windows —
-// a run with both pointing at a throwaway directory still wrote its learning data into the real
-// %APPDATA%\Fcitx5 (2026-11-02, recorded in the R53 report). The only safe isolation this
-// platform offers is FUSION_FCITX_SKIP_USER_PATH=1, which is what this harness sets: the engine
-// then persists nothing, so the autosave / user-data-write series cannot be measured here and
-// the soak reports zeros for it rather than guessing.
+// It never touches %APPDATA%\Fcitx5. Measured: this runtime does not honour
+// FCITX_CONFIG_HOME/FCITX_DATA_HOME on Windows — a run with both pointing at a throwaway
+// directory still wrote its learning data into the real %APPDATA%\Fcitx5 (2026-11-02, recorded
+// in the R53 report). The only safe isolation this platform offers is
+// FUSION_FCITX_SKIP_USER_PATH=1, which is what this harness sets and requires the Host to
+// announce in host.log before a client connects. The engine then persists nothing, so the
+// autosave / user-data-write series cannot be measured here at all.
 //
 // usage: soak <minutes> <clients> <outdir> [pipe-suffix]
 
@@ -20,6 +19,7 @@
 #include "fusion/settings_protocol.hpp"
 #include "ipc/ipc_backend.hpp"
 #include "ipc/pipe_client.hpp"
+#include "soak_isolation.hpp"
 #include "tsf/key_map.hpp"
 #include "tsf/semantic.hpp"
 
@@ -41,6 +41,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -55,7 +56,6 @@ namespace {
 
 constexpr std::chrono::milliseconds kWait{10000};
 constexpr std::chrono::milliseconds kSamplePeriod{10 * 60 * 1000}; // every 10 minutes
-constexpr std::chrono::milliseconds kWriteWindow{2000};            // "during a save"
 
 std::wstring executable_directory() {
   wchar_t path[MAX_PATH] = {};
@@ -103,9 +103,8 @@ public:
 
   bool start() {
     kill();
-    // The Host's own stderr is the only place it says which Fcitx directories it resolved, so
-    // the soak keeps it: that line is the proof the throwaway profile was used and the owner's
-    // own data was not.
+    // The Host's own stderr is the only place it says whether Fcitx user data is enabled, so
+    // the soak keeps it: the DISABLED announcement is the proof the owner's data is untouched.
     if (log_file_ == INVALID_HANDLE_VALUE) {
       // The child must actually inherit this handle: passing it as hStdOutput/hStdError with
       // bInheritHandles=TRUE is not enough when CreateFileW was given null security attributes.
@@ -195,19 +194,13 @@ private:
   HANDLE process_ = nullptr;
 };
 
-// One key's round-trip cost, with the wall clock it happened at (ms since the soak started).
+// One key's round-trip cost.
 struct Sample {
-  std::uint64_t at_ms = 0;
   double micros = 0;
 };
 
 std::mutex samples_mutex;
 std::vector<Sample> samples;
-
-std::uint64_t g_start = 0;
-std::uint64_t now_ms() {
-  return static_cast<std::uint64_t>(GetTickCount64()) - g_start;
-}
 
 double percentile(std::vector<double> values, double fraction) {
   if (values.empty())
@@ -215,48 +208,6 @@ double percentile(std::vector<double> values, double fraction) {
   std::sort(values.begin(), values.end());
   const std::size_t index = static_cast<std::size_t>(fraction * (values.size() - 1));
   return values[index];
-}
-
-// The profile directory the Host writes: file count, total bytes and the newest write time, so
-// the sampler can tell whether a save happened inside the window it is reporting.
-struct ProfileState {
-  std::size_t files = 0;
-  unsigned long long bytes = 0;
-  unsigned long long newest_write_ms = 0;
-  bool valid = false;
-};
-
-ProfileState scan_profile(const std::wstring &root) {
-  ProfileState state;
-  WIN32_FIND_DATAW data{};
-  const std::wstring pattern = root + L"\\*";
-  HANDLE find = FindFirstFileW(pattern.c_str(), &data);
-  if (find == INVALID_HANDLE_VALUE)
-    return state;
-  state.valid = true;
-  do {
-    const std::wstring name = data.cFileName;
-    if (name == L"." || name == L"..")
-      continue;
-    const std::wstring full = root + L"\\" + name;
-    if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-      const ProfileState child = scan_profile(full);
-      state.files += child.files;
-      state.bytes += child.bytes;
-      if (child.newest_write_ms > state.newest_write_ms)
-        state.newest_write_ms = child.newest_write_ms;
-      continue;
-    }
-    ++state.files;
-    state.bytes += (static_cast<unsigned long long>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
-    const ULARGE_INTEGER stamp{data.ftLastWriteTime.dwLowDateTime,
-                               data.ftLastWriteTime.dwHighDateTime};
-    const unsigned long long ms = stamp.QuadPart / 10000ull; // 100 ns since 1601 -> ms
-    if (ms > state.newest_write_ms)
-      state.newest_write_ms = ms;
-  } while (FindNextFileW(find, &data));
-  FindClose(find);
-  return state;
 }
 
 // A settings read on its own connection: the Host serves one settings request per connection
@@ -373,13 +324,9 @@ int main(int argc, char **argv) {
   if (minutes <= 0 || clients <= 0)
     return 2;
 
-  // No user data: the only isolation this runtime offers (see the header). The directory is
-  // still created and still scanned, so a run that unexpectedly writes anything is visible in
-  // the CSV instead of silently changing the owner's profile.
-  const std::string profile = out_dir + "\\profile";
+  // No user data: the only isolation this runtime offers (see the header). The Host must prove
+  // it took effect before any client connects; the check is in the pure function beside this one.
   CreateDirectoryA(out_dir.c_str(), nullptr);
-  CreateDirectoryA(profile.c_str(), nullptr);
-  const std::wstring profile_w(profile.begin(), profile.end());
   SetEnvironmentVariableW(L"FUSION_FCITX_SKIP_USER_PATH", L"1");
 
   const std::wstring executable = executable_directory() + L"\\FusionHost.exe";
@@ -398,6 +345,18 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "FAIL the Host did not listen\n");
     return 1;
   }
+  // After the pipe is listening and before any client connects, require the Host's own
+  // announcement. Without it the run cannot claim isolation from the owner's Fcitx data.
+  std::ifstream log(out_dir + "\\host.log", std::ios::binary);
+  const std::string host_text((std::istreambuf_iterator<char>(log)),
+                              std::istreambuf_iterator<char>());
+  if (!fusion::test::host_reports_user_data_disabled(host_text)) {
+    host.kill();
+    std::fprintf(stderr,
+                 "FAIL the Host did not announce that Fcitx user data is DISABLED in %ls\n",
+                 host_log.c_str());
+    return 1;
+  }
 
   std::vector<std::unique_ptr<Client>> connections;
   for (int i = 0; i < clients; ++i) {
@@ -410,7 +369,6 @@ int main(int argc, char **argv) {
   }
   std::printf("soak: %d clients connected, %d minutes\n", clients, minutes);
 
-  g_start = GetTickCount64();
   std::atomic<bool> stop{false};
   // A failed reconnect is a recorded outage, not a reason to lose the whole run. The typist
   // skips dispatch until a controller exists again and counts the failure here.
@@ -439,7 +397,7 @@ int main(int argc, char **argv) {
         const double micros = client.type_one_key();
         {
           std::lock_guard<std::mutex> guard(samples_mutex);
-          samples.push_back(Sample{now_ms(), micros});
+          samples.push_back(Sample{micros});
         }
         std::this_thread::sleep_for(period + std::chrono::milliseconds(jitter() % 60));
       }
@@ -449,13 +407,12 @@ int main(int argc, char **argv) {
   const std::string csv_path = out_dir + "\\soak.csv";
   std::ofstream csv(csv_path, std::ios::binary);
   csv << "minute,private_bytes,handles,threads,keys,keys_this_window,p50_us,p99_us,max_us,"
-         "profile_files,profile_bytes,profile_written,max_us_near_write,settings_ok\r\n";
+         "settings_ok\r\n";
   csv.flush();
 
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(minutes);
   int window = 0;
   unsigned long long total_keys = 0;
-  ProfileState previous_profile = scan_profile(profile_w);
   while (std::chrono::steady_clock::now() < deadline) {
     const auto next = std::min(deadline, std::chrono::steady_clock::now() + kSamplePeriod);
     std::this_thread::sleep_until(next);
@@ -470,47 +427,19 @@ int main(int argc, char **argv) {
     micros.reserve(window_samples.size());
     for (const Sample &sample : window_samples)
       micros.push_back(sample.micros);
-    const ProfileState profile_now = scan_profile(profile_w);
-    FILETIME wall_filetime{};
-    GetSystemTimeAsFileTime(&wall_filetime);
-    const unsigned long long wall_now =
-        ((static_cast<unsigned long long>(wall_filetime.dwHighDateTime) << 32) |
-         wall_filetime.dwLowDateTime) /
-        10000ull;
-    const bool wrote = profile_now.newest_write_ms != previous_profile.newest_write_ms ||
-                       profile_now.files != previous_profile.files ||
-                       profile_now.bytes != previous_profile.bytes;
-    // Keys that arrived within the write window after the newest write: their latency is the
-    // cost of a save that landed while the user was typing.
-    double near_write = 0.0;
-    if (wrote) {
-      const unsigned long long newest = profile_now.newest_write_ms;
-      const unsigned long long since = now_ms();
-      for (const Sample &sample : window_samples) {
-        // `at_ms` is the soak-relative time the key was dispatched; `wall_now` is the wall clock
-        // now, so this is the wall clock of that key.
-        const unsigned long long at_wall = wall_now - (since - sample.at_ms);
-        if (at_wall + static_cast<unsigned long long>(kWriteWindow.count()) >= newest &&
-            sample.micros > near_write)
-          near_write = sample.micros;
-      }
-    }
     const bool settings = settings_read(name);
     total_keys += micros.size();
     csv << window * 10 << ',' << metrics.private_bytes << ',' << metrics.handles << ','
-        << metrics.threads << ',' << total_keys << ','
-        << micros.size() << ',' << percentile(micros, 0.50) << ',' << percentile(micros, 0.99)
-        << ',' << percentile(micros, 1.0) << ',' << profile_now.files << ','
-        << profile_now.bytes << ',' << (wrote ? 1 : 0) << ',' << near_write << ','
-        << (settings ? 1 : 0) << "\r\n";
+        << metrics.threads << ',' << total_keys << ',' << micros.size() << ','
+        << percentile(micros, 0.50) << ',' << percentile(micros, 0.99) << ','
+        << percentile(micros, 1.0) << ',' << (settings ? 1 : 0) << "\r\n";
     csv.flush();
     std::printf("window %d: keys=%zu p50=%.0fus p99=%.0fus max=%.0fus private=%llu handles=%lu "
-                "threads=%lu profile_files=%zu wrote=%d settings=%d\n",
+                "threads=%lu settings=%d\n",
                 window, micros.size(), percentile(micros, 0.50), percentile(micros, 0.99),
                 percentile(micros, 1.0), metrics.private_bytes, metrics.handles, metrics.threads,
-                profile_now.files, wrote ? 1 : 0, settings ? 1 : 0);
+                settings ? 1 : 0);
     std::fflush(stdout);
-    previous_profile = profile_now;
   }
 
   stop.store(true);
