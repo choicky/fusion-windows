@@ -1,6 +1,27 @@
 cmake_minimum_required(VERSION 3.20)
 project(FusionWindowsStage1 LANGUAGES CXX)
 
+# FUSION_BUILD_ID is captured at configure time, so a tree must be reconfigured after a commit
+# for the identity to match. An explicit -DFUSION_BUILD_ID=... always wins.
+if(NOT DEFINED FUSION_BUILD_ID)
+  find_package(Git QUIET)
+  if(GIT_FOUND)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      OUTPUT_VARIABLE FUSION_BUILD_ID
+      OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  endif()
+endif()
+if(NOT FUSION_BUILD_ID)
+  set(FUSION_BUILD_ID "unknown build identity")
+endif()
+
+set(FUSION_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${FUSION_GENERATED_INCLUDE_DIR}/fusion")
+configure_file(cmake/build_identity.hpp.in
+               "${FUSION_GENERATED_INCLUDE_DIR}/fusion/build_identity.hpp" @ONLY)
+
 option(FUSION_WITH_FCITX5 "Enable the Stage 4A out-of-process Fcitx Host (FusionHost.exe + IPC)" OFF)
 option(FUSION_WITH_SETTINGS_UI "Build the upstream-derived FusionSettings.exe process" OFF)
 # The real-engine integration test types into the Host it connects to, so it runs
@@ -46,6 +67,7 @@ if(WIN32 AND MSVC)
     src/tsf/guids.cpp
     src/tsf/key_map.cpp
     src/tsf/diag.cpp
+    src/tsf/key_pairing.cpp
     src/tsf/semantic.cpp
     src/tsf/candidate_view.cpp
     src/tsf/display_attribute.cpp
@@ -53,8 +75,7 @@ if(WIN32 AND MSVC)
     src/tsf/register.cpp
     src/tsf/dll.cpp
     src/tsf/fusiontsf.def)
-  target_include_directories(FusionTsf PRIVATE include src tests "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  configure_file(src/tsf/build_identity.hpp.in generated/tsf/build_identity.hpp @ONLY)
+  target_include_directories(FusionTsf PRIVATE include src tests "${FUSION_GENERATED_INCLUDE_DIR}")
   target_compile_features(FusionTsf PRIVATE cxx_std_20)
   set_target_properties(FusionTsf PROPERTIES CXX_EXTENSIONS OFF)
   target_compile_options(FusionTsf PRIVATE /W4 /WX /utf-8)
@@ -160,6 +181,30 @@ if(BUILD_TESTING)
     target_compile_options(stage3c PRIVATE /W4 /WX /utf-8)
     target_link_libraries(stage3c PRIVATE FusionFcitxHost MockBackend)
     add_test(NAME stage3c_faithful_frontend COMMAND stage3c)
+
+    # R53 measurement: a long-run soak of the real Host with Fcitx user data disabled. Not a
+    # ctest entry — it runs for hours and measures rather than asserts.
+    add_executable(soak
+      tests/soak.cpp
+      src/ipc/pipe_client.cpp
+      src/ipc/pipe_security.cpp
+      src/ipc/ipc_backend.cpp
+      src/tsf/key_map.cpp
+      src/tsf/semantic.cpp)
+    target_include_directories(soak PRIVATE src)
+    target_compile_features(soak PRIVATE cxx_std_20)
+    target_compile_options(soak PRIVATE /W4 /WX /utf-8)
+    target_link_libraries(soak PRIVATE MockBackend psapi)
+
+    # R53 measurement: the full keyboard matrix against the real pinned engine. The full run is
+    # a manual measurement (`key_matrix <outdir>`); the suite runs the subset the known cases
+    # need, so a regression in what the stopgap claims fails here.
+    add_executable(key_matrix tests/key_matrix.cpp src/tsf/key_map.cpp src/tsf/semantic.cpp)
+    target_include_directories(key_matrix PRIVATE src "${FUSION_GENERATED_INCLUDE_DIR}")
+    target_compile_definitions(key_matrix PRIVATE FUSION_WITH_FCITX5)
+    target_compile_options(key_matrix PRIVATE /W4 /WX /utf-8)
+    target_link_libraries(key_matrix PRIVATE FusionFcitxHost MockBackend)
+    add_test(NAME key_matrix_known_cases COMMAND key_matrix "${CMAKE_BINARY_DIR}" --quick)
 
     # U7: the tray's transition rules (no window, no desktop session needed).
     add_executable(tray_state tests/tray_state.cpp)
@@ -390,6 +435,19 @@ if(BUILD_TESTING)
   target_link_libraries(rg0 PRIVATE FusionMock)
 
   if(WIN32 AND MSVC)
+  # R53 measurement: the T/K pairing counters, a pure state machine with no TSF in it.
+  add_executable(key_pairing tests/key_pairing.cpp src/tsf/key_pairing.cpp)
+  target_include_directories(key_pairing PRIVATE src)
+  target_compile_features(key_pairing PRIVATE cxx_std_20)
+  target_compile_options(key_pairing PRIVATE /W4 /WX /utf-8)
+  add_test(NAME key_pairing_counters COMMAND key_pairing)
+
+    add_executable(soak_isolation tests/soak_isolation.cpp)
+    target_include_directories(soak_isolation PRIVATE include)
+    target_compile_features(soak_isolation PRIVATE cxx_std_20)
+    target_compile_options(soak_isolation PRIVATE /W4 /WX /utf-8)
+    add_test(NAME soak_isolation COMMAND soak_isolation)
+
     add_executable(diag_policy tests/diag_policy.cpp src/tsf/diag.cpp src/tsf/key_map.cpp)
     target_include_directories(diag_policy PRIVATE src)
     target_compile_features(diag_policy PRIVATE cxx_std_20)

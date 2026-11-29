@@ -31,6 +31,7 @@
 // task's event trigger (User32 1077 -> start the Host again), not this process.
 
 #include "fusion/backend.hpp"
+#include "fusion/fcitx_user_data_isolation.hpp"
 #include "fusion/ipc_protocol.hpp"
 #include "host/host_diag.hpp"
 #include "host/host_server.hpp"
@@ -295,9 +296,8 @@ int run_host(const std::vector<std::wstring> &arguments) {
     std::fprintf(stderr, "[FusionHost] Fcitx user path: standard (per-user Fcitx paths)\n");
     fusion::host::diag::event("fcitx_user_path", "enabled=1");
   } else {
-    std::fprintf(stderr,
-                 "[FusionHost] WARNING: FUSION_FCITX_SKIP_USER_PATH is set - Fcitx user data is "
-                 "DISABLED (no persistence, no user dictionary)\n");
+    std::fprintf(stderr, "[FusionHost] WARNING: %s (no persistence, no user dictionary)\n",
+                 fusion::kFcitxUserDataDisabledAnnouncement);
     fusion::host::diag::event("fcitx_user_path", "enabled=0");
   }
 
