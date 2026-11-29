@@ -12,7 +12,7 @@
 // announce in host.log before a client connects. The engine then persists nothing, so the
 // autosave / user-data-write series cannot be measured here at all.
 //
-// usage: soak <minutes> <clients> <outdir> [pipe-suffix]
+// usage: soak <minutes> <clients> <outdir> [pipe-suffix] [--churn-every N]
 
 #include "fusion/backend.hpp"
 #include "fusion/ipc_protocol.hpp"
@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -55,7 +56,9 @@ using namespace fusion::tsf;
 namespace {
 
 constexpr std::chrono::milliseconds kWait{10000};
-constexpr std::chrono::milliseconds kSamplePeriod{10 * 60 * 1000}; // every 10 minutes
+constexpr std::chrono::minutes kSamplePeriod{10};
+constexpr std::chrono::minutes kChurnSamplePeriod{1};
+std::atomic<unsigned long long> bind_refusals{0};
 
 std::wstring executable_directory() {
   wchar_t path[MAX_PATH] = {};
@@ -233,13 +236,15 @@ bool settings_read(const std::wstring &pipe) {
 class Client {
 public:
   Client(std::wstring pipe, std::uint64_t context, std::uint32_t seed)
-      : backend_(std::move(pipe)), context_(context), random_(seed) {}
+      : backend_(std::move(pipe), [](std::uint64_t) noexcept { ++bind_refusals; }),
+        context_(context), random_(seed) {}
 
   bool start() {
     if (!connect_with_retry(backend_, kWait))
       return false;
     controller_ = std::make_unique<SemanticController>(context_, 128, backend_, 2);
-    return controller_->semantic_ready();
+    live_ = controller_->semantic_ready();
+    return live_;
   }
 
   // Types one key and returns its round-trip cost in microseconds. The script is a realistic
@@ -256,10 +261,26 @@ public:
   }
 
   bool healthy() const { return controller_ != nullptr && controller_->semantic_ready(); }
-  void stop() {
+  bool live() const { return live_; }
+  std::size_t contexts_started() const { return contexts_started_; }
+
+  bool stop() {
+    const bool established_before = backend_.link_status().state == LinkState::Established;
     if (controller_)
       controller_->destroy();
     controller_.reset();
+    live_ = false;
+    // Unbind is synchronous. A lost or invalid reply drops the link.
+    return established_before && backend_.link_status().state == LinkState::Established;
+  }
+
+  bool rotate() {
+    const bool dropped = stop();
+    ++context_;
+    const bool started = start();
+    if (started)
+      ++contexts_started_;
+    return dropped && started;
   }
 
 private:
@@ -306,6 +327,8 @@ private:
   std::unique_ptr<SemanticController> controller_;
   std::uint64_t context_ = 0;
   std::uint64_t step_ = 0;
+  std::size_t contexts_started_ = 1;
+  bool live_ = false;
   std::mt19937 random_;
 };
 
@@ -313,14 +336,28 @@ private:
 
 int main(int argc, char **argv) {
   if (argc < 4) {
-    std::fprintf(stderr, "usage: soak <minutes> <clients> <outdir> [pipe-suffix]\n");
+    std::fprintf(stderr, "usage: soak <minutes> <clients> <outdir> [pipe-suffix] [--churn-every N]\n");
     return 2;
   }
   const int minutes = std::atoi(argv[1]);
   const int clients = std::atoi(argv[2]);
   const std::string out_dir = argv[3];
-  const std::wstring suffix = argc > 4 ? std::wstring(argv[4], argv[4] + std::strlen(argv[4]))
-                                       : L"main";
+  std::wstring suffix = L"main";
+  int option = 4;
+  if (argc > option && std::strncmp(argv[option], "--", 2) != 0) {
+    const std::string name = argv[option++];
+    suffix.assign(name.begin(), name.end());
+  }
+  std::size_t churn_every = 0;
+  if (argc > option) {
+    if (argc - option != 2 || std::strcmp(argv[option], "--churn-every") != 0)
+      return 2;
+    const char *number = argv[option + 1];
+    const char *end = number + std::strlen(number);
+    const auto parsed = std::from_chars(number, end, churn_every);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || churn_every == 0)
+      return 2;
+  }
   if (minutes <= 0 || clients <= 0)
     return 2;
 
@@ -373,6 +410,8 @@ int main(int argc, char **argv) {
   // A failed reconnect is a recorded outage, not a reason to lose the whole run. The typist
   // skips dispatch until a controller exists again and counts the failure here.
   std::atomic<unsigned long long> reconnect_failures{0};
+  std::atomic<unsigned long long> churn_failures{0};
+  std::mutex bindings_mutex;
   std::vector<std::thread> typists;
   for (int i = 0; i < clients; ++i) {
     typists.emplace_back([&, i] {
@@ -380,6 +419,7 @@ int main(int argc, char **argv) {
       // in lock step.
       const auto period = std::chrono::milliseconds(300 + i * 17);
       std::mt19937 jitter(static_cast<std::uint32_t>(i) + 91u);
+      std::size_t keys_since_rotation = 0;
       while (!stop.load()) {
         Client &client = *connections[static_cast<std::size_t>(i)];
         if (!client.healthy()) {
@@ -387,8 +427,15 @@ int main(int argc, char **argv) {
           // Host stays unavailable past the timeout, start() returns false with controller_
           // cleared: typing here would dereference it and end the run. Count the outage and
           // keep this client idle until a later attempt succeeds.
-          client.stop();
-          if (!client.start()) {
+          bool reconnected = false;
+          {
+            std::lock_guard guard(bindings_mutex);
+            client.stop();
+            reconnected = client.start();
+          }
+          if (churn_every != 0)
+            ++churn_failures; // a lost link interrupts acknowledgement-based accounting
+          if (!reconnected) {
             ++reconnect_failures;
             std::this_thread::sleep_for(period + std::chrono::milliseconds(jitter() % 60));
             continue;
@@ -399,6 +446,12 @@ int main(int argc, char **argv) {
           std::lock_guard<std::mutex> guard(samples_mutex);
           samples.push_back(Sample{micros});
         }
+        if (churn_every != 0 && ++keys_since_rotation == churn_every) {
+          keys_since_rotation = 0;
+          std::lock_guard guard(bindings_mutex);
+          if (!client.rotate())
+            ++churn_failures;
+        }
         std::this_thread::sleep_for(period + std::chrono::milliseconds(jitter() % 60));
       }
     });
@@ -407,14 +460,17 @@ int main(int argc, char **argv) {
   const std::string csv_path = out_dir + "\\soak.csv";
   std::ofstream csv(csv_path, std::ios::binary);
   csv << "minute,private_bytes,handles,threads,keys,keys_this_window,p50_us,p99_us,max_us,"
-         "settings_ok\r\n";
+         "settings_ok,live_contexts,bind_refusals\r\n";
   csv.flush();
 
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(minutes);
+  const auto began = std::chrono::steady_clock::now();
+  const auto deadline = began + std::chrono::minutes(minutes);
+  const auto period = churn_every == 0 ? kSamplePeriod : kChurnSamplePeriod;
   int window = 0;
+  bool plateau = true;
   unsigned long long total_keys = 0;
   while (std::chrono::steady_clock::now() < deadline) {
-    const auto next = std::min(deadline, std::chrono::steady_clock::now() + kSamplePeriod);
+    const auto next = std::min(deadline, began + (window + 1) * period);
     std::this_thread::sleep_until(next);
     ++window;
     const HostProcess::Metrics metrics = host.sample();
@@ -429,10 +485,21 @@ int main(int argc, char **argv) {
       micros.push_back(sample.micros);
     const bool settings = settings_read(name);
     total_keys += micros.size();
-    csv << window * 10 << ',' << metrics.private_bytes << ',' << metrics.handles << ','
+    // Sample between rotations. Every counted bind was acknowledged and every
+    // preceding drop completed on the same link. A lost link fails churn mode.
+    std::ptrdiff_t live_contexts = 0;
+    {
+      std::lock_guard guard(bindings_mutex);
+      live_contexts = std::count_if(connections.begin(), connections.end(),
+                                    [](const auto &client) { return client->live(); });
+    }
+    plateau = plateau && live_contexts == clients && metrics.valid;
+    const auto sampled_minute = std::chrono::duration_cast<std::chrono::minutes>(next - began);
+    csv << sampled_minute.count() << ',' << metrics.private_bytes << ',' << metrics.handles << ','
         << metrics.threads << ',' << total_keys << ',' << micros.size() << ','
         << percentile(micros, 0.50) << ',' << percentile(micros, 0.99) << ','
-        << percentile(micros, 1.0) << ',' << (settings ? 1 : 0) << "\r\n";
+        << percentile(micros, 1.0) << ',' << (settings ? 1 : 0) << ',' << live_contexts << ','
+        << bind_refusals.load() << "\r\n";
     csv.flush();
     std::printf("window %d: keys=%zu p50=%.0fus p99=%.0fus max=%.0fus private=%llu handles=%lu "
                 "threads=%lu settings=%d\n",
@@ -446,10 +513,21 @@ int main(int argc, char **argv) {
   for (auto &thread : typists)
     thread.join();
   for (auto &client : connections)
-    client->stop();
+    if (!client->stop() && churn_every != 0)
+      ++churn_failures;
   csv.close();
   host.kill();
   std::printf("soak done: %d windows, reconnect failures=%llu, CSV %s\n", window,
               reconnect_failures.load(), csv_path.c_str());
-  return 0;
+  if (churn_every == 0)
+    return 0;
+  const auto fewest = std::min_element(connections.begin(), connections.end(),
+                                       [](const auto &a, const auto &b) {
+                                         return a->contexts_started() < b->contexts_started();
+                                       });
+  const bool passed = plateau && bind_refusals.load() == 0 && churn_failures.load() == 0;
+  std::printf("churn %s: fewest contexts per client=%zu plateau=%d bind refusals=%llu "
+              "lifecycle failures=%llu\n", passed ? "PASS" : "FAIL", (*fewest)->contexts_started(),
+              plateau ? 1 : 0, bind_refusals.load(), churn_failures.load());
+  return passed ? 0 : 1;
 }

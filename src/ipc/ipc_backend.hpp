@@ -30,7 +30,11 @@ namespace fusion::ipc {
 
 class IpcBackend final : public Backend {
 public:
-  explicit IpcBackend(std::wstring pipe_name = compute_pipe_name());
+  // Uses the supplied Host pipe name, or the product pipe by default. Optional
+  // observer receives the client context ID for a false bind result. It must
+  // return without throwing. Construction performs no I/O.
+  explicit IpcBackend(std::wstring pipe_name = compute_pipe_name(),
+                      void (*on_bind_refused)(std::uint64_t) noexcept = nullptr);
   ~IpcBackend() override;
 
   bool bind(Binding binding) override;
@@ -62,6 +66,7 @@ private:
   bool handshake(std::chrono::milliseconds timeout, ConnectFailure *failure);
 
   PipeClient client_;
+  void (*on_bind_refused_)(std::uint64_t) noexcept;
   ConnectFailure last_connect_failure_;
   // Not std::mutex: this class is compiled into the TIP DLL, which must not hold
   // CRT-owned synchronization state (see win32/srw_mutex.hpp).

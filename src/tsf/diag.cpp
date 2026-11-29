@@ -4,12 +4,14 @@
 
 #include <windows.h>
 
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
 #include <iterator>
 #include <mutex> // std::lock_guard only; the guarded object is win32::SrwMutex
+#include <string_view>
 
 namespace fusion::tsf::diag {
 
@@ -88,6 +90,28 @@ void ensure_open_locked(LogState &state) {
                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 }
 
+// "end_context=" contains the redaction marker "text=". Permit the lifecycle
+// counter in the pop line, preserving all other matches including a later text=.
+bool has_content(const char *name, std::string_view details) {
+  constexpr std::string_view end_context = "end_context=";
+  constexpr auto prefix = end_context.size() - std::string_view("text=").size();
+  const bool is_pop = std::strcmp(name, "CONTEXT_POP") == 0;
+  for (const std::string_view marker : {"vk=", "symbolic=", "text=", "preedit=", "commit=",
+                                        "candidate="}) {
+    for (auto pos = details.find(marker); pos != std::string_view::npos;
+         pos = details.find(marker, pos + marker.size())) {
+      const auto value = pos + marker.size();
+      if (!(is_pop && marker == "text=" && pos >= prefix &&
+            details.substr(pos - prefix, end_context.size()) == end_context &&
+            (pos == prefix || details[pos - prefix - 1] == ' ') &&
+            value < details.size() && (details[value] == '0' || details[value] == '1') &&
+            (value + 1 == details.size() || details[value + 1] == ' ')))
+        return true;
+    }
+  }
+  return false;
+}
+
 } // namespace
 
 void event(const char *name, const char *details) {
@@ -101,12 +125,8 @@ void event(const char *name, const char *details) {
   // when enabled. Callers that accidentally pass a key/text-bearing field are
   // reduced to a technical privacy marker rather than written verbatim.
   const char *safe_details = details ? details : "";
-  for (const char *marker : {"vk=", "symbolic=", "text=", "preedit=", "commit=", "candidate="}) {
-    if (std::strstr(safe_details, marker) != nullptr) {
-      safe_details = "privacy=redacted";
-      break;
-    }
-  }
+  if (has_content(name, safe_details))
+    safe_details = "privacy=redacted";
   char line[1024];
   int length =
       std::snprintf(line, sizeof(line), "ts=%llu pid=%lu tid=%lu %s %s\r\n",
@@ -123,5 +143,14 @@ void event(const char *name, const char *details) {
 void info(const char *name, const char *details) { event(name, details); }
 
 void warn(const char *name, const char *details) { event(name, details); }
+
+void diagf(const char *name, const char *fmt, ...) {
+  char buffer[512];
+  va_list args;
+  va_start(args, fmt);
+  std::vsnprintf(buffer, sizeof(buffer), fmt, args);
+  va_end(args);
+  diag::event(name, buffer);
+}
 
 } // namespace fusion::tsf::diag

@@ -121,6 +121,16 @@ int main(int argc, char **argv) {
     // The open/close line the compartment sink writes. It carries no cid: the compartment
     // belongs to the thread, and every line here already names the thread.
     fusion::tsf::diag::event("OPENCLOSE", "old=closed new=open source=self");
+    fusion::tsf::diag::event("CONTEXT_POP", "ctx=0000000000000000 cid=62 known=1 entries=9 end_context=1");
+    fusion::tsf::diag::event("DOCMGR_UNINIT", "dim=0000000000000000 cid=0 known=0 reclaimed=0 entries=8");
+    fusion::tsf::diag::event("DOCMGR_UNINIT", "dim=0000000000000000 cid=61 known=1 reclaimed=1 entries=7");
+    fusion::tsf::diag::event("CONTEXT_POP", "ctx=0000000000000000 cid=62 known=1 entries=9 end_context=1 text=secret");
+    fusion::tsf::diag::event("DOCMGR_UNINIT", "dim=0000000000000000 cid=0 known=0 reclaimed=0 entries=8 preedit=secret");
+    fusion::tsf::diag::diagf("ENTRY_EVICT_BLOCKED",
+                            "reason=no-clean entries=%zu records=%zu audit=%zu pending=%zu "
+                            "composition=%zu cleanup=%zu",
+                            std::size_t{12}, std::size_t{8}, std::size_t{5}, std::size_t{4},
+                            std::size_t{3}, std::size_t{2});
     std::ifstream input(file);
     const std::string contents((std::istreambuf_iterator<char>(input)), {});
     require(contents.find("TEST_KEY privacy=redacted") != std::string::npos,
@@ -145,7 +155,19 @@ int main(int argc, char **argv) {
             "the pairing summary was not recorded");
     require(contents.find("OPENCLOSE old=closed new=open source=self") != std::string::npos,
             "the open/close compartment change was not recorded");
-    require(contents.find("vk=") == std::string::npos && contents.find("text=") == std::string::npos,
+    require(contents.find("CONTEXT_POP ctx=0000000000000000 cid=62 known=1 entries=9 end_context=1") != std::string::npos,
+            "pop counters were redacted");
+    require(contents.find("DOCMGR_UNINIT dim=0000000000000000 cid=0 known=0 reclaimed=0 entries=8") != std::string::npos &&
+                contents.find("DOCMGR_UNINIT dim=0000000000000000 cid=61 known=1 reclaimed=1 entries=7") !=
+                    std::string::npos,
+            "document destruction counters were redacted");
+    require(contents.find("CONTEXT_POP privacy=redacted") != std::string::npos &&
+                contents.find("DOCMGR_UNINIT privacy=redacted") != std::string::npos,
+            "lifecycle diagnostics allowed content fields");
+    require(contents.find("ENTRY_EVICT_BLOCKED reason=no-clean entries=12 records=8 audit=5 "
+                          "pending=4 composition=3 cleanup=2") != std::string::npos,
+            "eviction blocker counts were redacted");
+    require(contents.find("vk=") == std::string::npos && contents.find("secret") == std::string::npos,
             "diagnostic content policy leaked key/text data");
     DeleteFileA(file.c_str());
     return 0;

@@ -72,6 +72,7 @@ if(WIN32 AND MSVC)
     src/tsf/candidate_view.cpp
     src/tsf/display_attribute.cpp
     src/tsf/service.cpp
+    src/tsf/context_registry.cpp
     src/tsf/register.cpp
     src/tsf/dll.cpp
     src/tsf/fusiontsf.def)
@@ -537,6 +538,20 @@ if(BUILD_TESTING)
   foreach(test page select refuse paging truncation focus utf16 preedit panel comment)
     add_test(NAME stage5_candidates_${test} COMMAND stage5_candidates ${test})
   endforeach()
+  if(WIN32 AND MSVC)
+    add_executable(tsf_context_registry
+      tests/tsf_context_registry.cpp src/tsf/context_registry.cpp src/tsf/semantic.cpp
+      src/tsf/key_map.cpp src/tsf/diag.cpp)
+    target_include_directories(tsf_context_registry PRIVATE src)
+    # Exercise the production backend-binding path with a recording fake in both builds.
+    target_compile_definitions(tsf_context_registry PRIVATE FUSION_WITH_FCITX5 UNICODE _UNICODE)
+    target_compile_options(tsf_context_registry PRIVATE /W4 /WX /utf-8)
+    target_link_libraries(tsf_context_registry PRIVATE MockBackend ole32 uuid)
+    add_test(NAME tsf_context_registry_churn COMMAND tsf_context_registry churn)
+    add_test(NAME tsf_context_registry_dead COMMAND tsf_context_registry dead)
+    add_test(NAME tsf_context_registry_async_eviction COMMAND tsf_context_registry async_eviction)
+    add_test(NAME tsf_context_registry_eviction_blocked COMMAND tsf_context_registry eviction_blocked)
+  endif()
   # The candidate popup itself, on Windows: a stored layout value proves nothing about the
   # window, so this creates the real popup (the same window class, layout and paint path
   # the TSF service uses) and reads its actual rectangle back for each geometry. It is an

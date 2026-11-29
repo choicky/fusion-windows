@@ -50,4 +50,13 @@ private:
   T *ptr_ = nullptr;
 };
 
+// Queries object for iid and returns an owning ComRef, empty for null or failed QueryInterface; never throws.
+template <typename T> ComRef<T> qi(IUnknown *object, const IID &iid) noexcept {
+  T *raw = nullptr;
+  if (object == nullptr || FAILED(object->QueryInterface(iid, reinterpret_cast<void **>(&raw)))) {
+    return ComRef<T>();
+  }
+  return ComRef<T>(raw);
+}
+
 } // namespace fusion::tsf

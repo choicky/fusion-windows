@@ -29,6 +29,7 @@ enum class ResetSource {
   Terminated, // the composition ended while an edit session owned the thread
   FocusOut,   // this context's document manager lost focus
   Pop,        // TSF popped the context, or its entry is being torn down
+  Evict,      // the registry is dropping a dead or least-recently-used entry
   Deactivate, // this thread's TIP activation ended
 };
 
@@ -42,6 +43,8 @@ constexpr const char *reset_source_name(ResetSource source) noexcept {
     return "focus-out";
   case ResetSource::Pop:
     return "pop";
+  case ResetSource::Evict:
+    return "evict";
   case ResetSource::Deactivate:
     return "deactivate";
   }

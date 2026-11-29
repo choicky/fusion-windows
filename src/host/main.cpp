@@ -303,7 +303,16 @@ int run_host(const std::vector<std::wstring> &arguments) {
 
   std::unique_ptr<fusion::Backend> backend;
   try {
-    backend = fusion::make_fcitx_backend(fusion::FcitxBackendOptions{user_path});
+    fusion::FcitxBackendOptions options{user_path};
+    if (fusion::host::diag::enabled()) {
+      options.on_bind_refused = [](bool already_bound, std::size_t live_contexts) noexcept {
+        char details[96];
+        std::snprintf(details, sizeof(details), "reason=%s live_contexts=%zu",
+                      already_bound ? "already-bound" : "capacity", live_contexts);
+        fusion::host::diag::event("BIND_REFUSED", details);
+      };
+    }
+    backend = fusion::make_fcitx_backend(std::move(options));
   } catch (const std::exception &e) {
     std::fprintf(stderr, "[FusionHost] Fcitx backend creation failed: %s\n", e.what());
     fusion::host::diag::event("backend_create_failed", ("error=" + std::string(e.what())).c_str());

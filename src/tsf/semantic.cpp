@@ -1060,7 +1060,8 @@ ResetFlush SemanticController::flush_backend_reset(ResetSource source) {
   // and every later arrival — a deferred wake-up, a boundary that flushed on the way out, the
   // next key — sees an empty intent and does nothing. That is what makes the deferral safe to
   // duplicate, and why a context that has already moved on needs no cancelling.
-  if (!real_backend_ || !backend_reset_pending_)
+  // Eviction is the final owner of the binding and always resets before unbinding.
+  if (!real_backend_ || (!backend_reset_pending_ && source != ResetSource::Evict))
     return {};
   // The same call the key path makes, and the same treatment of its answer: a reset the Host
   // refused ends this context's readiness, and the next dispatch re-establishes it through
@@ -1070,7 +1071,6 @@ ResetFlush SemanticController::flush_backend_reset(ResetSource source) {
   const bool ok = real_backend_->reset(core_.binding());
   backend_ready_ = ok;
   backend_reset_pending_ = false;
-  (void)source; // the name is for the caller's one log line; nothing here branches on it
   return ResetFlush{true, ok};
 }
 
