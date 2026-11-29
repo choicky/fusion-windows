@@ -52,7 +52,7 @@ std::uint64_t KeyPairing::on_test_key_up(KeyEventId id) { return touch(id); }
 
 std::uint64_t KeyPairing::on_key_up(KeyEventId id) { return touch(id); }
 
-void KeyPairing::on_async_effect() { ++counters_.async_effects; }
+void KeyPairing::on_async_effects(std::uint64_t count) { counters_.async_effects += count; }
 
 void KeyPairing::flush() {
   if (unmatched_true_) {

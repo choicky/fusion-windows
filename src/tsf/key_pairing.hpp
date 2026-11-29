@@ -51,7 +51,8 @@ public:
   // of the press counters: a release is a different physical event with its own message time.
   std::uint64_t on_test_key_up(KeyEventId id);
   std::uint64_t on_key_up(KeyEventId id);
-  void on_async_effect();
+  // Input: the number of document writes just applied; output: none; never throws.
+  void on_async_effects(std::uint64_t count);
 
   // A T that answered TRUE and was never followed by K is only knowable when the next key
   // arrives — or when the context goes away. `flush` closes the open pair without inventing a

@@ -510,10 +510,10 @@ public:
       return S_OK;
     }
     if (entry->semantic.real_frontend()) {
-      const bool progress = service_->apply_frontend(*entry, ec);
-      if (progress)
-        key_pairing().on_async_effect(); // a document write in an asynchronously granted session
-      service_->note_async_done(*entry, progress);
+      const std::size_t applied = service_->apply_frontend(*entry, ec);
+      if (applied != 0)
+        key_pairing().on_async_effects(applied); // document writes in an async edit session
+      service_->note_async_done(*entry, applied != 0);
       return S_OK;
     }
     const auto &pending = entry->semantic.pending();
@@ -2298,8 +2298,8 @@ void TextService::note_async_done(ContextEntry &entry, bool progress) {
 // Key routing
 // ---------------------------------------------------------------------------
 
-bool TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
-  bool progress = false;
+std::size_t TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
+  std::size_t applied = 0;
   // The callback bound also bounds one execution opportunity. Stop at the first
   // refusal/uncertainty: later callbacks must never overtake it.
   for (unsigned count = 0; count < frontend_operation_bound && !entry.semantic.pending().empty();
@@ -2328,9 +2328,9 @@ bool TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
             static_cast<int>(observed), mutated ? 1 : 0);
     if (observed != EditResult::AppliedReadback)
       break;
-    progress = true;
+    ++applied;
   }
-  return progress;
+  return applied;
 }
 
 void TextService::settle_frontend_work(ContextEntry &entry, const SemanticDecision &decision,

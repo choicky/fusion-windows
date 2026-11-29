@@ -74,10 +74,12 @@ void check_pairing() {
   pairing.flush();
   require(pairing.counters().t_true_without_k == unpaired + 1, "flush counted the same pair twice");
 
-  // async_effects is a plain counter.
-  pairing.on_async_effect();
-  pairing.on_async_effect();
-  require(pairing.counters().async_effects == 2, "async effects were not counted");
+  // async_effects counts every applied write, not every pump session.
+  pairing.on_async_effects(3);
+  pairing.on_async_effects(2);
+  require(pairing.counters().async_effects == 5, "async writes were not counted individually");
+  pairing.on_async_effects(0);
+  require(pairing.counters().async_effects == 5, "an empty pump changed the write count");
 }
 
 void check_repeated_answers() {
