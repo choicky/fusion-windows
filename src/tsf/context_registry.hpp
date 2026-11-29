@@ -139,10 +139,15 @@ public:
 
   // Reconciles through the supplied callback before erasing. The single-entry
   // form takes a live entry and a diagnostic reason. The document form returns
-  // the number reclaimed, or zero for no matches or when end_context is false.
+  // the count and first context ID reclaimed. Both are zero when none are erased.
   // The all-entry form reconciles all entries before clearing them.
   void erase(ContextEntry &entry, const char *reason, const Teardown &teardown);
-  std::size_t erase_document(ITfDocumentMgr *document, bool end_context, const Teardown &teardown);
+  struct DocumentTeardown {
+    std::size_t reclaimed = 0;
+    std::uint64_t first_cid = 0;
+  };
+  DocumentTeardown erase_document(ITfDocumentMgr *document, bool end_context,
+                                  const Teardown &teardown);
   void clear(const char *reason, const Teardown &teardown);
 
 private:

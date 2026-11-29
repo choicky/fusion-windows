@@ -259,24 +259,26 @@ void ContextRegistry::erase(ContextEntry &entry, const char *reason, const Teard
                  entries_.end());
 }
 
-std::size_t ContextRegistry::erase_document(ITfDocumentMgr *pdim, bool end_context,
-                                            const Teardown &teardown) {
-  std::size_t reclaimed = 0;
+ContextRegistry::DocumentTeardown
+ContextRegistry::erase_document(ITfDocumentMgr *pdim, bool end_context, const Teardown &teardown) {
+  DocumentTeardown result;
   for (auto it = entries_.begin(); it != entries_.end();) {
     ContextEntry &entry = **it;
     const bool recorded = entry.document_mgr != nullptr && entry.document_mgr == pdim;
     const bool reported = !recorded && context_reports_document(entry, pdim);
     if (end_context && (recorded || reported)) {
+      if (result.reclaimed == 0)
+        result.first_cid = entry.semantic.context_id();
       diagf("ENTRY_DESTROY", "cid=%" PRIu64 " via=%s", entry.semantic.context_id(),
             reported ? "context-document" : "recorded-document");
       teardown(entry, reported ? "docmgr-reported" : "docmgr");
       it = entries_.erase(it);
-      ++reclaimed;
+      ++result.reclaimed;
     } else {
       ++it;
     }
   }
-  return reclaimed;
+  return result;
 }
 
 void ContextRegistry::clear(const char *reason, const Teardown &teardown) {

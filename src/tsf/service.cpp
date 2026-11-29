@@ -1465,10 +1465,13 @@ STDMETHODIMP TextService::OnUninitDocumentMgr(ITfDocumentMgr *pdim) {
   // window that reuses the same pointer value; keeping it would make that window look
   // already-declared.
   open_declarations_.forget(pdim);
-  const auto reclaimed = registry_.erase_document(pdim, obligation.end_context,
+  const auto result = registry_.erase_document(
+      pdim, obligation.end_context,
       [this](ContextEntry &item, const char *reason) { reconcile_context_teardown(item, reason); });
-  diagf("DOCMGR_UNINIT", "dim=%p reclaimed=%zu entries=%zu", static_cast<void *>(pdim), reclaimed,
-        registry_.size());
+  // ENTRY_DESTROY names every reclaimed entry when the document held more than one.
+  diagf("DOCMGR_UNINIT", "dim=%p cid=%" PRIu64 " known=%d reclaimed=%zu entries=%zu",
+        static_cast<void *>(pdim), result.first_cid, result.reclaimed != 0 ? 1 : 0,
+        result.reclaimed, registry_.size());
   return S_OK;
 }
 
