@@ -24,18 +24,7 @@ using ServiceBackend = fusion::test::MockBackend;
 enum class InputScopeClass { Unknown, Ordinary, Sensitive };
 
 struct ContextEntry {
-  ~ContextEntry() {
-    release_layout_sink(); // before the context reference goes: it is what to unadvise
-    if (composition) {
-      composition->Release();
-    }
-    if (context) {
-      context->Release();
-    }
-    if (document_mgr) {
-      document_mgr->Release();
-    }
-  }
+  ~ContextEntry();
   ITfDocumentMgr *document_mgr = nullptr; // ref-held; null for detached contexts
   ComRef<IUnknown> identity;
   ITfContext *context = nullptr; // ref-held identity key
@@ -55,7 +44,7 @@ struct ContextEntry {
   LinkStatus observed_link{};
   bool link_observed = false;
 
-  ContextEntry(std::uint64_t context_id, std::size_t capacity, ServiceBackend &backend,
+  ContextEntry(std::uint64_t context_id, ServiceBackend &backend,
                ITfDocumentMgr *dim, ITfContext *pic);
 
   // R46: drop this context's ITfTextLayoutSink registration. TSF holds the sink's only
@@ -96,6 +85,11 @@ struct ContextEntry {
   // `TextService::hide_candidate_page`), an empty page, and the teardown of the layout
   // relationship — so a page hidden because focus moved is never waiting for a layout.
   bool candidate_page_deferred = false;
+
+private:
+  friend class ContextRegistry;
+  void release_tsf_refs();
+  std::uint64_t last_use_ = 0;
 };
 
 // Owns the entries of one TIP activation. Calls run on that TIP's TSF thread.
@@ -104,10 +98,22 @@ public:
   // Returns the number of live entries, including any without a Host binding.
   std::size_t size() const { return entries_.size(); }
 
+  // Reconciles through the supplied callback before erasing. Callbacks must
+  // complete without throwing or changing registry membership.
+  using Teardown = std::function<void(ContextEntry &, const char *)>;
+
   // Resolves a key's TSF context, creating an entry with the supplied thread manager
-  // (optional) and backend (required for new entries). Returns a borrowed entry or
-  // null when identity lookup, the capacity check, or link establishment fails.
-  ContextEntry *resolve(ITfContext *pic, ITfThreadMgr *thread_mgr, ServiceBackend *backend);
+  // (optional) and backend (required for new entries). Refreshes recency. Before
+  // creating, runs dead and LRU eviction through the supplied teardown callback.
+  // Returns a borrowed entry, or null on invalid identity, hard capacity, or link failure.
+  ContextEntry *resolve(ITfContext *pic, ITfThreadMgr *thread_mgr, ServiceBackend *backend,
+                        const Teardown &teardown);
+
+  // Refreshes recency for the supplied focused document's top context, if live.
+  // During Pop, supplies the context being removed so the exposed context is
+  // used even if TSF still reports the departing one as top. No result. A null
+  // document, failed query or top without a live entry has no effect.
+  void touch_top(ITfDocumentMgr *document, ITfContext *popping = nullptr);
 
   // Looks up the supplied COM identity, or the supplied address and generation.
   // Both return a borrowed entry, or null for an unknown or stale identity.
@@ -134,19 +140,22 @@ public:
   // Reconciles through the supplied callback before erasing. The single-entry
   // form takes a live entry and a diagnostic reason. The document form returns
   // the number reclaimed, or zero for no matches or when end_context is false.
-  // The all-entry form reconciles all entries before clearing them. Callbacks
-  // must complete without throwing or changing registry membership.
-  using Teardown = std::function<void(ContextEntry &, const char *)>;
+  // The all-entry form reconciles all entries before clearing them.
   void erase(ContextEntry &entry, const char *reason, const Teardown &teardown);
   std::size_t erase_document(ITfDocumentMgr *document, bool end_context, const Teardown &teardown);
   void clear(const char *reason, const Teardown &teardown);
 
 private:
   static bool context_reports_document(ContextEntry &entry, ITfDocumentMgr *document);
+  void touch(ContextEntry &entry);
+  void sweep_dead(const Teardown &teardown);
+  void evict_lru(ITfContext *top, bool incoming_focused, const Teardown &teardown);
+  void evict(ContextEntry &entry, const char *reason, const Teardown &teardown);
 
   std::vector<std::shared_ptr<ContextEntry>> entries_;
   std::uint64_t next_context_id_ = 1;
   std::uint64_t next_generation_ = 1;
+  std::uint64_t next_use_ = 1;
 };
 
 } // namespace fusion::tsf

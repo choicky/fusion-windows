@@ -2,7 +2,9 @@
 
 namespace fusion::ipc {
 
-IpcBackend::IpcBackend(std::wstring pipe_name) : client_(std::move(pipe_name)) {}
+IpcBackend::IpcBackend(std::wstring pipe_name,
+                       void (*on_bind_refused)(std::uint64_t) noexcept)
+    : client_(std::move(pipe_name)), on_bind_refused_(on_bind_refused) {}
 
 IpcBackend::~IpcBackend() { client_.disconnect(); }
 
@@ -128,11 +130,13 @@ bool IpcBackend::bind(Binding binding) {
   std::vector<std::uint8_t> payload;
   serialize(payload, binding);
   auto response = rpc(MessageType::BindRequest, payload, MessageType::BindResponse);
-  if (!response)
-    return false;
-  auto result = deserialize_bool(response->payload.data() + response_envelope_size,
-                                 response->payload.size() - response_envelope_size);
-  return result.value_or(false);
+  const bool accepted =
+      response && deserialize_bool(response->payload.data() + response_envelope_size,
+                                   response->payload.size() - response_envelope_size)
+                      .value_or(false);
+  if (!accepted && on_bind_refused_)
+    on_bind_refused_(binding.context);
+  return accepted;
 }
 
 bool IpcBackend::reset(Binding binding) {

@@ -973,7 +973,10 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
     // through the bounded reconnect path on the normal key/context path; this
     // activation-time attempt only shortens the first-key latency.
     try {
-      backend_ = std::make_unique<fusion::ipc::IpcBackend>();
+      backend_ = std::make_unique<fusion::ipc::IpcBackend>(
+          fusion::ipc::compute_pipe_name(), [](std::uint64_t cid) noexcept {
+            diagf("BIND_REFUSED", "cid=%" PRIu64, cid);
+          });
       if (!backend_->ensure_link(std::chrono::milliseconds(200))) {
         const auto failure = backend_->last_connect_failure();
         // The aggregate used to be the whole message; the stage, the Win32 code
@@ -1075,7 +1078,8 @@ void TextService::destroy_all_entries(const char *reason) {
                   [this](ContextEntry &entry, const char *why) { reconcile_context_teardown(entry, why); });
 }
 
-void TextService::reconcile_context_teardown(ContextEntry &entry, const char *reason) {
+void TextService::reconcile_context_teardown(ContextEntry &entry, const char *reason,
+                                             ResetSource reset_source) {
   // Accounting happens before the ledger and the queue are dropped, so a teardown
   // records what it could not settle instead of silently erasing responsibility
   // (D072 §25.2). The user-visible disposition of that responsibility stays
@@ -1088,7 +1092,7 @@ void TextService::reconcile_context_teardown(ContextEntry &entry, const char *re
   // the Host context is reset while it still exists and then unbound, so no entry is ever
   // dropped with a reset left armed. Outside an edit session, so the call runs here rather
   // than being posted.
-  flush_backend_reset(entry, ResetSource::Pop);
+  flush_backend_reset(entry, reset_source);
   entry.semantic.destroy(); // unbind the Host context; Core::fence() -> explicit terminals
   entry.generation++;       // late edit sessions / pumps can no longer match this entry
   if (summary.needs_audit()) {
@@ -1475,6 +1479,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *pdimFocus, ITfDocumentMgr *
   // each document manager at that moment, which is the evidence the OPEN
   // continuity sub-boundary needs.
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::FocusChanged);
+  registry_.touch_top(pdimFocus);
   const auto in_focus = registry_.count_recorded(pdimFocus);
   const auto in_previous = registry_.count_recorded(pdimPrevFocus);
   diagf("FOCUS_CHANGED",
@@ -1524,7 +1529,14 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *pdimFocus, ITfDocumentMgr *
   return S_OK;
 }
 
+void TextService::touch_focused_top(ITfContext *popping) {
+  ComRef<ITfDocumentMgr> document;
+  if (thread_mgr_ && SUCCEEDED(thread_mgr_->GetFocus(document.out())))
+    registry_.touch_top(document.get(), popping);
+}
+
 STDMETHODIMP TextService::OnPushContext(ITfContext *pic) {
+  touch_focused_top(nullptr);
   // D072 §9/§18: a pushed context is not by itself a semantic discontinuity of the
   // previous one, and push/pop behaviour is UNFROZEN until real execution
   // provides evidence. A pushed context is represented by its own Fusion context,
@@ -1547,6 +1559,7 @@ STDMETHODIMP TextService::OnPushContext(ITfContext *pic) {
 }
 
 STDMETHODIMP TextService::OnPopContext(ITfContext *pic) {
+  touch_focused_top(pic);
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::ContextPopped);
   ContextEntry *entry = pic != nullptr ? find_entry(pic) : nullptr;
   diagf("CONTEXT_POP", "ctx=%p cid=%" PRIu64 " known=%d entries=%zu end_context=%d",
@@ -1652,10 +1665,13 @@ ContextEntry *TextService::find_entry_alive(void *entry, std::uint64_t generatio
 }
 
 ContextEntry *TextService::resolve_or_create_entry(ITfContext *pic) {
+  const auto teardown = [this](ContextEntry &item, const char *reason) {
+    reconcile_context_teardown(item, reason, ResetSource::Evict);
+  };
 #ifdef FUSION_WITH_FCITX5
-  auto *entry = registry_.resolve(pic, thread_mgr_.get(), backend_.get());
+  auto *entry = registry_.resolve(pic, thread_mgr_.get(), backend_.get(), teardown);
 #else
-  auto *entry = registry_.resolve(pic, thread_mgr_.get(), &backend_);
+  auto *entry = registry_.resolve(pic, thread_mgr_.get(), &backend_, teardown);
 #endif
   // Idempotent, and cheap when already advised: an entry whose sink was released by a
   // pop gets one back the first time it is used again.

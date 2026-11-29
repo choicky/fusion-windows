@@ -545,6 +545,10 @@ struct FcitxBackendOptions {
   // scrolling arrangement without writing a configuration file. Empty keeps the default.
   // The product Host never sets it: its value comes from the user's own configuration.
   std::string fixture_candidate_layout;
+  // Optional diagnostics. Called on the Fcitx thread for duplicate/capacity
+  // refusals with whether the binding already exists and the live context count.
+  // The observer must return without throwing. Null disables the notification.
+  void (*on_bind_refused)(bool already_bound, std::size_t live_contexts) noexcept = nullptr;
 };
 FUSION_FCITX_API std::unique_ptr<Backend> make_fcitx_backend(FcitxBackendOptions options = {});
 } // namespace fusion

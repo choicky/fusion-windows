@@ -211,7 +211,9 @@ private:
   // Stage 4C teardown boundary: audit what is unresolved, fence the ledger to
   // explicit terminals, unbind the Host context and fence late results by
   // bumping the entry generation. Never resolves P0-A/P0-B responsibility.
-  void reconcile_context_teardown(ContextEntry &entry, const char *reason);
+  void reconcile_context_teardown(ContextEntry &entry, const char *reason,
+                                  ResetSource reset_source = ResetSource::Pop);
+  void touch_focused_top(ITfContext *popping);
   std::atomic<ULONG> ref_count_{1};
   ComRef<ITfThreadMgr> thread_mgr_;
   TfClientId client_id_ = TF_CLIENTID_NULL;

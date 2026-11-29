@@ -825,6 +825,8 @@ public:
         // refused one.
         if (!live)
           owners_.erase(binding.context);
+        if (options_.on_bind_refused)
+          options_.on_bind_refused(live, contexts_.size());
         return false;
       }
       // R52: the ids an engine-state report for this context is named by are the ones the owner

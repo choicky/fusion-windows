@@ -1,11 +1,13 @@
 #include "tsf/context_registry.hpp"
 
 #include "tsf/diag.hpp"
+#include "tsf/lifecycle.hpp"
 #include "tsf/observation.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cinttypes>
+#include <utility>
 
 namespace fusion::tsf {
 
@@ -14,13 +16,49 @@ namespace {
 using detail::qi;
 using diag::detail::diagf;
 
-constexpr std::size_t kLedgerCapacity = 64; // development bound
+constexpr std::size_t kLedgerCapacity = 64; // Per-entry owned-key ledger, before the recovery slot.
+// Fcitx keeps per-field state such as Chinese/English. This bounds how many recently
+// used fields keep that state in addition to the focused top context.
+constexpr std::size_t kRecentContextLimit = 8;
+// Dirty entries can exceed the retention limit. This per-TIP ceiling is the safety
+// stop, while Fcitx's context_bound is shared by every client of a Host process.
+constexpr std::size_t kContextHardLimit = 64;
+
+// Failed enumeration does not establish absence. A successful empty enumeration,
+// or a complete enumeration with no matching COM identity, does.
+bool detached(const ContextEntry &entry) {
+  ComRef<ITfDocumentMgr> document;
+  if (!entry.context || FAILED(entry.context->GetDocumentMgr(document.out())) || !document)
+    return true;
+  ComRef<IEnumTfContexts> contexts;
+  if (FAILED(document->EnumContexts(contexts.out())) || !contexts)
+    return false;
+  while (true) {
+    ComRef<ITfContext> member;
+    ULONG fetched = 0;
+    const HRESULT result = contexts->Next(1, member.out(), &fetched);
+    if (FAILED(result))
+      return false;
+    if (fetched == 0)
+      return result == S_FALSE;
+    const auto identity = qi<IUnknown>(member.get(), IID_IUnknown);
+    if (!identity || identity.get() == entry.identity.get())
+      return false;
+  }
+}
+
+bool clean_for_eviction(ContextEntry &entry) {
+  const auto summary =
+      summarize_teardown(entry.semantic.core().records(), entry.semantic.pending().size());
+  return summary.records == 0 && !summary.needs_audit() && !entry.cleanup.pending() &&
+         entry.composition == nullptr && !entry.async_in_flight && !entry.layout_reprobe_pending;
+}
 
 } // namespace
 
-ContextEntry::ContextEntry(std::uint64_t context_id, std::size_t capacity, ServiceBackend &backend,
+ContextEntry::ContextEntry(std::uint64_t context_id, ServiceBackend &backend,
                            ITfDocumentMgr *dim, ITfContext *pic)
-    : document_mgr(dim), context(pic), semantic(context_id, capacity + 1, backend, 1) {
+    : document_mgr(dim), context(pic), semantic(context_id, kLedgerCapacity + 1, backend, 1) {
   if (document_mgr) {
     document_mgr->AddRef();
   }
@@ -28,6 +66,18 @@ ContextEntry::ContextEntry(std::uint64_t context_id, std::size_t capacity, Servi
     context->AddRef();
     context->QueryInterface(IID_IUnknown, reinterpret_cast<void **>(identity.out()));
   }
+}
+
+ContextEntry::~ContextEntry() { release_tsf_refs(); }
+
+void ContextEntry::release_tsf_refs() {
+  release_layout_sink(); // unadvise before giving up the context reference
+  if (auto *held = std::exchange(composition, nullptr))
+    held->Release();
+  if (auto *held = std::exchange(context, nullptr))
+    held->Release();
+  if (auto *held = std::exchange(document_mgr, nullptr))
+    held->Release();
 }
 
 void ContextEntry::release_layout_sink() {
@@ -78,44 +128,100 @@ ContextEntry *ContextRegistry::find_entry_alive(void *entry, std::uint64_t gener
   return nullptr;
 }
 
-ContextEntry *ContextRegistry::resolve(ITfContext *pic, ITfThreadMgr *thread_mgr, ServiceBackend *backend) {
-  if (ContextEntry *found = find_entry(pic))
+ContextEntry *ContextRegistry::resolve(ITfContext *pic, ITfThreadMgr *thread_mgr,
+                                       ServiceBackend *backend, const Teardown &teardown) {
+  if (ContextEntry *found = find_entry(pic)) {
+    touch(*found);
     return found;
-  if (!qi<IUnknown>(pic, IID_IUnknown) || entries_.size() >= kLedgerCapacity)
-    return nullptr;
-  ITfDocumentMgr *dim = nullptr;
-  if (thread_mgr) {
-    if (SUCCEEDED(thread_mgr->GetFocus(&dim)) && dim != nullptr) {
-      ITfContext *top = nullptr;
-      const bool matches = SUCCEEDED(dim->GetTop(&top)) && top != nullptr && top == pic;
-      if (top != nullptr) {
-        top->Release();
-      }
-      if (!matches) {
-        dim->Release();
-        dim = nullptr;
-      }
-    } else {
-      dim = nullptr;
-    }
   }
+  if (!qi<IUnknown>(pic, IID_IUnknown) || !backend)
+    return nullptr;
+
 #ifdef FUSION_WITH_FCITX5
   // Bounded reconnect on the context path: a Host that became available after
   // the context was first needed is reachable without an IME switch. Failure is
   // fail-open (the key stays application-owned), never a semantic verdict.
-  if (!backend || !backend->ensure_link(std::chrono::milliseconds(200)))
+  if (!backend->ensure_link(std::chrono::milliseconds(200)))
     return nullptr;
 #endif
+  sweep_dead(teardown);
+  ComRef<ITfDocumentMgr> document;
+  ComRef<ITfContext> top;
+  if (thread_mgr && SUCCEEDED(thread_mgr->GetFocus(document.out())) && document &&
+      FAILED(document->GetTop(top.out())))
+    top.reset();
+  const bool incoming_focused = top.get() == pic;
+  evict_lru(top.get(), incoming_focused, teardown);
+  if (entries_.size() >= kContextHardLimit) {
+    diagf("ENTRY_CAPACITY", "entries=%zu", entries_.size());
+    return nullptr;
+  }
+
+  ITfDocumentMgr *dim = incoming_focused ? document.get() : nullptr;
   auto entry =
-      std::make_shared<ContextEntry>(next_context_id_++, kLedgerCapacity, *backend, dim, pic);
-  if (dim)
-    dim->Release(); // ContextEntry retains its own reference; release GetFocus's.
+      std::make_shared<ContextEntry>(next_context_id_++, *backend, dim, pic);
   entry->generation = next_generation_++;
+  touch(*entry);
   ContextEntry *raw = entry.get();
   entries_.push_back(std::move(entry));
   diagf("ENTRY_CREATE", "cid=%" PRIu64 " ctx=%p dim=%p entries=%zu", raw->semantic.context_id(),
         static_cast<void *>(pic), static_cast<void *>(dim), entries_.size());
   return raw;
+}
+
+void ContextRegistry::touch(ContextEntry &entry) { entry.last_use_ = next_use_++; }
+
+void ContextRegistry::touch_top(ITfDocumentMgr *document, ITfContext *popping) {
+  ComRef<ITfContext> top;
+  if (!document || FAILED(document->GetTop(top.out())) || !top)
+    return;
+  if (top.get() == popping &&
+      (FAILED(document->GetBase(top.out())) || top.get() == popping))
+    return;
+  if (auto *entry = find_entry(top.get()))
+    touch(*entry);
+}
+
+void ContextRegistry::sweep_dead(const Teardown &teardown) {
+  // Keep the entry that lifecycle callbacks can remove during a COM call alive until
+  // its membership has been checked again. Iterate over a bounded snapshot
+  // because a COM call can synchronously notify the lifecycle sink.
+  for (const auto &entry : std::vector(entries_)) {
+    if (detached(*entry) && find_entry_alive(entry.get(), entry->generation))
+      evict(*entry, "dead", teardown);
+  }
+}
+
+void ContextRegistry::evict_lru(ITfContext *top, bool incoming_focused,
+                                 const Teardown &teardown) {
+  const auto *focused = find_entry(top);
+  const std::size_t retained_limit =
+      kRecentContextLimit + (focused ? 1 : 0) - (incoming_focused ? 0 : 1);
+  while (entries_.size() > retained_limit) {
+    ContextEntry *oldest = nullptr;
+    for (auto &entry : entries_)
+      if (entry.get() != focused && clean_for_eviction(*entry) &&
+          (!oldest || entry->last_use_ < oldest->last_use_))
+        oldest = entry.get();
+    if (!oldest) {
+      diagf("ENTRY_EVICT_BLOCKED", "reason=no-clean entries=%zu", entries_.size());
+      return;
+    }
+    evict(*oldest, "lru", teardown);
+  }
+}
+
+void ContextRegistry::evict(ContextEntry &entry, const char *reason, const Teardown &teardown) {
+  const auto cid = entry.semantic.context_id();
+  // A reference release can notify TSF sinks. First remove the entry from the
+  // vector so reentrant lookups see it as gone. Late edit sessions and queued
+  // resets can still hold the fenced entry, so release its TSF references now.
+  const auto held = hold_entry(&entry);
+  erase(entry, reason, teardown);
+  held->release_tsf_refs();
+  held->cleanup_identity.reset();
+  held->identity.reset();
+  diagf("ENTRY_EVICT", "cid=%" PRIu64 " reason=%s entries=%zu", cid, reason, size());
 }
 
 bool ContextRegistry::context_reports_document(ContextEntry &entry, ITfDocumentMgr *pdim) {

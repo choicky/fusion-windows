@@ -222,7 +222,8 @@ public:
   // clear the intent. Idempotent by construction — an empty intent issues nothing and reports
   // `issued=false` — so a deferred wake-up, a boundary that flushed first, and the next key cannot
   // reset the same context twice. `ResetSource::Key` logs nothing (that path already has its
-  // own lines); every other source logs one content-free `BACKEND_RESET` line, because a reset
+  // own lines). Evict requests a final reset even without a pending intent. Every other
+  // source logs one content-free `BACKEND_RESET` line, because a reset
   // that runs outside the key path is worth seeing in the log.
   ResetFlush flush_backend_reset(ResetSource source);
   // Whether a reset is armed. Observability only: the flush answers the flag itself, so no
