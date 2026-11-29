@@ -1,7 +1,7 @@
 #include "tsf/service.hpp"
 
+#include "fusion/build_identity.hpp"
 #include "tsf/anchor_probe.hpp"
-#include "tsf/build_identity.hpp"
 #include "tsf/candidate_presentation.hpp"
 #include "tsf/diag.hpp"
 #include "tsf/key_pairing.hpp"
@@ -946,8 +946,8 @@ TextService::TextService() {
                          GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                      reinterpret_cast<LPCWSTR>(&diagf), &module);
   GetModuleFileNameW(module, module_path, 1024);
-  diagf("SERVICE_CREATED", "this=%p build=%s dll=%ls", static_cast<void *>(this), kBuildIdentity,
-        module_path);
+  diagf("SERVICE_CREATED", "this=%p build=%s dll=%ls", static_cast<void *>(this),
+        fusion::kBuildIdentity, module_path);
 }
 
 TextService::~TextService() {

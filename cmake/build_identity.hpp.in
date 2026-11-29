@@ -1,0 +1,7 @@
+#pragma once
+
+// The one build identity for the TSF service and the key-matrix summary. It is
+// substituted by CMake from FUSION_BUILD_ID at configure time.
+namespace fusion {
+inline constexpr char kBuildIdentity[] = "@FUSION_BUILD_ID@";
+} // namespace fusion

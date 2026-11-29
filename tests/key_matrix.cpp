@@ -22,6 +22,7 @@
 // and NumLock — before it calls `translate_key`; nothing here re-implements the classification.
 
 #include "fusion/backend.hpp"
+#include "fusion/build_identity.hpp"
 #include "tsf/key_map.hpp"
 #include "tsf/semantic.hpp"
 
@@ -966,7 +967,7 @@ int main(int argc, char **argv) {
     const std::string csv = out_dir + "/key-matrix.csv";
     const std::string summary = out_dir + "/key-matrix-summary.md";
     write_csv(csv, cells);
-    write_summary(summary, cells, FUSION_PRODUCT_SOURCE_COMMIT);
+    write_summary(summary, cells, fusion::kBuildIdentity);
     check_known_cases(cells);
     std::printf("PASS key matrix: %zu cells, CSV %s, summary %s\n", cells.size(), csv.c_str(),
                 summary.c_str());

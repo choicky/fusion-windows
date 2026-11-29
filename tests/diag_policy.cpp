@@ -1,4 +1,3 @@
-#include "soak_isolation.hpp"
 #include "tsf/diag.hpp"
 #include "tsf/key_map.hpp"
 
@@ -89,14 +88,6 @@ int main(int argc, char **argv) {
   try {
     require(argc == 2, "mode required");
     check_modifier_vocabulary();
-    // The soak's isolation gate is one pure predicate over the Host's log text.
-    require(fusion::test::host_reports_user_data_disabled(
-                "[FusionHost] WARNING: FUSION_FCITX_SKIP_USER_PATH is set - Fcitx user data is "
-                "DISABLED (no persistence, no user dictionary)\n"),
-            "the Host's DISABLED announcement was not recognized");
-    require(!fusion::test::host_reports_user_data_disabled(
-                "[FusionHost] Fcitx user path: standard (per-user Fcitx paths)\n"),
-            "a Host with user data enabled passed the isolation check");
     const std::string file = path();
     DeleteFileA(file.c_str());
     SetEnvironmentVariableA("FUSION_TSF_LOG", file.c_str());

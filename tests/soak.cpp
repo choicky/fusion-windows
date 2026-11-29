@@ -16,10 +16,10 @@
 
 #include "fusion/backend.hpp"
 #include "fusion/ipc_protocol.hpp"
+#include "fusion/fcitx_user_data_isolation.hpp"
 #include "fusion/settings_protocol.hpp"
 #include "ipc/ipc_backend.hpp"
 #include "ipc/pipe_client.hpp"
-#include "soak_isolation.hpp"
 #include "tsf/key_map.hpp"
 #include "tsf/semantic.hpp"
 
@@ -350,7 +350,7 @@ int main(int argc, char **argv) {
   std::ifstream log(out_dir + "\\host.log", std::ios::binary);
   const std::string host_text((std::istreambuf_iterator<char>(log)),
                               std::istreambuf_iterator<char>());
-  if (!fusion::test::host_reports_user_data_disabled(host_text)) {
+  if (!fusion::host_reports_user_data_disabled(host_text)) {
     host.kill();
     std::fprintf(stderr,
                  "FAIL the Host did not announce that Fcitx user data is DISABLED in %ls\n",
