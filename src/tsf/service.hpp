@@ -156,7 +156,6 @@ public:
 
 private:
   ContextEntry *resolve_or_create_entry(ITfContext *pic);
-  void handle_pass_key(ContextEntry &entry, const SemanticDecision &decision, BOOL *pfEaten);
   // Shared real-frontend settlement for a key dispatch and a candidate click:
   // enqueue the ordered callbacks, run one synchronous frontend session, apply the
   // natural-forward/PASS answer when a physical key is present (pfEaten nullable).
@@ -202,8 +201,11 @@ private:
   void unadvise_openclose_sink();
   bool request_readonly_sync(ContextEntry &entry, ITfEditSession *session, HRESULT &outer,
                              HRESULT &inner);
-  void drain_prior_effect(ContextEntry &entry);
-  void cancel_current_key(ContextEntry &entry, BOOL *pfEaten);
+  // Product-side callbacks for the recovery module. None owns a decision: the
+  // module decides, these only issue the COM/edit-session work it asks for.
+  void drain_frontend_work(ContextEntry &entry);
+  void drain_effect_work(ContextEntry &entry, const PendingWork &work);
+  bool reject_cleanup_work(ContextEntry &entry);
   void handle_owned_state(ContextEntry &entry, const SemanticDecision &decision);
   void handle_owned_effect(ContextEntry &entry, const SemanticDecision &decision);
   void handle_reject_cleanup(ContextEntry &entry);

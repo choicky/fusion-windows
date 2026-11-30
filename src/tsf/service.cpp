@@ -74,6 +74,8 @@ std::string narrow(const std::wstring &text) {
     return {};
   return result;
 }
+// The recovery module formats content-free lines; this is its only output door.
+void recovery_log(const char *name, const char *details) { diag::diagf(name, "%s", details); }
 KeyAction physical_key(WPARAM vk, LPARAM scan) {
   const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
   const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
@@ -1361,14 +1363,23 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   entry->semantic.retire_terminals();
   if (entry->cleanup.pending()) {
     schedule_cleanup(*entry);
-    cancel_current_key(*entry, pfEaten);
+    if (entry->recovery.cancel_current_key(entry->semantic, recovery_log))
+      *pfEaten = TRUE;
     entry->semantic.retire_terminals();
     handling_key_ = false;
     return S_OK;
   }
   if (!continue_current_key([&] { return entry->semantic.pass_probe(); },
-                            [&] { drain_prior_effect(*entry); },
-                            [&] { cancel_current_key(*entry, pfEaten); })) {
+                            [&] {
+                              entry->recovery.drain_prior_effect(
+                                  entry->semantic, recovery_log,
+                                  [&] { drain_frontend_work(*entry); },
+                                  [&](const PendingWork &work) { drain_effect_work(*entry, work); });
+                            },
+                            [&] {
+                              if (entry->recovery.cancel_current_key(entry->semantic, recovery_log))
+                                *pfEaten = TRUE;
+                            })) {
     entry->semantic.retire_terminals();
     handling_key_ = false;
     return S_OK;
@@ -1412,7 +1423,11 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   }
   switch (decision.route) {
   case SemanticDecision::Route::Pass:
-    handle_pass_key(*entry, decision, pfEaten);
+    if (entry->recovery.handle_pass_key(
+            entry->semantic, decision, recovery_log, [&] { drain_frontend_work(*entry); },
+            [&](const PendingWork &work) { drain_effect_work(*entry, work); },
+            [&] { return reject_cleanup_work(*entry); }))
+      *pfEaten = TRUE;
     break;
   case SemanticDecision::Route::State:
     handle_owned_state(*entry, decision);
@@ -1431,7 +1446,11 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
     // D072 §4: fail-open is allowed before ownership only.
     diag::diagf("OWN_FAIL_OPEN", "vk=0x%03llX policy=%d", static_cast<unsigned long long>(wparam),
           policy_allows ? 1 : 0);
-    handle_pass_key(*entry, decision, pfEaten);
+    if (entry->recovery.handle_pass_key(
+            entry->semantic, decision, recovery_log, [&] { drain_frontend_work(*entry); },
+            [&](const PendingWork &work) { drain_effect_work(*entry, work); },
+            [&] { return reject_cleanup_work(*entry); }))
+      *pfEaten = TRUE;
     break;
   case SemanticDecision::Route::CancelledRecovery:
     *pfEaten = TRUE;
@@ -2259,8 +2278,8 @@ void TextService::settle_frontend_work(ContextEntry &entry, const SemanticDecisi
       return;
     if (entry.semantic.pending().empty() && entry.semantic.finish_pass())
       *pfEaten = FALSE;
-    else
-      cancel_current_key(entry, pfEaten);
+    else if (entry.recovery.cancel_current_key(entry.semantic, recovery_log))
+      *pfEaten = TRUE;
   } else if (pfEaten != nullptr) {
     *pfEaten = TRUE;
   }
@@ -2572,72 +2591,36 @@ void TextService::on_candidate_hit(void *entry, std::uint64_t generation, Candid
   handling_key_ = false;
 }
 
-void TextService::drain_prior_effect(ContextEntry &entry) {
-  if (entry.semantic.real_frontend() && !entry.semantic.pending().empty()) {
-    auto *session = new FrontendEditSession(*this, entry);
-    HRESULT outer = E_FAIL, inner = E_FAIL;
-    request_sync_session(entry, session, outer, inner);
-    session->Release();
-    schedule_async_pump(entry);
-    return;
-  }
-  const fusion::Pass probe = entry.semantic.pass_probe();
-  if (probe != fusion::Pass::Clear) {
-    if (probe == fusion::Pass::DrainRequired) {
-      // D072 §7.2 drain-before-PASS: attempt one synchronous drain of the
-      // prior unresolved effect before letting this key pass.
-      auto work = entry.semantic.drain_work();
-      if (work && work->kind == fusion::Kind::Effect) {
-        diag::diagf("DRAIN", "key.seq=%" PRIu64, work->key.sequence);
-        auto *session =
-            new EffectEditSession(*this, entry, entry.generation, work->key, widen(work->text));
-        HRESULT outer = E_FAIL;
-        HRESULT inner = E_FAIL;
-        const bool executed = request_sync_session(entry, session, outer, inner);
-        session->Release();
-        if (!executed) {
-          diag::diagf("DRAIN_REFUSED", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
+void TextService::drain_frontend_work(ContextEntry &entry) {
+  auto *session = new FrontendEditSession(*this, entry);
+  HRESULT outer = E_FAIL, inner = E_FAIL;
+  request_sync_session(entry, session, outer, inner);
+  session->Release();
+  schedule_async_pump(entry);
+}
+
+void TextService::drain_effect_work(ContextEntry &entry, const PendingWork &work) {
+  // D072 §7.2 drain-before-PASS: one synchronous opportunity, then the bounded
+  // fallback queue. The decision to drain and the PASS fence stay in KeyRecovery.
+  diag::diagf("DRAIN", "key.seq=%" PRIu64, work.key.sequence);
+  auto *session =
+      new EffectEditSession(*this, entry, entry.generation, work.key, widen(work.text));
+  HRESULT outer = E_FAIL;
+  HRESULT inner = E_FAIL;
+  const bool executed = request_sync_session(entry, session, outer, inner);
+  session->Release();
+  if (!executed) {
+    diag::diagf("DRAIN_REFUSED", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
                 static_cast<unsigned long>(inner));
-          schedule_async_pump(entry);
-        }
-      }
-    } else {
-      diag::diagf("PASS_FENCE", "probe=%d", static_cast<int>(probe));
-    }
+    schedule_async_pump(entry);
   }
 }
 
-void TextService::handle_pass_key(ContextEntry &entry, const SemanticDecision &decision,
-                                  BOOL *pfEaten) {
-  drain_prior_effect(entry);
-  if (entry.semantic.finish_pass()) {
-    // Genuine PASS: projection cleanup only (never a semantic materializer).
-    if (entry.composition != nullptr) {
-      handle_reject_cleanup(entry); // projection-only cleanup, same bounded fallback
-      if (entry.cleanup.pending()) {
-        cancel_current_key(entry, pfEaten);
-        return;
-      }
-    }
-    diag::diagf("PASS", "genuine symbolic=%s", decision.symbolic.c_str());
-    *pfEaten = FALSE;
-    return;
-  }
-  cancel_current_key(entry, pfEaten);
-}
-
-void TextService::cancel_current_key(ContextEntry &entry, BOOL *pfEaten) {
-  // D072 §7.3: the key cannot lawfully pass; explicit CANCELLED recovery.
-  const fusion::Key cancelled = entry.semantic.cancel_pass_recovery();
-  if (cancelled.sequence != 0) {
-    diag::diagf("CANCELLED_RECOVERY", "key.seq=%" PRIu64, cancelled.sequence);
-    *pfEaten = TRUE;
-  } else {
-    // The fixture reserves a recovery record and retires settled cancellations.
-    // This branch is unreachable with its admission invariant; never label it PASS.
-    diag::warn("PASS_FENCE_CAPACITY", "recovery-reserve-invariant-broken");
-    *pfEaten = TRUE;
-  }
+bool TextService::reject_cleanup_work(ContextEntry &entry) {
+  // Projection cleanup only; never a semantic materializer.
+  if (entry.composition != nullptr)
+    handle_reject_cleanup(entry);
+  return entry.cleanup.pending();
 }
 
 void TextService::handle_owned_state(ContextEntry &entry, const SemanticDecision &decision) {
