@@ -3,6 +3,7 @@
 #include "mock_backend.hpp"
 #include "tsf/candidate_view.hpp"
 #include "tsf/com_ptr.hpp"
+#include "tsf/key_recovery.hpp"
 #include "tsf/orchestration.hpp"
 #include "tsf/semantic.hpp"
 
@@ -31,8 +32,10 @@ struct ContextEntry {
   std::uint64_t generation = 1;  // bumped when the entry is destroyed
   ITfComposition *composition = nullptr;
   SemanticController semantic;
+  KeyRecovery recovery; // R55: per-context recovery decisions, no COM dependency
   CleanupIntent cleanup;
   ComRef<IUnknown> cleanup_identity;
+  bool cleanup_preserves_text = false;
   SelfEnd self_end;
   bool async_in_flight = false;
   // The current selection's TSF InputScope classification. Sensitive scopes

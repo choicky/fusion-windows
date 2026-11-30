@@ -483,9 +483,22 @@ if(BUILD_TESTING)
   else()
     target_compile_options(tsf_orchestration PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
-  foreach(test routing cleanup termination)
+  foreach(test routing cleanup termination recovery_write recovery_queue)
     add_test(NAME tsf_orchestration_${test} COMMAND tsf_orchestration ${test})
   endforeach()
+  if(WIN32 AND MSVC)
+    target_sources(tsf_orchestration PRIVATE tests/tsf_edit_fixture.cpp
+      src/tsf/service.cpp src/tsf/context_registry.cpp src/tsf/candidate_view.cpp
+      src/tsf/display_attribute.cpp src/tsf/key_pairing.cpp src/tsf/diag.cpp src/tsf/guids.cpp)
+    target_include_directories(tsf_orchestration PRIVATE "${FUSION_GENERATED_INCLUDE_DIR}")
+    target_compile_definitions(tsf_orchestration PRIVATE FUSION_TSF_COM_FIXTURE UNICODE _UNICODE)
+    target_link_libraries(tsf_orchestration PRIVATE ole32 advapi32 user32 gdi32)
+    foreach(test commit_after_refused_preedit commit_after_refused_start commit_cleanup async_order
+                 refused_selection_settext refused_selection_getrange
+                 termination_preserving_cleanup termination_clearing_cleanup)
+      add_test(NAME tsf_orchestration_${test} COMMAND tsf_orchestration ${test})
+    endforeach()
+  endif()
   # Stage 4C lifecycle obligations and teardown accounting are platform-free
   # decisions, so they are tested with the same portable sources.
   add_executable(tsf_lifecycle tests/tsf_lifecycle.cpp src/tsf/key_map.cpp src/tsf/semantic.cpp)
@@ -609,7 +622,9 @@ if(BUILD_TESTING)
       add_test(NAME fcitx_candidate_filter COMMAND fcitx_candidate_filter)
     endif()
   endif()
-  foreach(test loss duplicate context stale order bounds pass terminal cancelled retry reference)
+  foreach(test loss duplicate context stale order bounds pass terminal cancelled retry reference
+               dependency_consumed dependency_write_failed dependency_rejected
+               dependency_reconciled dependency_fenced dependency_coalesced)
     add_test(NAME rg0_${test} COMMAND rg0 ${test})
   endforeach()
   foreach(test state_path effect_path pass pass_barrier delay reorder duplicate stale restart

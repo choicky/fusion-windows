@@ -318,8 +318,10 @@ void ordering() {
 }
 
 void repaired_boundaries() {
-  require(observed_edit(true, false, true) == EditResult::Indeterminate, "STATE readback mismatch");
-  require(observed_edit(true, true, false) == EditResult::Indeterminate, "composition end failure");
+  // R55: the write result is the API answer. A host-side readback mismatch is
+  // diagnostic and the record is applied; only a failed write is refused.
+  require(observed_edit(true) == EditResult::AppliedReadback, "host readback mismatch");
+  require(observed_edit(false) == EditResult::RefusedNoMutation, "failed write");
   require(!async_admitted(0, static_cast<std::int32_t>(0x80040208)),
           "inner refusal is not admission");
   require(!async_admitted(-1, 0x00040300), "outer failure is not admission");
@@ -359,9 +361,10 @@ void repaired_boundaries() {
   SemanticController watermark(3, 8, backend);
   auto failed_state = watermark.begin_key(key_append('q'), true);
   watermark.settle_state(*failed_state.key, EditResult::RefusedNoMutation);
-  auto invalid_effect = watermark.begin_key(key_commit(), true);
-  require(watermark.propose_effect(*invalid_effect.key) == Result::Blocked,
-          "unconsumed required state cannot authorize effect");
+  auto dependent_effect = watermark.begin_key(key_commit(), true);
+  require(watermark.propose_effect(*dependent_effect.key) == Result::Accepted &&
+              watermark.open_effect(*dependent_effect.key).has_value(),
+          "known failed state allows one dependent effect ticket");
   SemanticController ordered(4, 8, backend);
   auto s1 = ordered.begin_key(key_append('q'), true);
   auto s2 = ordered.begin_key(key_append('r'), true);

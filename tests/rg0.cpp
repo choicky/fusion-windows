@@ -4,6 +4,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 using namespace fusion;
 using namespace fusion::test;
@@ -126,14 +127,66 @@ void order() {
   require(m.document == std::vector<Key>{first, second}, "causal document order");
   m.audit_terminal();
   Mock refused;
-  auto s = refused.own(Kind::State);
+  const auto s = refused.core.own(Kind::State, true).value();
   require(refused.core.consume_state(s, EditResult::RefusedNoMutation) == Result::Accepted,
           "STATE refusal explicit");
+  require(refused.core.consumed_state() == 0, "refused STATE leaves consumed watermark intact");
+  require(record(refused.core, s).terminal == Terminal::FailedNoEffect,
+          "refused STATE reaches its terminal before acknowledgement");
+  require(refused.core.acknowledge(s) == Result::Accepted, "settled STATE may retire");
   auto e = refused.own(Kind::Effect);
   proposal(refused.core, e, s.sequence);
-  require(!refused.core.begin_effect(e), "refused STATE is not consumed watermark");
-  require(refused.core.reject(e) == Result::Accepted, "blocked dependent effect settled");
+  require(refused.edit(e), "dependent effect writes after refused STATE");
+  require(!refused.core.begin_effect(e) && refused.document == std::vector<Key>{e},
+          "dependent effect writes only once");
   refused.audit_terminal();
+}
+
+void dependency(std::string_view outcome) {
+  Mock m;
+  const auto state = m.own(Kind::State);
+  const auto later = outcome == "dependency_coalesced" ? m.own(Kind::State) : state;
+  const auto commit = m.own(Kind::Effect);
+  proposal(m.core, commit, later.sequence);
+  require(!m.core.begin_effect(commit), "a pending dependency blocks");
+  if (outcome == "dependency_fenced") {
+    m.core.disconnect();
+    require(record(m.core, commit).terminal == Terminal::FailedNoEffect,
+            "disconnect explicitly settles dependent work");
+    for (const bool replace : {false, true}) {
+      Mock live;
+      const auto queued = live.own(Kind::State);
+      const auto dependent = live.own(Kind::Effect);
+      proposal(live.core, dependent, queued.sequence);
+      const auto result = replace ? live.core.replace_context({2, 2, 2}) : live.core.restart(2);
+      require(result == Result::Accepted &&
+                  record(live.core, dependent).terminal == Terminal::FailedNoEffect &&
+                  !live.core.begin_effect(dependent),
+              "restart or replacement settles rather than strands the old dependent effect");
+    }
+    return;
+  }
+  if (outcome == "dependency_reconciled") {
+    require(m.core.consume_state(state, EditResult::Indeterminate) == Result::Accepted &&
+                !m.core.begin_effect(commit) &&
+                m.core.reconcile_state(state, Readback::NoEffect) == Result::Accepted &&
+                m.core.rebind() == Result::Accepted && m.core.consumed_state() == 0,
+            "accounting resolves the dependency without marking state consumed");
+  } else if (outcome == "dependency_rejected") {
+    require(m.core.reject(state) == Result::Accepted, "unadmitted state is rejected");
+  } else {
+    const auto observed = outcome == "dependency_write_failed" ? EditResult::RefusedNoMutation
+                                                                : EditResult::AppliedReadback;
+    require(m.core.consume_state(state, observed) == Result::Accepted, "state reaches outcome");
+    if (later != state) {
+      require(!m.core.begin_effect(commit) &&
+                  m.core.consume_state(later, EditResult::AppliedReadback) == Result::Accepted,
+              "coalesced projection consumes the latest state before the commit");
+    }
+  }
+  require(m.core.acknowledge(later) == Result::Accepted && m.edit(commit) &&
+              !m.core.begin_effect(commit) && m.document == std::vector<Key>{commit},
+          "resolved dependency admits the effect once after acknowledgement");
 }
 
 void bounds() {
@@ -274,6 +327,8 @@ int main(int argc, char **argv) {
       stale();
     } else if (name == "order") {
       order();
+    } else if (name.starts_with("dependency_")) {
+      dependency(name);
     } else if (name == "bounds") {
       bounds();
     } else if (name == "pass") {

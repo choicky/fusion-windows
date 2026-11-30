@@ -44,6 +44,7 @@ KeyAction translate_key(std::uint32_t vk, bool ctrl, bool alt, bool win, char32_
     return action;
   }
   if (character >= 0x20 && character <= 0x10ffff && !(character >= 0xd800 && character <= 0xdfff)) {
+    action.character = character;
     action.keysym = character < 0x100 ? static_cast<std::uint32_t>(character)
                                       : 0x01000000u | static_cast<std::uint32_t>(character);
     return action;

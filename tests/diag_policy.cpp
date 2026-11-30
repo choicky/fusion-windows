@@ -3,6 +3,7 @@
 
 #include <windows.h>
 
+#include <cinttypes>
 #include <cstdio>
 #include <fstream>
 #include <set>
@@ -131,6 +132,25 @@ int main(int argc, char **argv) {
                             "composition=%zu cleanup=%zu",
                             std::size_t{12}, std::size_t{8}, std::size_t{5}, std::size_t{4},
                             std::size_t{3}, std::size_t{2});
+    // R55: a host-side modification after a successful write is reported by counts
+    // only. The exact shapes the product writes are checked here so the privacy
+    // policy cannot silently redact them.
+    fusion::tsf::diag::diagf("EFFECT_HOST_MODIFIED",
+                             "cid=%" PRIu64 " reason=readback len=%lu want=%zu",
+                             std::uint64_t{7}, 1ul, std::size_t{1});
+    fusion::tsf::diag::diagf("STATE_HOST_MODIFIED",
+                             "cid=%" PRIu64 " reason=caret len=%lu want=%zu",
+                             std::uint64_t{7}, 3ul, std::size_t{3});
+    fusion::tsf::diag::event("RECOVERY_SETTLED", "cid=7 settled=1");
+    fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=2 reason=write-failed");
+    fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=1 reason=no-session");
+    fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=1 reason=teardown");
+    fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=1 reason=terminated");
+    fusion::tsf::diag::event("CANCELLED_RECOVERY", "cid=7 key.seq=18 reason=waiting");
+    fusion::tsf::diag::event("CANCELLED_RECOVERY", "cid=7 reason=waiting");
+    fusion::tsf::diag::event("CONTEXT_TEARDOWN",
+                            "reason=deactivate cid=7 owned=1 clean=1 "
+                            "waits=5 queued-behind=4 eaten_waiting=1 lost=4 settled=1");
     std::ifstream input(file);
     const std::string contents((std::istreambuf_iterator<char>(input)), {});
     require(contents.find("TEST_KEY privacy=redacted") != std::string::npos,
@@ -167,6 +187,24 @@ int main(int argc, char **argv) {
     require(contents.find("ENTRY_EVICT_BLOCKED reason=no-clean entries=12 records=8 audit=5 "
                           "pending=4 composition=3 cleanup=2") != std::string::npos,
             "eviction blocker counts were redacted");
+    require(contents.find("EFFECT_HOST_MODIFIED cid=7 reason=readback len=1 want=1") !=
+                std::string::npos &&
+                contents.find("STATE_HOST_MODIFIED cid=7 reason=caret len=3 want=3") !=
+                    std::string::npos,
+            "host-modification diagnostics were redacted");
+    require(contents.find("RECOVERY_SETTLED cid=7 settled=1") != std::string::npos &&
+                contents.find("RECOVERY_LOST cid=7 count=2 reason=write-failed") != std::string::npos &&
+                contents.find("RECOVERY_LOST cid=7 count=1 reason=no-session") != std::string::npos &&
+                contents.find("RECOVERY_LOST cid=7 count=1 reason=teardown") != std::string::npos &&
+                contents.find("RECOVERY_LOST cid=7 count=1 reason=terminated") != std::string::npos &&
+                contents.find("CANCELLED_RECOVERY cid=7 key.seq=18 reason=waiting") != std::string::npos &&
+                contents.find("CANCELLED_RECOVERY cid=7 reason=waiting") != std::string::npos &&
+                contents.find("waits=5 queued-behind=4 eaten_waiting=1 lost=4 settled=1") !=
+                    std::string::npos,
+            "recovery diagnostics were redacted");
+    require(contents.find("RECOVERY_HOLD") == std::string::npos &&
+                contents.find("RECOVERY_FORCED") == std::string::npos,
+            "retired recovery diagnostics appeared");
     require(contents.find("vk=") == std::string::npos && contents.find("secret") == std::string::npos,
             "diagnostic content policy leaked key/text data");
     DeleteFileA(file.c_str());

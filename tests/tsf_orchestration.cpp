@@ -1,10 +1,19 @@
 #include "mock.hpp"
+#include "tsf/key_recovery.hpp"
+#include "tsf/observation.hpp"
 #include "tsf/orchestration.hpp"
 #include "tsf/semantic.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#ifdef FUSION_TSF_COM_FIXTURE
+namespace fusion::test {
+bool run_tsf_edit_case(std::string_view name);
+}
+#endif
 using namespace fusion;
 using namespace fusion::test;
 using namespace fusion::tsf;
@@ -125,6 +134,212 @@ void cleanup() {
   require(reconciled_failure && !*reconciled_failure && !work.pending(),
           "failed return cannot resurrect externally reconciled cleanup");
 }
+// R55 A4: the write rule is a pure decision. They are
+// driven with the existing MockBackend/SemanticController fixture: no COM, no
+// edit session and no live Host are needed to prove the ledger behaviour.
+void recovery_write() {
+  using fusion::EditResult;
+  using fusion::Result;
+  // A successful write with a changed readback is applied, not uncertain.
+  require(fusion::tsf::observed_edit(true) == EditResult::AppliedReadback,
+          "host readback change is not a write failure");
+  require(fusion::tsf::observed_edit(false) == EditResult::RefusedNoMutation,
+          "a failed write stays retryable");
+  MockBackend backend;
+  SemanticController semantic(1, 16, backend, 1);
+  const auto first = semantic.begin_key({KeyAction::Type::AppendChar, 'a'}, true);
+  require(semantic.settle_state(*first.key, fusion::tsf::observed_edit(true)) ==
+              Result::Accepted,
+          "mismatched STATE settles");
+  require(record(semantic.core(), *first.key).terminal == fusion::Terminal::Consumed &&
+              semantic.pass_probe() == fusion::Pass::Clear,
+          "a mismatch leaves the next key unblocked");
+  const auto second = semantic.begin_key({KeyAction::Type::AppendChar, 'b'}, true);
+  require(second.eaten && semantic.settle_state(*second.key, EditResult::AppliedReadback) ==
+                              Result::Accepted,
+          "the next key is processed normally");
+
+  // A refused effect is retried by the same ledger path and applied exactly once.
+  MockBackend retry_backend;
+  SemanticController retry(2, 16, retry_backend, 1);
+  const auto retry_preedit = retry.begin_key({KeyAction::Type::AppendChar, 'a'}, true);
+  require(retry.settle_state(*retry_preedit.key, EditResult::AppliedReadback) == Result::Accepted,
+          "retry fixture has a consumed STATE dependency");
+  const auto commit = retry.begin_key({KeyAction::Type::Commit, 0}, true);
+  require(commit.key.has_value(), "commit is owned after a preedit");
+  require(retry.propose_effect(*commit.key) == Result::Accepted, "commit proposed");
+  retry.enqueue_effect(*commit.key, commit.text);
+  const auto refused_ticket = retry.open_effect(*commit.key);
+  require(refused_ticket.has_value(), "first opportunity opened");
+  require(retry.settle_effect(*refused_ticket, EditResult::RefusedNoMutation) == Result::Accepted &&
+              record(retry.core(), *commit.key).terminal == fusion::Terminal::Pending &&
+              !retry.pending().empty(),
+          "refusal keeps the work queued");
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    const auto ticket = retry.open_effect(*commit.key);
+    require(ticket.has_value(), "retry reopened");
+    require(retry.settle_effect(*ticket, EditResult::RefusedNoMutation) == Result::Accepted,
+            "repeat refusal");
+  }
+  const auto applied_ticket = retry.open_effect(*commit.key);
+  require(applied_ticket.has_value() &&
+              retry.settle_effect(*applied_ticket, EditResult::AppliedReadback) == Result::Accepted,
+          "the effect finally applies");
+  std::size_t applied = 0;
+  for (const auto &r : retry.core().records())
+    if (r.key == *commit.key && r.terminal == fusion::Terminal::Applied)
+      ++applied;
+  require(applied == 1 && retry.pending().empty(), "no duplicate effect on retry");
+}
+
+void recovery_queue() {
+  using namespace fusion;
+  MockBackend backend;
+  SemanticController semantic(1, 32, backend, 2);
+  KeyRecovery recovery;
+  CleanupIntent cleanup;
+  int composition = 0;
+  std::vector<std::string> lines;
+  auto log = [&](const char *event, const char *fields) {
+    lines.push_back(std::string(event) + " " + fields);
+  };
+  auto work = [&](Kind kind, const char *text, std::uint64_t required = 0) {
+    const auto key = semantic.core().own(kind, true);
+    require(key.has_value(), "fixture admitted work");
+    if (kind == Kind::Effect) {
+      require(semantic.core().propose_effect(*key, required) == Result::Accepted, "effect proposed");
+      semantic.enqueue_effect(*key, text);
+    } else {
+      semantic.enqueue_state(*key, text);
+    }
+    return *key;
+  };
+  unsigned drains = 0;
+  auto route = [&](const KeyAction &key, bool allows = true) {
+    recovery.settle_uncertain(semantic, log);
+    recovery.note_dispatch(semantic, cleanup.pending());
+    return recovery.route_forwarded(semantic, key, allows, log,
+                                    [&] { return cleanup.pending(); },
+                                    [&] { ++drains; }, [](bool) {});
+  };
+  const KeyAction letter{KeyAction::Type::AppendChar, 'x'};
+  const KeyAction command{KeyAction::Type::Pass};
+  const auto state = work(Kind::State, "preedit");
+  require(!KeyRecovery::blocks_pass(semantic, false) &&
+              route(command) == KeyRecovery::Forwarded::Pass && drains == 0,
+          "a forwarded command passes a state-only queue");
+  const auto commit = work(Kind::Effect, "first", state.sequence);
+  require(!semantic.open_effect(commit), "an admitted async state still blocks its commit");
+  require(route(letter) == KeyRecovery::Forwarded::WriteCharacter && drains == 0,
+          "characters queue immediately behind a waiting state");
+  const auto forwarded_ch = KeyRecovery::character(letter);
+  require(forwarded_ch == U'x', "reuse the physical character for a forwarded key");
+  const auto forwarded = work(Kind::Effect, "x");
+  require(route(command) == KeyRecovery::Forwarded::Eat && drains == 1,
+          "non-character tries one drain then is eaten");
+  const auto record_count = semantic.core().records().size();
+  require(route(letter, false) == KeyRecovery::Forwarded::Eat && drains == 2 &&
+              semantic.core().records().size() == record_count,
+          "denied character cannot write or create a cancellation record");
+  require(lines.back() == "CANCELLED_RECOVERY cid=1 reason=waiting",
+          "policy-denied key logs without an ownership sequence");
+  require(lines.back().find("reason=waiting") != std::string::npos, "waiting disposition logged");
+  require(semantic.pending().size() == 3 &&
+              record(semantic.core(), state).terminal == Terminal::Pending,
+          "waiting work survives both key paths");
+  require(semantic.settle_front_state(state, observed_edit(false)) == Result::Accepted,
+          "failed state write has a known outcome");
+  recovery.write_failed(semantic, state, Kind::State, log);
+  require(record(semantic.core(), state).terminal == Terminal::FailedNoEffect,
+          "failed state write settled without mutation");
+  require(lines.back() == "RECOVERY_LOST cid=1 count=1 reason=write-failed",
+          "failed state accounted for");
+  std::string written;
+  auto apply = [&](Key key) {
+    require(semantic.pending().front().key == key, "writes follow queue order");
+    const auto ticket = semantic.open_effect(key);
+    require(ticket.has_value(), "queued effect opens");
+    written += semantic.pending().front().text;
+    require(semantic.settle_effect(*ticket, observed_edit(true)) == Result::Accepted &&
+                !semantic.open_effect(key),
+            "effect applies exactly once");
+  };
+  apply(commit);
+  cleanup.retain(1, &composition);
+  require(cleanup.request(), "cleanup has an admitted opportunity");
+  require(route(letter) == KeyRecovery::Forwarded::WriteCharacter, "key can queue behind cleanup");
+  const auto next = work(Kind::Effect, "next");
+  require(written == "first" && cleanup.pending(), "queue leaves committed text alone");
+  require(cleanup.execute(cleanup.serial(), 1, &composition, [] { return true; }) == true,
+          "composition actually ended");
+  apply(forwarded);
+  apply(next);
+  require(written == "firstxnext" && semantic.pending().empty(), "document order preserved");
+  require(route(command) == KeyRecovery::Forwarded::Pass && drains == 2,
+          "a clear context passes a non-character");
+
+  const auto first_denied = work(Kind::Effect, "denied");
+  const auto untouched = work(Kind::Effect, "still waiting");
+  recovery.no_session(semantic, first_denied.sequence, log);
+  require(record(semantic.core(), first_denied).terminal == Terminal::FailedNoEffect &&
+              semantic.pending().size() == 1 && semantic.pending().front().key == untouched,
+          "only the prefix covered by both refused requests may be dropped");
+  require(lines.back() == "RECOVERY_LOST cid=1 count=1 reason=no-session", "no session logged");
+  apply(untouched);
+
+  unsigned dispatches = 0;
+  for (int i = 0; i < 5; ++i) {
+    ++dispatches;
+    const auto denied = work(Kind::Effect, "refused");
+    const auto ticket = semantic.open_effect(denied);
+    require(ticket.has_value(), "refusal fixture opened effect");
+    require(semantic.settle_effect(*ticket, observed_edit(false)) == Result::Accepted,
+            "Core released the refused write ticket");
+    recovery.write_failed(semantic, denied, Kind::Effect, log);
+    require(record(semantic.core(), denied).terminal == Terminal::FailedNoEffect &&
+                semantic.pending().empty(),
+            "failed effect retires without redispatch");
+  }
+  require(dispatches == 5, "each key dispatched once");
+
+  const auto issued = work(Kind::Effect, "fenced");
+  require(semantic.open_effect(issued).has_value(), "issued effect can become uncertain");
+  semantic.core().disconnect();
+  require(semantic.pass_probe() == Pass::RecoveryRequired, "fence produced uncertainty");
+  require(route(letter) == KeyRecovery::Forwarded::Pass && semantic.finish_pass(),
+          "next key proceeds immediately after accounting");
+  const auto handled = semantic.begin_key(letter, true);
+  require(handled.eaten && handled.key.has_value(), "current key handled normally");
+  semantic.enqueue_state(*handled.key, handled.text);
+  require(lines.back() == "RECOVERY_SETTLED cid=1 settled=1", "fence settlement logged");
+  recovery.teardown(semantic.context_id(), semantic.pending().size(), log);
+  require(lines.back() == "RECOVERY_LOST cid=1 count=1 reason=teardown",
+          "undeliverable queued work counted at teardown");
+  const auto summary = summarize_teardown(semantic.core().records(), semantic.pending().size(),
+                                          recovery.counts());
+  require(summary.queued == 1 && summary.recovery.waits == 5 &&
+              summary.recovery.queued_behind == 2 && summary.recovery.eaten_waiting == 2 &&
+              summary.recovery.lost == 8 && summary.recovery.settled == 1,
+          "teardown recovery counts");
+}
+
+// The MockBackend constructor has no Host reset obligation. This transport-free
+// backend exercises the real-frontend reset intent without launching a Host.
+class ResetBackend final : public Backend {
+public:
+  bool bind(Binding) override { return true; }
+  bool reset(Binding) override {
+    ++resets;
+    return true;
+  }
+  void unbind(Binding) override {}
+  bool healthy() const override { return true; }
+  std::uint64_t session_id() const override { return 1; }
+  BackendBatch send(const BackendStimulus &) override { return {}; }
+
+  unsigned resets = 0;
+};
+
 void termination() {
   MockBackend backend;
   SemanticController semantic(1, 8, backend);
@@ -158,6 +373,32 @@ void termination() {
           "generation not suppressed");
   require(!self.terminated(7, &other, [&] { ++external_calls; }),
           "different composition not suppressed");
+
+  ResetBackend host;
+  SemanticController real(2, 8, host);
+  const auto queued = real.core().own(Kind::Effect, true);
+  require(queued && real.core().propose_effect(*queued, 0) == Result::Accepted,
+          "real-frontend effect is queued");
+  real.enqueue_effect(*queued, "stale");
+  const auto count = real.pending().size();
+  real.note_composition_terminated();
+  KeyRecovery recovery;
+  std::vector<std::string> lines;
+  auto log = [&](const char *event, const char *details) {
+    lines.push_back(std::string(event) + " " + details);
+  };
+  recovery.composition_terminated(real.context_id(), count, log);
+  recovery.teardown(real.context_id(), real.pending().size(), log);
+  const auto summary = summarize_teardown(real.core().records(), real.pending().size(),
+                                          recovery.counts());
+  require(record(real.core(), *queued).terminal == Terminal::Cancelled && summary.queued == 0 &&
+              summary.recovery.lost == 1 &&
+              lines == std::vector<std::string>{"RECOVERY_LOST cid=2 count=1 reason=terminated"},
+          "termination loss is counted exactly once in teardown");
+  require(real.backend_reset_pending() && host.resets == 0, "reset armed inside the callback");
+  const auto reset = real.flush_backend_reset(ResetSource::Terminated);
+  require(reset.issued && reset.ok && host.resets == 1 && !real.backend_reset_pending(),
+          "one Host reset runs outside the callback");
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -171,6 +412,15 @@ int main(int argc, char **argv) {
       cleanup();
     else if (name == "termination")
       termination();
+    else if (name == "recovery_write")
+      recovery_write();
+    else if (name == "recovery_queue")
+      recovery_queue();
+#ifdef FUSION_TSF_COM_FIXTURE
+    else if (fusion::test::run_tsf_edit_case(name)) {
+      // The Windows fixture exercises the production TextService.
+    }
+#endif
     else
       return 2;
     std::cout << "PASS orchestration " << name << '\n';

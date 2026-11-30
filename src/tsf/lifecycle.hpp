@@ -71,18 +71,31 @@ inline LifecycleObligation lifecycle_obligation(LifecycleEvent event) {
 // What was still unresolved when a Fusion context was torn down. Accounting only:
 // it names the responsibility so teardown is auditable and chooses no
 // user-visible recovery, which P0-A/P0-B still own.
+struct RecoveryCounts {
+  std::size_t waits = 0;
+  std::size_t queued_behind = 0;
+  std::size_t eaten_waiting = 0;
+  std::size_t lost = 0;
+  std::size_t settled = 0;
+};
+
 struct TeardownSummary {
   std::size_t records = 0;         // owned keys still in the ledger
   std::size_t pending_effects = 0; // Effect records without a terminal yet
   std::size_t uncertain = 0;       // execution certainty unknown
   std::size_t queued = 0;          // owned callbacks received but never issued
+  RecoveryCounts recovery;
   bool needs_audit() const { return pending_effects != 0 || uncertain != 0 || queued != 0; }
 };
 
-inline TeardownSummary summarize_teardown(const std::vector<Record> &records, std::size_t queued) {
+// Summarizes the supplied ledger, queue size and recovery counters for reporting.
+// Empty inputs produce zero counts. Never changes the ledger or fails.
+inline TeardownSummary summarize_teardown(const std::vector<Record> &records, std::size_t queued,
+                                          RecoveryCounts recovery = {}) {
   TeardownSummary summary;
   summary.records = records.size();
   summary.queued = queued;
+  summary.recovery = recovery;
   for (const Record &record : records) {
     if (record.uncertain)
       ++summary.uncertain;

@@ -60,10 +60,12 @@ Result Core::consume_state(Key key, EditResult result) {
   switch (result) {
   case EditResult::AppliedReadback:
     consumed_state_ = key.sequence;
+    resolved_state_ = key.sequence;
     r->terminal = Terminal::Consumed;
     break;
   case EditResult::RefusedNoMutation:
     r->terminal = Terminal::FailedNoEffect;
+    resolved_state_ = key.sequence;
     break;
   case EditResult::Indeterminate:
     r->terminal = Terminal::Indeterminate;
@@ -99,7 +101,7 @@ std::optional<Ticket> Core::begin_effect(Key key) {
   }
   auto *r = find(key);
   if (!r || r->kind != Kind::Effect || r->terminal != Terminal::Pending || !r->proposed ||
-      r->issued || r->uncertain || prior_pending(key) || r->required_state > consumed_state_ ||
+      r->issued || r->uncertain || prior_pending(key) || r->required_state > resolved_state_ ||
       ticket_serial_ == std::numeric_limits<std::uint64_t>::max()) {
     return std::nullopt;
   }
@@ -153,6 +155,13 @@ Result Core::reject(Key key) {
     return Result::Blocked;
   }
   r->terminal = Terminal::FailedNoEffect;
+  if (r->kind == Kind::State) {
+    for (auto &effect : records_) {
+      if (effect.key.binding == key.binding && effect.kind == Kind::Effect &&
+          effect.terminal == Terminal::Pending && effect.required_state == key.sequence)
+        effect.required_state = resolved_state_;
+    }
+  }
   return Result::Accepted;
 }
 
@@ -192,8 +201,10 @@ Result Core::reconcile_state(Key key, Readback result) {
   }
   r->uncertain = false;
   r->terminal = result == Readback::Applied ? Terminal::Consumed : Terminal::FailedNoEffect;
-  if (result == Readback::Applied && applicable(key)) {
-    consumed_state_ = std::max(consumed_state_, key.sequence);
+  if (applicable(key)) {
+    if (result == Readback::Applied)
+      consumed_state_ = std::max(consumed_state_, key.sequence);
+    resolved_state_ = std::max(resolved_state_, key.sequence);
   }
   return Result::Accepted;
 }
@@ -218,6 +229,7 @@ Result Core::restart(std::uint64_t epoch) {
   fence();
   binding_.epoch = epoch;
   consumed_state_ = 0;
+  resolved_state_ = 0;
   effect_fence_ = 0;
   return Result::Accepted;
 }
@@ -244,6 +256,7 @@ Result Core::replace_context(Binding binding) {
   fence();
   binding_ = binding;
   consumed_state_ = 0;
+  resolved_state_ = 0;
   effect_fence_ = 0;
   alive_ = true;
   // Readiness is explicit; a connection alone does not imply semantic readiness.

@@ -57,11 +57,20 @@ public:
   std::optional<Key> own(Kind kind, bool policy_allows);
   Result consume_state(Key key, EditResult result);
   Result propose_effect(Key key, std::uint64_t required_state);
+  // Given a proposed effect key, issue its one execution ticket once the required
+  // state has a known outcome (Consumed, a failed write or a reconciled NoEffect).
+  // Return no ticket for a stale or ineligible key, including pending or uncertain
+  // predecessors. A refused admission changes no records.
   std::optional<Ticket> begin_effect(Key key);
   Result complete_effect(Ticket ticket, EditResult result);
+  // Settle an unissued owned key without an effect. For rejected STATE, point pending
+  // dependent effects at the last resolved state. Stale, terminal or issued keys
+  // fail without changing records.
   Result reject(Key key);
   Result cancel(Key key);
   Result reconcile(Ticket ticket, Readback result);
+  // Account for an uncertain state and resolve its dependency for this binding.
+  // Returns Invalid for a missing, non-state or already resolved record.
   Result reconcile_state(Key key, Readback result);
   void disconnect();
   Result restart(std::uint64_t epoch);
@@ -91,6 +100,9 @@ private:
   std::uint64_t sequence_ = 0;
   std::uint64_t ticket_serial_ = 0;
   std::uint64_t consumed_state_ = 0;
+  // Latest in-order state with a known write outcome in this binding. Retains
+  // the evidence across acknowledgement; rejection without a write adds none.
+  std::uint64_t resolved_state_ = 0;
   std::uint64_t effect_fence_ = 0;
   bool alive_ = true;
   bool ready_ = true;
