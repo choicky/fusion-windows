@@ -145,6 +145,7 @@ int main(int argc, char **argv) {
     fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=2 reason=write-failed");
     fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=1 reason=no-session");
     fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=1 reason=teardown");
+    fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=1 reason=terminated");
     fusion::tsf::diag::event("CANCELLED_RECOVERY", "cid=7 key.seq=18 reason=waiting");
     fusion::tsf::diag::event("CANCELLED_RECOVERY", "cid=7 reason=waiting");
     fusion::tsf::diag::event("CONTEXT_TEARDOWN",
@@ -195,6 +196,7 @@ int main(int argc, char **argv) {
                 contents.find("RECOVERY_LOST cid=7 count=2 reason=write-failed") != std::string::npos &&
                 contents.find("RECOVERY_LOST cid=7 count=1 reason=no-session") != std::string::npos &&
                 contents.find("RECOVERY_LOST cid=7 count=1 reason=teardown") != std::string::npos &&
+                contents.find("RECOVERY_LOST cid=7 count=1 reason=terminated") != std::string::npos &&
                 contents.find("CANCELLED_RECOVERY cid=7 key.seq=18 reason=waiting") != std::string::npos &&
                 contents.find("CANCELLED_RECOVERY cid=7 reason=waiting") != std::string::npos &&
                 contents.find("waits=5 queued-behind=4 eaten_waiting=1 lost=4 settled=1") !=

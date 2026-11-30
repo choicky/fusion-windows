@@ -323,6 +323,23 @@ void recovery_queue() {
           "teardown recovery counts");
 }
 
+// The MockBackend constructor has no Host reset obligation. This transport-free
+// backend exercises the real-frontend reset intent without launching a Host.
+class ResetBackend final : public Backend {
+public:
+  bool bind(Binding) override { return true; }
+  bool reset(Binding) override {
+    ++resets;
+    return true;
+  }
+  void unbind(Binding) override {}
+  bool healthy() const override { return true; }
+  std::uint64_t session_id() const override { return 1; }
+  BackendBatch send(const BackendStimulus &) override { return {}; }
+
+  unsigned resets = 0;
+};
+
 void termination() {
   MockBackend backend;
   SemanticController semantic(1, 8, backend);
@@ -356,6 +373,32 @@ void termination() {
           "generation not suppressed");
   require(!self.terminated(7, &other, [&] { ++external_calls; }),
           "different composition not suppressed");
+
+  ResetBackend host;
+  SemanticController real(2, 8, host);
+  const auto queued = real.core().own(Kind::Effect, true);
+  require(queued && real.core().propose_effect(*queued, 0) == Result::Accepted,
+          "real-frontend effect is queued");
+  real.enqueue_effect(*queued, "stale");
+  const auto count = real.pending().size();
+  real.note_composition_terminated();
+  KeyRecovery recovery;
+  std::vector<std::string> lines;
+  auto log = [&](const char *event, const char *details) {
+    lines.push_back(std::string(event) + " " + details);
+  };
+  recovery.composition_terminated(real.context_id(), count, log);
+  recovery.teardown(real.context_id(), real.pending().size(), log);
+  const auto summary = summarize_teardown(real.core().records(), real.pending().size(),
+                                          recovery.counts());
+  require(record(real.core(), *queued).terminal == Terminal::Cancelled && summary.queued == 0 &&
+              summary.recovery.lost == 1 &&
+              lines == std::vector<std::string>{"RECOVERY_LOST cid=2 count=1 reason=terminated"},
+          "termination loss is counted exactly once in teardown");
+  require(real.backend_reset_pending() && host.resets == 0, "reset armed inside the callback");
+  const auto reset = real.flush_backend_reset(ResetSource::Terminated);
+  require(reset.issued && reset.ok && host.resets == 1 && !real.backend_reset_pending(),
+          "one Host reset runs outside the callback");
 }
 } // namespace
 int main(int argc, char **argv) {

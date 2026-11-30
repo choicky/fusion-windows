@@ -493,7 +493,9 @@ if(BUILD_TESTING)
     target_include_directories(tsf_orchestration PRIVATE "${FUSION_GENERATED_INCLUDE_DIR}")
     target_compile_definitions(tsf_orchestration PRIVATE FUSION_TSF_COM_FIXTURE UNICODE _UNICODE)
     target_link_libraries(tsf_orchestration PRIVATE ole32 advapi32 user32 gdi32)
-    foreach(test commit_after_refused_preedit commit_after_refused_start commit_cleanup async_order)
+    foreach(test commit_after_refused_preedit commit_after_refused_start commit_cleanup async_order
+                 refused_selection_settext refused_selection_getrange
+                 termination_preserving_cleanup termination_clearing_cleanup)
       add_test(NAME tsf_orchestration_${test} COMMAND tsf_orchestration ${test})
     endforeach()
   endif()

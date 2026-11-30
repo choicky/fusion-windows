@@ -16,6 +16,7 @@ using namespace tsf_fixture;
 struct Store {
   std::wstring text = L"prefix";
   std::size_t caret = text.size();
+  std::size_t selection_start = caret;
   bool refuse_write = false;
   bool refuse_all_writes = false;
   bool mismatch = false;
@@ -88,12 +89,20 @@ class LiveComposition final : public TestCom<ITfComposition> {
 public:
   explicit LiveComposition(Range &range) : range_(range) {}
   bool refuse_end = false;
+  bool refuse_range = false;
+  ITfCompositionSink *sink = nullptr;
   unsigned ended = 0;
-  STDMETHODIMP GetRange(ITfRange **out) override { return get<ITfRange>(&range_, out); }
-  STDMETHODIMP EndComposition(TfEditCookie) override {
+  STDMETHODIMP GetRange(ITfRange **out) override {
+    if (std::exchange(refuse_range, false))
+      return E_FAIL;
+    return get<ITfRange>(&range_, out);
+  }
+  STDMETHODIMP EndComposition(TfEditCookie ec) override {
     if (std::exchange(refuse_end, false))
       return E_FAIL;
     ++ended;
+    if (sink)
+      sink->OnCompositionTerminated(ec, this);
     return S_OK;
   }
   STDMETHODIMP ShiftStart(TfEditCookie, ITfRange *) override { return E_NOTIMPL; }
@@ -186,21 +195,24 @@ public:
   void release_sessions() { admitted_.clear(); }
   STDMETHODIMP GetSelection(TfEditCookie, ULONG, ULONG, TF_SELECTION *out,
                            ULONG *fetched) override {
-    selection.start = selection.end = store.caret;
+    selection.start = store.selection_start;
+    selection.end = store.caret;
     *fetched = 1;
     out->style = {TF_AE_END, FALSE};
     return get<ITfRange>(&selection, &out->range);
   }
   STDMETHODIMP SetSelection(TfEditCookie, ULONG, const TF_SELECTION *value) override {
+    store.selection_start = static_cast<Range *>(value->range)->start;
     store.caret = static_cast<Range *>(value->range)->end;
     return S_OK;
   }
-  STDMETHODIMP StartComposition(TfEditCookie, ITfRange *range, ITfCompositionSink *,
+  STDMETHODIMP StartComposition(TfEditCookie, ITfRange *range, ITfCompositionSink *sink,
                                 ITfComposition **out) override {
     if (refuse_start)
       return E_FAIL;
     composed.start = static_cast<Range *>(range)->start;
     composed.end = static_cast<Range *>(range)->end;
+    composition.sink = sink;
     return get<ITfComposition>(&composition, out);
   }
   STDMETHODIMP EnumCompositions(IEnumITfCompositionView **) override { return E_NOTIMPL; }
@@ -212,7 +224,8 @@ public:
   STDMETHODIMP InsertTextAtSelection(TfEditCookie ec, DWORD, const WCHAR *text, LONG length,
                                     ITfRange **out) override {
     ++insertions;
-    inserted.start = inserted.end = store.caret;
+    inserted.start = store.selection_start;
+    inserted.end = store.caret;
     const HRESULT hr = inserted.SetText(ec, 0, text, length);
     return SUCCEEDED(hr) ? get<ITfRange>(&inserted, out) : hr;
   }
@@ -315,6 +328,77 @@ void commit_cleanup() {
   }
 }
 
+void refused_selection(bool fail_get_range) {
+  for (const bool fail_end : {false, true}) {
+    EditFixture f;
+    auto &c = f.context;
+    c.store.selection_start = 2;
+    c.composition.refuse_range = fail_get_range;
+    c.store.refuse_write = !fail_get_range;
+    c.composition.refuse_end = fail_end;
+    const auto state = f.queue(Kind::State, "never");
+    require(f.service.apply_frontend(*f.entry, 1) == 0 && c.store.text == L"prefix" &&
+                c.store.writes == 0 && f.entry->recovery.counts().lost == 1,
+            "a failed first write leaves the selection untouched and settles the STATE");
+    require((f.entry->composition != nullptr) == fail_end &&
+                f.entry->cleanup.pending() == fail_end &&
+                (!fail_end || f.entry->cleanup_preserves_text),
+            "detach immediately or retain a text-preserving cleanup");
+    // An empty preedit is the document operation from Escape. F2 exercises
+    // the same rejection cleanup used for forwarded keys with a live range.
+    f.queue(Kind::State, "");
+    (void)f.press(VK_F2);
+    if (fail_end)
+      require(c.grant_one(), "grant the retained cleanup");
+    require(c.grant_one() && !c.grant_one() && f.entry->semantic.pending().empty() &&
+                !f.entry->composition &&
+                c.store.text == L"prefix" && c.store.writes == 0,
+            "empty preedit and rejection cleanup preserve selected text");
+    f.queue(Kind::Effect, "final", state.sequence);
+    require(f.service.apply_frontend(*f.entry, 1) == 1 && c.store.text == L"prfinal" &&
+                c.insertions == 1 && c.store.writes == 1 && c.composition.ended == 1 &&
+                f.entry->semantic.pending().empty(),
+            "later commit replaces the selection exactly once");
+  }
+}
+
+void external_termination(bool preserves_text) {
+  EditFixture f;
+  auto &c = f.context;
+  f.start_old_preedit();
+  if (preserves_text) {
+    c.composition.refuse_end = true;
+    f.queue(Kind::Effect, "final");
+    require(f.service.apply_frontend(*f.entry, 1) == 1, "commit before failed end applied");
+  } else {
+    c.refuse_sync = true;
+    (void)f.press(VK_F2); // Forward requests cleanup, even if pending cleanup blocks native PASS.
+  }
+  require(f.entry->cleanup.pending() && f.entry->cleanup_preserves_text == preserves_text,
+          "expected cleanup intent is pending");
+  const auto first = f.queue(Kind::Effect, "one");
+  if (preserves_text)
+    f.queue(Kind::Effect, "two");
+  require(SUCCEEDED(f.service.OnCompositionTerminated(1, &c.composition)) &&
+              !f.entry->composition && !f.entry->cleanup.pending(),
+          "external callback detaches the range and reconciles cleanup");
+  if (preserves_text) {
+    require(f.entry->semantic.pending().size() == 2 && c.store.text == L"prefixfinal" &&
+                c.grant_one() && c.grant_one() && !c.grant_one() &&
+                c.store.text == L"prefixfinalonetwo" && c.insertions == 2 &&
+                f.entry->recovery.counts().lost == 0,
+            "external preserving cleanup resumes FIFO after keeping committed text");
+  } else {
+    const auto &records = f.entry->semantic.core().records();
+    require(std::any_of(records.begin(), records.end(), [&](const Record &record) {
+              return record.key == first && record.terminal == Terminal::Cancelled;
+            }) && f.entry->semantic.pending().empty() &&
+                f.entry->recovery.counts().lost == 1 && c.grant_one() && !c.grant_one() &&
+                c.store.text == L"prefixold" && c.store.writes == 1 && c.insertions == 0,
+            "external clearing cleanup cancels the commit without a selection write");
+  }
+}
+
 void async_order() {
   EditFixture f;
   f.context.refuse_sync = true;
@@ -390,6 +474,14 @@ bool run_tsf_edit_case(std::string_view name) {
     commit_after_refused_state(false);
   else if (name == "commit_cleanup")
     commit_cleanup();
+  else if (name == "refused_selection_settext")
+    refused_selection(false);
+  else if (name == "refused_selection_getrange")
+    refused_selection(true);
+  else if (name == "termination_preserving_cleanup")
+    external_termination(true);
+  else if (name == "termination_clearing_cleanup")
+    external_termination(false);
   else if (name == "async_order")
     async_order();
   else
