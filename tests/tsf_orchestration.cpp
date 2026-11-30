@@ -221,8 +221,11 @@ void recovery_hold() {
   const auto ticket = semantic.open_effect(*issued.key);
   require(ticket.has_value(), "write issued before disconnect");
   semantic.core().disconnect();
-  require(semantic.core().rebind() == Result::Blocked && semantic.pass_probe() ==
-                                                           fusion::Pass::RecoveryRequired,
+  const auto rebind_before = semantic.core().rebind();
+  const auto probe_before = semantic.pass_probe();
+  std::cout << "A5 issued-write: disconnect -> rebind=" << static_cast<int>(rebind_before)
+            << " pass_probe=" << static_cast<int>(probe_before) << '\n';
+  require(rebind_before == Result::Blocked && probe_before == fusion::Pass::RecoveryRequired,
           "uncertainty blocks rebind before recovery");
   for (char ch : std::string("abc")) {
     require(recovery.on_blocked(semantic, character(ch), KeyRecovery::BlockReason::Uncertain,
