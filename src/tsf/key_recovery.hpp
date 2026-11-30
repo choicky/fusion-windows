@@ -14,7 +14,7 @@ namespace fusion::tsf {
 // session evidence; SemanticController and Core retain the one work queue.
 class KeyRecovery {
 public:
-  enum class Route { Proceed, QueueBehind, EatWaiting };
+  enum class Forwarded { Pass, WriteCharacter, Eat };
 
   // Returns the printable character already classified for this physical key,
   // or zero when there is no character. The Mock path supplies a raw character.
@@ -26,39 +26,77 @@ public:
     return action.type == KeyAction::Type::Commit ? U' ' : 0;
   }
 
-  // Reports whether the live ledger or projection has unresolved work.
-  // Empty ledger, queue and cleanup mean the key can proceed. Never mutates.
-  static bool blocked(const SemanticController &semantic, bool cleanup_pending) {
-    return cleanup_pending || !semantic.pending().empty() || semantic.pass_probe() != Pass::Clear;
+  // Reports whether earlier effects or cleanup prevent native PASS. Queued
+  // state alone never blocks. This query has no side effects.
+  static bool blocks_pass(const SemanticController &semantic, bool cleanup_pending) {
+    return cleanup_pending || semantic.pass_probe() != Pass::Clear;
   }
 
-  // Reconciles fenced accounting, then routes this key. A character joins the
-  // FIFO. A non-character gets one sync drain; remaining work eats that key.
-  // If reconciliation cannot restore readiness, Core still blocks admission.
-  template <typename Log, typename CleanupPending, typename Drain>
-  Route before_key(SemanticController &semantic, const KeyAction &action, Log log,
-                   CleanupPending cleanup_pending, Drain drain) {
-    settle_uncertain(semantic, log);
-    if (!blocked(semantic, cleanup_pending()))
-      return Route::Proceed;
-    ++counts_.waits;
-    if (character(action) != 0) {
+  // Notes a dispatch against an entry with work already pending. Returns whether it
+  // waited behind work. A clear entry leaves counts alone.
+  bool note_dispatch(const SemanticController &semantic, bool cleanup_pending) {
+    const bool waiting = blocks_pass(semantic, cleanup_pending) || !semantic.pending().empty();
+    counts_.waits += waiting;
+    return waiting;
+  }
+
+  // Counts an engine-owned key with queued document results behind existing work.
+  // Zero operations or a previously clear entry do not add a count.
+  void note_owned(bool was_waiting, std::size_t operations) {
+    if (was_waiting && operations != 0)
       ++counts_.queued_behind;
-      return Route::QueueBehind;
+  }
+
+  // Routes a forwarded or fail-open key after engine dispatch. The caller supplies
+  // policy, cleanup status, a single drain and a cleanup callback. Denied keys
+  // never get a write or a cancellation record. Failed drains preserve the barrier.
+  template <typename Log, typename CleanupPending, typename Drain, typename Cleanup>
+  Forwarded route_forwarded(SemanticController &semantic, const KeyAction &action, bool allows,
+                            Log log, CleanupPending cleanup_pending, Drain drain,
+                            Cleanup cleanup) {
+    if (allows && character(action) != 0 &&
+        (blocks_pass(semantic, cleanup_pending()) || !semantic.pending().empty())) {
+      ++counts_.queued_behind;
+      return Forwarded::WriteCharacter;
     }
-    drain();
-    settle_uncertain(semantic, log);
-    if (!blocked(semantic, cleanup_pending()))
-      return Route::Proceed;
-    eat_waiting(semantic, log);
-    return Route::EatWaiting;
+    const bool needs_drain = blocks_pass(semantic, cleanup_pending());
+    if (needs_drain) {
+      drain();
+      settle_uncertain(semantic, log);
+      if (blocks_pass(semantic, cleanup_pending())) {
+        eat_waiting(semantic, log, allows);
+        return Forwarded::Eat;
+      }
+    }
+    if (allows) {
+      // A replaceable state queue does not claim this key. Request cleanup
+      // without a sync drain and leave the admitted work with the pump.
+      const bool state_only = !semantic.pending().empty();
+      cleanup(!needs_drain && !state_only);
+      if (!state_only && blocks_pass(semantic, cleanup_pending())) {
+        if (character(action) != 0) {
+          ++counts_.queued_behind;
+          return Forwarded::WriteCharacter;
+        }
+        eat_waiting(semantic, log, true);
+        return Forwarded::Eat;
+      }
+    }
+    return Forwarded::Pass;
   }
 
   // Records an eaten key while work remains waiting, including when a reentrant
   // callback cannot drain it. Failure to allocate a terminal is logged.
   template <typename Log>
-  void eat_waiting(SemanticController &semantic, Log log) {
+  void eat_waiting(SemanticController &semantic, Log log, bool record_key) {
     ++counts_.eaten_waiting;
+    if (!record_key) {
+      char details[80];
+      std::snprintf(details, sizeof(details), "cid=%" PRIu64 " reason=waiting",
+                    semantic.context_id());
+      log("CANCELLED_RECOVERY", details);
+      return;
+    }
     const Key cancelled = semantic.cancel_pass_recovery();
     if (cancelled.sequence == 0) {
       log("PASS_FENCE_CAPACITY", "recovery-reserve-invariant-broken");
@@ -113,7 +151,8 @@ public:
   // Returns the current context counters by value. Never fails.
   RecoveryCounts counts() const { return counts_; }
 
-private:
+  // Accounts for uncertainty in the current binding and attempts to rebind it.
+  // It writes no document text. An unresolved binding remains fenced in Core.
   template <typename Log>
   void settle_uncertain(SemanticController &semantic, Log log) {
     if (semantic.pass_probe() != Pass::RecoveryRequired)
@@ -139,6 +178,7 @@ private:
     log("RECOVERY_SETTLED", details);
   }
 
+private:
   template <typename Log>
   void record_loss(std::uint64_t cid, std::size_t count, const char *reason, Log log) {
     counts_.lost += count;

@@ -1003,7 +1003,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
   if (handling_key_) {
     // Preserve routing to K for explicit recovery; T itself takes no ownership.
     if (auto *entry = find_entry(pic))
-      *pfEaten = KeyRecovery::blocked(entry->semantic, entry->cleanup.pending());
+      *pfEaten = KeyRecovery::blocks_pass(entry->semantic, entry->cleanup.pending());
     (void)record_test_key();
     return S_OK;
   }
@@ -1017,7 +1017,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
   // modifier-only release could settle; a key-down of anything else ends it.
   entry->semantic.observe_key_down(action);
   bool mapped = entry->semantic.routes_key(action) && entry->semantic.engine_has_work_for(action);
-  *pfEaten = KeyRecovery::blocked(entry->semantic, entry->cleanup.pending()) ||
+  *pfEaten = KeyRecovery::blocks_pass(entry->semantic, entry->cleanup.pending()) ||
              (mapped && hard_policy_allows(*entry));
   // R53 measurement: the sequence number pairs this line with the `KEY_ARRIVAL` line of the
   // same physical key. An ordinary key's `BACKEND` line carries no seq, so the log can answer
@@ -1131,7 +1131,8 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
     // order, once; `pfEaten` is left false because the release owns no pass barrier of
     // its own (there is no physical key to hand back: the application's `Shift` key-up
     // was already claimed in T).
-    settle_frontend_work(*entry, decision, nullptr, nullptr);
+    enqueue_frontend_work(*entry, decision);
+    request_pending_work(*entry);
     if (decision.eaten) {
       *pfEaten = TRUE;
     }
@@ -1171,8 +1172,8 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
     diag::diagf("REENTRANT_KEY", "vk=0x%03llX", static_cast<unsigned long long>(wparam));
     if (auto *current = find_entry(pic);
         current &&
-        KeyRecovery::blocked(current->semantic, current->cleanup.pending())) {
-      current->recovery.eat_waiting(current->semantic, recovery_log);
+        KeyRecovery::blocks_pass(current->semantic, current->cleanup.pending())) {
+      current->recovery.eat_waiting(current->semantic, recovery_log, false);
       *pfEaten = TRUE;
       current->semantic.retire_terminals();
     }
@@ -1203,20 +1204,15 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
 void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &action, BOOL *pfEaten,
                                       bool policy_allows, const char *mod) {
   entry.semantic.retire_terminals();
-  const auto route = entry.recovery.before_key(
-      entry.semantic, action, recovery_log, [&] { return entry.cleanup.pending(); }, [&] {
-        if (entry.cleanup.pending())
-          request_cleanup_sync(entry);
-        else
-          drain_frontend_work(entry);
-      });
-  if (route == KeyRecovery::Route::EatWaiting) {
-    *pfEaten = TRUE;
-    entry.semantic.retire_terminals();
-    return;
+  entry.recovery.settle_uncertain(entry.semantic, recovery_log);
+  const bool was_waiting = entry.recovery.note_dispatch(entry.semantic, entry.cleanup.pending());
+  SemanticDecision decision;
+  if (policy_allows) {
+    decision = entry.semantic.begin_key(action, true);
+  } else {
+    entry.semantic.observe_key_down(action);
+    decision.route = SemanticDecision::Route::FailOpen;
   }
-  const bool queue_behind = route == KeyRecovery::Route::QueueBehind;
-  const SemanticDecision decision = entry.semantic.begin_key(action, policy_allows);
   if (mod != nullptr) {
     diag::diagf("BACKEND", "mod=%s down sent=%d result=%s route=%s", mod,
           decision.backend_session_id != 0 ? 1 : 0, dispatch_result(decision),
@@ -1248,8 +1244,16 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
           decision.backend_session_id, decision.stimulus_id, decision.operation_count);
   if (entry.semantic.real_frontend() && decision.route != SemanticDecision::Route::FailOpen &&
       decision.route != SemanticDecision::Route::CancelledRecovery) {
-    settle_frontend_work(entry, decision, pfEaten, &action, queue_behind);
+    enqueue_frontend_work(entry, decision);
+    if (decision.forward)
+      *pfEaten = finish_forwarded_key(entry, action, policy_allows);
+    else {
+      entry.recovery.note_owned(was_waiting, decision.frontend.size());
+      request_pending_work(entry);
+      *pfEaten = TRUE;
+    }
     sync_candidate_view(entry);
+    entry.semantic.retire_terminals();
     return;
   }
   switch (decision.route) {
@@ -1258,30 +1262,17 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
     if (decision.route == SemanticDecision::Route::FailOpen)
       diag::diagf("OWN_FAIL_OPEN", "vk=0x%03llX policy=%d",
                   static_cast<unsigned long long>(action.virtual_key), policy_allows ? 1 : 0);
-    if (queue_behind) {
-      write_forwarded_character(entry, KeyRecovery::character(action));
-      request_pending_work(entry);
-      *pfEaten = TRUE;
-    } else if (!entry.semantic.real_frontend() && entry.composition != nullptr) {
-      handle_reject_cleanup(entry);
-      if (entry.cleanup.pending()) {
-        if (const auto character = KeyRecovery::character(action)) {
-          write_forwarded_character(entry, character);
-          request_pending_work(entry);
-        } else {
-          entry.recovery.eat_waiting(entry.semantic, recovery_log);
-        }
-        *pfEaten = TRUE;
-      }
-    }
+    *pfEaten = finish_forwarded_key(entry, action, policy_allows);
     if (!*pfEaten)
       diag::diagf("PASS", "genuine symbolic=%s", decision.symbolic.c_str());
     break;
   case SemanticDecision::Route::State:
+    entry.recovery.note_owned(was_waiting, 1);
     handle_owned_state(entry, decision);
     *pfEaten = TRUE;
     break;
   case SemanticDecision::Route::Effect:
+    entry.recovery.note_owned(was_waiting, 1);
     handle_owned_effect(entry, decision);
     *pfEaten = TRUE;
     break;
@@ -2114,9 +2105,7 @@ std::size_t TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
   return applied;
 }
 
-void TextService::settle_frontend_work(ContextEntry &entry, const SemanticDecision &decision,
-                                       BOOL *pfEaten, const KeyAction *action,
-                                       bool queue_behind) {
+void TextService::enqueue_frontend_work(ContextEntry &entry, const SemanticDecision &decision) {
   for (const auto &work : decision.frontend) {
     if (GetEnvironmentVariableW(L"FUSION_TSF_FRONTEND_TRACE", nullptr, 0))
       diag::diagf("FRONTEND_OP", "stimulus=%" PRIu64 " seq=%" PRIu64 " type=%d text=%s",
@@ -2127,31 +2116,27 @@ void TextService::settle_frontend_work(ContextEntry &entry, const SemanticDecisi
     else
       entry.semantic.enqueue_state(work.key, work.operation.text, work.operation.preedit);
   }
-  if (pfEaten && decision.forward) {
-    const auto character = action ? KeyRecovery::character(*action) : 0;
-    if (queue_behind && character != 0) {
-      write_forwarded_character(entry, character);
-      request_pending_work(entry);
-      *pfEaten = TRUE;
-    } else {
-      request_pending_work(entry);
-      if (!KeyRecovery::blocked(entry.semantic, entry.cleanup.pending())) {
-        *pfEaten = FALSE;
-      } else if (character != 0) {
-        write_forwarded_character(entry, character);
-        schedule_async_pump(entry);
-        *pfEaten = TRUE;
-      } else {
-        entry.recovery.eat_waiting(entry.semantic, recovery_log);
-        *pfEaten = TRUE;
-      }
-    }
-  } else {
+}
+
+bool TextService::finish_forwarded_key(ContextEntry &entry, const KeyAction &action,
+                                       bool policy_allows) {
+  const auto disposition = entry.recovery.route_forwarded(
+      entry.semantic, action, policy_allows, recovery_log,
+      [&] { return entry.cleanup.pending(); },
+      [&] {
+        if (entry.cleanup.pending())
+          request_cleanup_sync(entry);
+        else
+          drain_frontend_work(entry);
+      },
+      [&](bool sync) { handle_reject_cleanup(entry, sync); });
+  if (disposition == KeyRecovery::Forwarded::WriteCharacter) {
+    write_forwarded_character(entry, KeyRecovery::character(action));
     request_pending_work(entry);
-    if (pfEaten)
-      *pfEaten = TRUE;
+  } else {
+    schedule_async_pump(entry);
   }
-  entry.semantic.retire_terminals();
+  return disposition != KeyRecovery::Forwarded::Pass;
 }
 
 bool TextService::request_readonly_sync(ContextEntry &entry, ITfEditSession *session,
@@ -2453,8 +2438,11 @@ void TextService::on_candidate_hit(void *entry, std::uint64_t generation, Candid
   const SemanticDecision decision = target->semantic.begin_candidate_action(action, index);
   diag::diagf("CANDIDATE_ACTION", "action=%d index=%d route=%s eaten=%d", static_cast<int>(action),
         static_cast<int>(index), route_name(decision.route), decision.eaten ? 1 : 0);
-  if (decision.route != SemanticDecision::Route::FailOpen)
-    settle_frontend_work(*target, decision, nullptr, nullptr);
+  if (decision.route != SemanticDecision::Route::FailOpen) {
+    enqueue_frontend_work(*target, decision);
+    request_pending_work(*target);
+    target->semantic.retire_terminals();
+  }
   sync_candidate_view(*target);
   handling_key_ = false;
 }
@@ -2521,7 +2509,7 @@ void TextService::handle_owned_effect(ContextEntry &entry, const SemanticDecisio
   request_pending_work(entry);
 }
 
-void TextService::handle_reject_cleanup(ContextEntry &entry) {
+void TextService::handle_reject_cleanup(ContextEntry &entry, bool sync) {
   if (entry.composition == nullptr)
     return;
   if (!entry.cleanup.pending()) {
@@ -2531,7 +2519,10 @@ void TextService::handle_reject_cleanup(ContextEntry &entry) {
     entry.cleanup_preserves_text = false;
     entry.cleanup.retain(entry.generation, entry.cleanup_identity.get());
   }
-  request_cleanup_sync(entry);
+  if (sync)
+    request_cleanup_sync(entry);
+  else
+    schedule_cleanup(entry);
 }
 
 void TextService::request_cleanup_sync(ContextEntry &entry) {

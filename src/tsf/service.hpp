@@ -164,8 +164,8 @@ private:
   // Shared real-frontend settlement for a key dispatch and a candidate click:
   // enqueue the ordered callbacks, run one synchronous frontend session, apply the
   // natural-forward/PASS answer when a physical key is present (pfEaten nullable).
-  void settle_frontend_work(ContextEntry &entry, const SemanticDecision &decision, BOOL *pfEaten,
-                            const KeyAction *action, bool queue_behind = false);
+  void enqueue_frontend_work(ContextEntry &entry, const SemanticDecision &decision);
+  bool finish_forwarded_key(ContextEntry &entry, const KeyAction &action, bool policy_allows);
   // Show, reposition or hide the candidate surface from the controller projection.
   void sync_candidate_view(ContextEntry &entry);
   // The one door every product-path hide goes through: the page leaves the screen and this
@@ -219,7 +219,7 @@ private:
   void write_forwarded_character(ContextEntry &entry, char32_t character);
   void handle_owned_state(ContextEntry &entry, const SemanticDecision &decision);
   void handle_owned_effect(ContextEntry &entry, const SemanticDecision &decision);
-  void handle_reject_cleanup(ContextEntry &entry);
+  void handle_reject_cleanup(ContextEntry &entry, bool sync = true);
   void finish_written_composition(ContextEntry &entry, TfEditCookie ec);
   void destroy_all_entries(const char *reason);
   // Stage 4C teardown boundary: audit what is unresolved, fence the ledger to
