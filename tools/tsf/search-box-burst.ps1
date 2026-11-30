@@ -1,4 +1,4 @@
-# search-box-burst.ps1 -- R55 A6 TEST TOOL. NOT PRODUCT CODE.
+# search-box-burst.ps1 -- R55 A8 desktop test tool.
 #
 # This script types on the OWNER'S DESKTOP through SendInput. Nothing in
 # FusionTsf / FusionHost calls it; architecture section 7.4 (no SendInput,
@@ -61,19 +61,18 @@ public static class R55Input {
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
-    // MAPVK_VK_TO_VSC: the TIP reads the scan code from the WM_KEYDOWN lParam
-    // and feeds it to ToUnicodeEx. Without it a VK-only SendInput produces no
-    // character, keysym stays 0 and the key fails open without a write.
     [DllImport("user32.dll")]
-    public static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
+    public static extern uint MapVirtualKeyExW(uint uCode, uint uMapType, IntPtr layout);
 
     [DllImport("user32.dll")]
-    public static extern short GetKeyState(int nVirtKey);
+    public static extern IntPtr GetKeyboardLayout(uint threadId);
 }
 '@
 
 $INPUT_KEYBOARD = 1
 $KEYEVENTF_KEYUP = 0x0002
+$KEYEVENTF_SCANCODE = 0x0008
+$KEYEVENTF_EXTENDEDKEY = 0x0001
 $VK_LWIN = 0x5B
 $VK_SHIFT = 0x10
 $VK_S = 0x53
@@ -88,11 +87,24 @@ $WORD = @($VK_E, $VK_X, $VK_C, $VK_E, $VK_L)
 
 function Send-Vk {
     param([uint16]$Vk, [switch]$Up)
+    [uint32]$foregroundPid = 0
+    $thread = [R55Input]::GetWindowThreadProcessId(
+        [R55Input]::GetForegroundWindow(), [ref]$foregroundPid)
+    $layout = [R55Input]::GetKeyboardLayout($thread)
+    $scan = [R55Input]::MapVirtualKeyExW($Vk, 4, $layout)
+    if ($scan -eq 0) { throw ('No scan code for vk=0x{0:X2}' -f $Vk) }
+    # KEYBDINPUT is a value type. Assign the populated struct as a whole:
+    # writes through $one.ki would only change a temporary copy.
+    $keyboard = [R55Input+KEYBDINPUT]::new()
+    $keyboard.wScan = [uint16]($scan -band 0xFF)
+    $keyboard.dwFlags = $KEYEVENTF_SCANCODE
+    if (($scan -band 0xFF00) -eq 0xE000) {
+        $keyboard.dwFlags = $keyboard.dwFlags -bor $KEYEVENTF_EXTENDEDKEY
+    }
+    if ($Up) { $keyboard.dwFlags = $keyboard.dwFlags -bor $KEYEVENTF_KEYUP }
     $one = [R55Input+INPUT]::new()
     $one.type = $INPUT_KEYBOARD
-    $one.ki.wVk = $Vk
-    $one.ki.wScan = [uint16][R55Input]::MapVirtualKeyW($Vk, 0)
-    $one.ki.dwFlags = if ($Up) { $KEYEVENTF_KEYUP } else { 0 }
+    $one.ki = $keyboard
     $size = [Runtime.InteropServices.Marshal]::SizeOf($one)
     $sent = [R55Input]::SendInput(1, [R55Input+INPUT[]]@($one), $size)
     if ($sent -ne 1) {
@@ -118,6 +130,15 @@ function Get-ForegroundProcessName {
     $proc = Get-Process -Id $processId -ErrorAction SilentlyContinue
     if ($null -eq $proc) { return "<pid $processId exited>" }
     return $proc.ProcessName
+}
+
+function Get-LiveLogLength {
+    param([string]$Path)
+    # SearchHost keeps its append handle open. Directory enumeration can return
+    # an old size until the writer closes; query the file through a read handle.
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+                             [IO.FileShare]::ReadWrite)
+    try { return $stream.Length } finally { $stream.Dispose() }
 }
 
 # The gate is checked before the first key and before each burst segment: a
@@ -185,7 +206,6 @@ if ($SkipEndProcess) {
     } while ((Get-Date) -lt $readyDeadline)
 }
 
-$startTime = Get-Date
 # Baseline sizes AND key counts so the copied log is the one this run actually
 # grew, not merely the newest pid (SearchHost can spawn a 0-byte stub alongside
 # the logging one). The key-count baseline also proves the SendInput burst was
@@ -193,7 +213,7 @@ $startTime = Get-Date
 $beforeSizes = @{}
 $beforeKeys = @{}
 foreach ($log in @(Get-ChildItem -LiteralPath $acDir -Filter 'fusion-tsf-*.log' -File)) {
-    $beforeSizes[$log.Name] = $log.Length
+    $beforeSizes[$log.Name] = Get-LiveLogLength -Path $log.FullName
     $beforeKeys[$log.Name] = @(Select-String -LiteralPath $log.FullName -Pattern 'KEY_ARRIVAL' -SimpleMatch).Count
 }
 
@@ -238,43 +258,59 @@ Start-Sleep -Seconds 2
 $grown = @(Get-ChildItem -LiteralPath $acDir -Filter 'fusion-tsf-*.log' -File |
            ForEach-Object {
                $was = if ($beforeSizes.ContainsKey($_.Name)) { $beforeSizes[$_.Name] } else { 0 }
-               [pscustomobject]@{ File = $_; Grew = $_.Length - $was }
+               $size = Get-LiveLogLength -Path $_.FullName
+               [pscustomobject]@{ File = $_; Grew = $size - $was; Size = $size }
            } | Sort-Object Grew -Descending)
 foreach ($g in $grown) {
-    Write-Host ("  log candidate {0}: grew {1} bytes, total {2}" -f $g.File.Name, $g.Grew, $g.File.Length)
+    Write-Host ("  log candidate {0}: grew {1} bytes, total {2}" -f $g.File.Name, $g.Grew, $g.Size)
 }
 $candidates = @($grown | Where-Object { $_.Grew -gt 0 } | ForEach-Object { $_.File })
 if ($candidates.Count -eq 0) {
-    # The TIP may flush a moment after the last key; fall back to the most
-    # recently written non-empty AC log rather than a 0-byte pid stub.
-    $candidates = @(Get-ChildItem -LiteralPath $acDir -Filter 'fusion-tsf-*.log' -File |
-                    Where-Object { $_.Length -gt 0 } |
-                    Sort-Object LastWriteTime -Descending | ForEach-Object { $_ })
+    throw "No SearchHost TIP log grew during this run in $acDir."
 }
-if ($candidates.Count -eq 0) { throw "No TIP log found in $acDir" }
 $newest = $candidates[0]
 $copy = Join-Path $OutDir $newest.Name
 Copy-Item -LiteralPath $newest.FullName -Destination $copy -Force
 Write-Host ("R55 A6: newest TIP log = {0} ({1} bytes), copied to {2}" -f
-            $newest.Name, $newest.Length, $copy)
+            $newest.Name, (Get-LiveLogLength -Path $copy), $copy)
 
-$lines = @(Get-Content -LiteralPath $copy)
+$allLines = @(Get-Content -LiteralPath $copy)
 $keysBefore = if ($beforeKeys.ContainsKey($newest.Name)) { $beforeKeys[$newest.Name] } else { 0 }
-$keysNow = @($lines | Where-Object { $_ -match '\bKEY_ARRIVAL\b' }).Count
+$keysNow = @($allLines | Where-Object { $_ -match '\bKEY_ARRIVAL\b' }).Count
 Write-Host ("R55 A6: KEY_ARRIVAL baseline={0} now={1} this-run={2}" -f
             $keysBefore, $keysNow, ($keysNow - $keysBefore))
+$offset = if ($beforeSizes.ContainsKey($newest.Name)) { $beforeSizes[$newest.Name] } else { 0 }
+$stream = [IO.File]::OpenRead($copy)
+try {
+    $stream.Position = $offset
+    $reader = [IO.StreamReader]::new($stream)
+    $lines = $reader.ReadToEnd() -split '\r?\n'
+} finally {
+    $stream.Dispose()
+}
+$classifications = @($lines | Where-Object { $_ -match '\bCLASSIFY\b' })
+$modifierStates = @($classifications | ForEach-Object {
+    if ($_ -match 'ctrl=\d+ alt=\d+ win=\d+') { $Matches[0] }
+} | Group-Object | ForEach-Object { '{0} ({1})' -f $_.Name, $_.Count })
+Write-Host ("R55 A8: CLASSIFY modifiers this run = {0}" -f ($modifierStates -join ', '))
+$characters = @($classifications | Where-Object { $_ -match '\bCLASSIFY type=0\b' }).Count
+$letters = 2 * $WORD.Count
+Write-Host ("R55 A8: CLASSIFY type=0 this run = {0}, letters typed = {1}" -f $characters, $letters)
 $labels = @('EFFECT_APPLIED', 'EFFECT_HOST_MODIFIED', 'STATE_HOST_MODIFIED',
             'EFFECT_INDETERMINATE', 'STATE_INDETERMINATE', 'CANCELLED_RECOVERY',
-            'RECOVERY_HOLD', 'RECOVERY_FORCED')
+            'RECOVERY_SETTLED', 'RECOVERY_LOST')
 $counts = [ordered]@{}
 foreach ($label in $labels) {
     $counts[$label] = @($lines | Where-Object { $_ -match "\b$label\b" }).Count
 }
 $counts['*_HOST_MODIFIED'] = $counts['EFFECT_HOST_MODIFIED'] + $counts['STATE_HOST_MODIFIED']
 
-Write-Host 'R55 A6: counts in the copied log'
+Write-Host 'R55 A8: counts for this run'
 foreach ($label in @('EFFECT_APPLIED', '*_HOST_MODIFIED', 'EFFECT_INDETERMINATE',
-                     'STATE_INDETERMINATE', 'CANCELLED_RECOVERY', 'RECOVERY_HOLD',
-                     'RECOVERY_FORCED')) {
+                     'STATE_INDETERMINATE', 'CANCELLED_RECOVERY', 'RECOVERY_SETTLED',
+                     'RECOVERY_LOST')) {
     Write-Host ("  {0,-24} {1}" -f $label, $counts[$label])
+}
+if ($characters -lt $letters) {
+    throw "The TIP classified only $characters of $letters letters as character keys."
 }
