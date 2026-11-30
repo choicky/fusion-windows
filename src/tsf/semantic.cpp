@@ -765,9 +765,7 @@ Result SemanticController::propose_effect(Key key) {
         return Result::Accepted; // already proposed with its preceding STATE dependency
     return Result::Invalid;
   }
-  if (core_.consumed_state() < state_dependency_)
-    return Result::Blocked;
-  return host_.commit(key);
+  return core_.propose_effect(key, state_dependency_);
 }
 
 std::optional<Ticket> SemanticController::open_effect(Key key) { return host_.open(key); }
@@ -1012,16 +1010,31 @@ void SemanticController::settle_queued_states(EditResult observed) {
   }
 }
 
-void SemanticController::settle_front_state(Key key, EditResult observed) {
-  if (observed == EditResult::RefusedNoMutation)
-    return;
-  if (settle_state(key, observed) == Result::Accepted)
+Result SemanticController::settle_front_state(Key key, EditResult observed) {
+  const Result result = settle_state(key, observed);
+  if (result == Result::Accepted)
     pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
                                   [&](const PendingWork &work) { return work.key == key; }),
                    pending_.end());
+  return result;
 }
 
-void SemanticController::clear_pending() { pending_.clear(); }
+Result SemanticController::reject_unadmitted(Key key) {
+  const Result result = core_.reject(key);
+  if (result == Result::Accepted && state_dependency_ == key.sequence)
+    state_dependency_ = core_.consumed_state();
+  return result;
+}
+
+void SemanticController::discard_settled_work() {
+  std::erase_if(pending_, [&](const PendingWork &work) {
+    for (const auto &record : core_.records()) {
+      if (record.key == work.key)
+        return record.terminal != Terminal::Pending && !record.uncertain;
+    }
+    return false;
+  });
+}
 
 bool SemanticController::state_applicable(Key key) const {
   if (key.binding != core_.binding() || key.sequence <= core_.consumed_state())
@@ -1120,7 +1133,7 @@ Result SemanticController::replace_context(std::uint64_t context_id) {
     id_ = context_id;
     state_dependency_ = 0;
     buffer_.clear();
-    clear_pending();
+    pending_.clear();
     clear_displayed_page();
   }
   return result;
@@ -1135,7 +1148,7 @@ void SemanticController::destroy() {
   }
   core_.destroy_context();
   buffer_.clear();
-  clear_pending();
+  pending_.clear();
   clear_displayed_page();
 }
 

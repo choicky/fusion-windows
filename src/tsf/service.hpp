@@ -139,12 +139,17 @@ public:
   bool clear_composition_text(ContextEntry &entry, TfEditCookie ec);
   bool request_sync_session(ContextEntry &entry, ITfEditSession *session, HRESULT &outer,
                             HRESULT &inner);
-  void schedule_async_pump(ContextEntry &entry);
+  // Requests the existing FIFO pump. If admission fails after a refused sync
+  // request, only keys up to that request's last sequence become refused.
+  // A zero sequence indicates no sync refusal. An in-flight pump is retained.
+  void schedule_async_pump(ContextEntry &entry, std::uint64_t sync_refused_through = 0);
   void schedule_cleanup(ContextEntry &entry);
   ITfThreadMgr *thread_mgr() { return thread_mgr_.get(); }
   TfClientId client_id() const { return client_id_; }
   void note_async_done(ContextEntry &entry, bool progress);
-  // Input: entry and edit cookie; output: operations applied in order before the first refusal or non-AppliedReadback result, nothing past it; never throws.
+  // Runs the supplied entry's FIFO using the granted edit cookie and returns
+  // the number of applied operations. Stops at unresolved work or a cleanup
+  // boundary. A known write refusal is recorded before the FIFO advances.
   std::size_t apply_frontend(ContextEntry &entry, TfEditCookie ec);
   ServiceBackend &backend() {
 #ifdef FUSION_WITH_FCITX5
@@ -160,7 +165,7 @@ private:
   // enqueue the ordered callbacks, run one synchronous frontend session, apply the
   // natural-forward/PASS answer when a physical key is present (pfEaten nullable).
   void settle_frontend_work(ContextEntry &entry, const SemanticDecision &decision, BOOL *pfEaten,
-                            const KeyAction *action);
+                            const KeyAction *action, bool queue_behind = false);
   // Show, reposition or hide the candidate surface from the controller projection.
   void sync_candidate_view(ContextEntry &entry);
   // The one door every product-path hide goes through: the page leaves the screen and this
@@ -204,21 +209,18 @@ private:
                              HRESULT &inner);
   // Product-side callbacks for the recovery module. None owns a decision: the
   // module decides, these only issue the COM/edit-session work it asks for.
+  void request_pending_work(ContextEntry &entry);
   void drain_frontend_work(ContextEntry &entry);
-  void drain_effect_work(ContextEntry &entry, const PendingWork &work);
-  bool reject_cleanup_work(ContextEntry &entry);
+  void request_cleanup_sync(ContextEntry &entry);
   // Existing key path, entered after the physical event has been classified.
-  // Called both by OnKeyDown and, in order, by recovery for held keys.
   void dispatch_key_action(ContextEntry &entry, const KeyAction &action, BOOL *pfEaten,
                            bool policy_allows, const char *mod);
-  // A held key the engine forwarded: write its already-computed character once
-  // through the same edit-session path, never by sending a physical key again.
+  // Enqueue a forwarded physical character on the document FIFO.
   void write_forwarded_character(ContextEntry &entry, char32_t character);
-  bool replay_key(ContextEntry &entry, const KeyAction &action);
-  static KeyRecovery::BlockReason recovery_block_reason(const ContextEntry &entry);
   void handle_owned_state(ContextEntry &entry, const SemanticDecision &decision);
   void handle_owned_effect(ContextEntry &entry, const SemanticDecision &decision);
   void handle_reject_cleanup(ContextEntry &entry);
+  void finish_written_composition(ContextEntry &entry, TfEditCookie ec);
   void destroy_all_entries(const char *reason);
   // Stage 4C teardown boundary: audit what is unresolved, fence the ledger to
   // explicit terminals, unbind the Host context and fence late results by

@@ -35,6 +35,7 @@ struct ContextEntry {
   KeyRecovery recovery; // R55: per-context recovery decisions, no COM dependency
   CleanupIntent cleanup;
   ComRef<IUnknown> cleanup_identity;
+  bool cleanup_preserves_text = false;
   SelfEnd self_end;
   bool async_in_flight = false;
   // The current selection's TSF InputScope classification. Sensitive scopes

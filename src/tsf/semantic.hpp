@@ -206,8 +206,15 @@ public:
   // Async execution: settles queued STATE work latest-wins — every pending
   // state key receives the same observed result in FIFO order.
   void settle_queued_states(EditResult observed);
-  void clear_pending();
-  void settle_front_state(Key key, EditResult observed);
+  // Rejects a key whose requests were denied. Returns Core's result; only an
+  // accepted rejection can release a dependency on the lost projection.
+  Result reject_unadmitted(Key key);
+  // Drops explicitly settled work from this context's FIFO. Leaves pending
+  // work in order. No effect for an empty queue.
+  void discard_settled_work();
+  // Settles a queued state with its observed write result. Removes it from
+  // the FIFO only after Core accepts the outcome and returns Core's status.
+  Result settle_front_state(Key key, EditResult observed);
   // Retire only observed terminals without uncertainty or queued references.
   void retire_terminals();
   bool state_applicable(Key key) const;
