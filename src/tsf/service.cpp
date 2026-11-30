@@ -1832,6 +1832,7 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
                                                  const std::wstring &text, bool &mutated,
                                                  const PreeditPresentation *presentation) {
   mutated = false;
+  bool started_here = false;
   if (entry.composition == nullptr) {
     if (text.empty()) {
       // Trivially satisfied: an empty preedit with no composition mutates nothing.
@@ -1863,19 +1864,21 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
       return observed_edit(false);
     }
     entry.composition = composition;
+    started_here = true;
     diag::diagf("COMPOSITION_START", "cid=%" PRIu64, entry.semantic.context_id());
   }
-  ITfRange *range = nullptr;
-  if (FAILED(entry.composition->GetRange(&range)) || range == nullptr) {
-    diag::diagf("STATE_REFUSED", "reason=no-range");
+  const auto refuse = [&](const char *reason) {
+    diag::diagf("STATE_REFUSED", "reason=%s", reason);
+    // Until the first write succeeds, the new composition covers the user's text.
+    if (started_here)
+      end_composition_preserving_text(entry, ec);
     return observed_edit(false);
-  }
-  ComRef<ITfRange> composition_range(range);
-  if (FAILED(composition_range->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size())))) {
-    // A failed write call is a known no-mutation; the queued work may be retried.
-    diag::diagf("STATE_REFUSED", "reason=settext");
-    return observed_edit(false);
-  }
+  };
+  ComRef<ITfRange> composition_range;
+  if (FAILED(entry.composition->GetRange(composition_range.out())) || !composition_range)
+    return refuse("no-range");
+  if (FAILED(composition_range->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size()))))
+    return refuse("settext");
   mutated = true;
   std::wstring readback(text.size() + 1, L'\0');
   ULONG length = 0;
@@ -1903,7 +1906,7 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
     host_modified("STATE_HOST_MODIFIED", entry.semantic.context_id(), "caret", length, text.size());
   }
   if (text.empty())
-    finish_written_composition(entry, ec);
+    end_composition_preserving_text(entry, ec);
   return observed_edit(true);
 }
 
@@ -1937,7 +1940,7 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
       host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "caret", length,
                     text.size());
     }
-    finish_written_composition(entry, ec);
+    end_composition_preserving_text(entry, ec);
     diag::diagf("EFFECT_APPLIED", "via=composition len=%zu", text.size());
     return observed_edit(true);
   }
@@ -2537,7 +2540,7 @@ void TextService::request_cleanup_sync(ContextEntry &entry) {
   }
 }
 
-void TextService::finish_written_composition(ContextEntry &entry, TfEditCookie ec) {
+void TextService::end_composition_preserving_text(ContextEntry &entry, TfEditCookie ec) {
   if (end_composition(entry, ec))
     return;
   entry.cleanup_identity = qi<IUnknown>(entry.composition, IID_IUnknown);

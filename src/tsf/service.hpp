@@ -220,7 +220,7 @@ private:
   void handle_owned_state(ContextEntry &entry, const SemanticDecision &decision);
   void handle_owned_effect(ContextEntry &entry, const SemanticDecision &decision);
   void handle_reject_cleanup(ContextEntry &entry, bool sync = true);
-  void finish_written_composition(ContextEntry &entry, TfEditCookie ec);
+  void end_composition_preserving_text(ContextEntry &entry, TfEditCookie ec);
   void destroy_all_entries(const char *reason);
   // Stage 4C teardown boundary: audit what is unresolved, fence the ledger to
   // explicit terminals, unbind the Host context and fence late results by
