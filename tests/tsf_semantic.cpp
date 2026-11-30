@@ -318,8 +318,11 @@ void ordering() {
 }
 
 void repaired_boundaries() {
-  require(observed_edit(true, false, true) == EditResult::Indeterminate, "STATE readback mismatch");
-  require(observed_edit(true, true, false) == EditResult::Indeterminate, "composition end failure");
+  // R55: the write result is the API answer. A host-side readback mismatch is
+  // diagnostic and the record is applied; only a failed write is refused.
+  require(observed_edit(true, false) == EditResult::AppliedReadback, "host readback mismatch");
+  require(observed_edit(false, false) == EditResult::RefusedNoMutation, "failed write");
+  require(observed_edit(true, true) == EditResult::Indeterminate, "composition end failure");
   require(!async_admitted(0, static_cast<std::int32_t>(0x80040208)),
           "inner refusal is not admission");
   require(!async_admitted(-1, 0x00040300), "outer failure is not admission");

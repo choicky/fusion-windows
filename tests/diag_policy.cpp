@@ -3,6 +3,7 @@
 
 #include <windows.h>
 
+#include <cinttypes>
 #include <cstdio>
 #include <fstream>
 #include <set>
@@ -131,6 +132,15 @@ int main(int argc, char **argv) {
                             "composition=%zu cleanup=%zu",
                             std::size_t{12}, std::size_t{8}, std::size_t{5}, std::size_t{4},
                             std::size_t{3}, std::size_t{2});
+    // R55: a host-side modification after a successful write is reported by counts
+    // only. The exact shapes the product writes are checked here so the privacy
+    // policy cannot silently redact them.
+    fusion::tsf::diag::diagf("EFFECT_HOST_MODIFIED",
+                             "cid=%" PRIu64 " reason=readback len=%lu want=%zu",
+                             std::uint64_t{7}, 1ul, std::size_t{1});
+    fusion::tsf::diag::diagf("STATE_HOST_MODIFIED",
+                             "cid=%" PRIu64 " reason=caret len=%lu want=%zu",
+                             std::uint64_t{7}, 3ul, std::size_t{3});
     std::ifstream input(file);
     const std::string contents((std::istreambuf_iterator<char>(input)), {});
     require(contents.find("TEST_KEY privacy=redacted") != std::string::npos,
@@ -167,6 +177,11 @@ int main(int argc, char **argv) {
     require(contents.find("ENTRY_EVICT_BLOCKED reason=no-clean entries=12 records=8 audit=5 "
                           "pending=4 composition=3 cleanup=2") != std::string::npos,
             "eviction blocker counts were redacted");
+    require(contents.find("EFFECT_HOST_MODIFIED cid=7 reason=readback len=1 want=1") !=
+                std::string::npos &&
+                contents.find("STATE_HOST_MODIFIED cid=7 reason=caret len=3 want=3") !=
+                    std::string::npos,
+            "host-modification diagnostics were redacted");
     require(contents.find("vk=") == std::string::npos && contents.find("secret") == std::string::npos,
             "diagnostic content policy leaked key/text data");
     DeleteFileA(file.c_str());

@@ -76,6 +76,12 @@ std::string narrow(const std::wstring &text) {
 }
 // The recovery module formats content-free lines; this is its only output door.
 void recovery_log(const char *name, const char *details) { diag::diagf(name, "%s", details); }
+// A successful write followed by a different document state is diagnostic only.
+// Lengths are counts, never text, so the line stays content-free.
+void host_modified(const char *name, std::uint64_t cid, const char *reason, ULONG length,
+                   std::size_t want) {
+  diag::diagf(name, "cid=%" PRIu64 " reason=%s len=%lu want=%zu", cid, reason, length, want);
+}
 KeyAction physical_key(WPARAM vk, LPARAM scan) {
   const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
   const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
@@ -1997,21 +2003,20 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
   mutated = false;
   if (entry.composition == nullptr) {
     if (text.empty()) {
-      // Trivially satisfied: an empty preedit with no composition mutates
-      // nothing and reads back as applied.
-      return fusion::EditResult::AppliedReadback;
+      // Trivially satisfied: an empty preedit with no composition mutates nothing.
+      return observed_edit(true, false);
     }
     auto composition_mgr = qi<ITfContextComposition>(entry.context, IID_ITfContextComposition);
     if (!composition_mgr) {
       diag::diagf("STATE_REFUSED", "reason=no-context-composition");
-      return fusion::EditResult::RefusedNoMutation;
+      return observed_edit(false, false);
     }
     TF_SELECTION selection{};
     ULONG fetched = 0;
     if (FAILED(entry.context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
         fetched == 0 || selection.range == nullptr) {
       diag::diagf("STATE_REFUSED", "reason=no-selection");
-      return fusion::EditResult::RefusedNoMutation;
+      return observed_edit(false, false);
     }
     // GetSelection addrefs the range; the ComRef takes over that reference.
     ComRef<ITfRange> anchor(selection.range);
@@ -2024,7 +2029,7 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
             ec, anchor.get(), static_cast<ITfCompositionSink *>(this), &composition)) ||
         composition == nullptr) {
       diag::diagf("STATE_REFUSED", "reason=start-composition");
-      return fusion::EditResult::RefusedNoMutation;
+      return observed_edit(false, false);
     }
     entry.composition = composition;
     diag::diagf("COMPOSITION_START", "cid=%" PRIu64, entry.semantic.context_id());
@@ -2032,22 +2037,23 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
   ITfRange *range = nullptr;
   if (FAILED(entry.composition->GetRange(&range)) || range == nullptr) {
     diag::diagf("STATE_REFUSED", "reason=no-range");
-    return fusion::EditResult::RefusedNoMutation;
+    return observed_edit(false, false);
   }
   ComRef<ITfRange> composition_range(range);
   if (FAILED(composition_range->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size())))) {
-    diag::diagf("STATE_INDETERMINATE", "reason=settext");
-    return fusion::EditResult::Indeterminate;
+    // A failed write call is a known no-mutation; the queued work may be retried.
+    diag::diagf("STATE_REFUSED", "reason=settext");
+    return observed_edit(false, false);
   }
   mutated = true;
-  // Required readback: mismatch is uncertain, never consumed STATE success.
   std::wstring readback(text.size() + 1, L'\0');
   ULONG length = 0;
   if (FAILED(composition_range->GetText(ec, 0, readback.data(), static_cast<ULONG>(text.size()),
                                         &length)) ||
       length != text.size() || readback.compare(0, length, text) != 0) {
-    diag::diagf("STATE_READBACK", "mismatch len=%lu want=%zu", length, text.size());
-    return observed_edit(true, false, false);
+    host_modified("STATE_HOST_MODIFIED", entry.semantic.context_id(), "readback", length,
+                  text.size());
+    return observed_edit(true, false);
   }
   if (presentation != nullptr && !text.empty() &&
       !apply_display_attributes(entry.context, composition_range.get(), ec, *presentation,
@@ -2062,12 +2068,15 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
                                                              ec, *presentation->caret)
                                 : move_caret(entry.context, composition_range.get(), ec);
   if (!caret_placed) {
-    return observed_edit(true, true, false);
+    host_modified("STATE_HOST_MODIFIED", entry.semantic.context_id(), "caret", length, text.size());
+    return observed_edit(true, false);
   }
+  // Ending an empty composition can fail while the text write already succeeded;
+  // unlike readback this leaves a composition possibly open, so it stays uncertain.
   if (text.empty() && !end_composition(entry, ec)) {
-    return observed_edit(true, false, false);
+    return observed_edit(true, true);
   }
-  return fusion::EditResult::AppliedReadback;
+  return observed_edit(true, false);
 }
 
 fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCookie ec,
@@ -2077,12 +2086,12 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
     ITfRange *range = nullptr;
     if (FAILED(entry.composition->GetRange(&range)) || range == nullptr) {
       diag::diagf("EFFECT_REFUSED", "reason=no-range");
-      return fusion::EditResult::RefusedNoMutation;
+      return observed_edit(false, false);
     }
     ComRef<ITfRange> composition_range(range);
     if (FAILED(composition_range->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size())))) {
-      diag::diagf("EFFECT_INDETERMINATE", "reason=settext");
-      return fusion::EditResult::Indeterminate;
+      diag::diagf("EFFECT_REFUSED", "reason=settext");
+      return observed_edit(false, false);
     }
     mutated = true;
     std::wstring readback(text.size() + 1, L'\0');
@@ -2090,51 +2099,56 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
     if (FAILED(composition_range->GetText(ec, 0, readback.data(), static_cast<ULONG>(text.size()),
                                           &length)) ||
         length != text.size() || readback.compare(0, length, text) != 0) {
-      diag::diagf("EFFECT_INDETERMINATE", "readback len=%lu want=%zu", length, text.size());
-      return observed_edit(true, false, false);
+      host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "readback", length,
+                    text.size());
+      return observed_edit(true, false);
     }
     // Committed text keeps no composition styling (presentation only).
     if (!clear_display_attributes(entry.context, composition_range.get(), ec))
       diag::diagf("DISPLAY_ATTRIBUTE", "clear-failed");
     if (!move_caret(entry.context, composition_range.get(), ec)) {
-      return observed_edit(true, true, false);
+      host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "caret", length,
+                    text.size());
+      return observed_edit(true, false);
     }
     if (!end_composition(entry, ec)) {
-      return observed_edit(true, false, false);
+      return observed_edit(true, true);
     }
     diag::diagf("EFFECT_APPLIED", "via=composition len=%zu", text.size());
-    return fusion::EditResult::AppliedReadback;
+    return observed_edit(true, false);
   }
   auto insertion = qi<ITfInsertAtSelection>(entry.context, IID_ITfInsertAtSelection);
   if (!insertion) {
     diag::diagf("EFFECT_REFUSED", "reason=no-insert-at-selection");
-    return fusion::EditResult::RefusedNoMutation;
+    return observed_edit(false, false);
   }
   ITfRange *inserted = nullptr;
   if (FAILED(insertion->InsertTextAtSelection(ec, 0, text.c_str(), static_cast<LONG>(text.size()),
                                               &inserted))) {
-    diag::diagf("EFFECT_INDETERMINATE", "reason=insert");
-    return fusion::EditResult::Indeterminate;
+    diag::diagf("EFFECT_REFUSED", "reason=insert");
+    return observed_edit(false, false);
   }
   mutated = true;
   ComRef<ITfRange> inserted_range(inserted);
   if (!inserted_range) {
-    diag::diagf("EFFECT_INDETERMINATE", "reason=no-inserted-range");
-    return fusion::EditResult::Indeterminate;
+    host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "no-range", 0, text.size());
+    return observed_edit(true, false);
   }
   std::wstring readback(text.size() + 1, L'\0');
   ULONG length = 0;
   if (FAILED(inserted_range->GetText(ec, 0, readback.data(), static_cast<ULONG>(text.size()),
                                      &length)) ||
       length != text.size() || readback.compare(0, length, text) != 0) {
-    diag::diagf("EFFECT_INDETERMINATE", "readback len=%lu want=%zu", length, text.size());
-    return observed_edit(true, false, false);
+    host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "readback", length,
+                  text.size());
+    return observed_edit(true, false);
   }
   if (!move_caret(entry.context, inserted_range.get(), ec)) {
-    return observed_edit(true, true, false);
+    host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "caret", length, text.size());
+    return observed_edit(true, false);
   }
   diag::diagf("EFFECT_APPLIED", "via=insert len=%zu", text.size());
-  return fusion::EditResult::AppliedReadback;
+  return observed_edit(true, false);
 }
 
 bool TextService::end_composition(ContextEntry &entry, TfEditCookie ec) {
