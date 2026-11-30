@@ -126,13 +126,18 @@ void order() {
   require(m.document == std::vector<Key>{first, second}, "causal document order");
   m.audit_terminal();
   Mock refused;
-  auto s = refused.own(Kind::State);
+  const auto s = refused.core.own(Kind::State, true).value();
   require(refused.core.consume_state(s, EditResult::RefusedNoMutation) == Result::Accepted,
           "STATE refusal explicit");
+  require(refused.core.consumed_state() == 0, "refused STATE leaves consumed watermark intact");
+  require(record(refused.core, s).terminal == Terminal::FailedNoEffect,
+          "refused STATE reaches its terminal before acknowledgement");
+  require(refused.core.acknowledge(s) == Result::Accepted, "settled STATE may retire");
   auto e = refused.own(Kind::Effect);
   proposal(refused.core, e, s.sequence);
-  require(!refused.core.begin_effect(e), "refused STATE is not consumed watermark");
-  require(refused.core.reject(e) == Result::Accepted, "blocked dependent effect settled");
+  require(refused.edit(e), "dependent effect writes after refused STATE");
+  require(!refused.core.begin_effect(e) && refused.document == std::vector<Key>{e},
+          "dependent effect writes only once");
   refused.audit_terminal();
 }
 

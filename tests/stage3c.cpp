@@ -1,4 +1,5 @@
 #include "fusion/backend.hpp"
+#include "tsf/key_recovery.hpp"
 #include "tsf/semantic.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -132,12 +133,15 @@ void fallback() {
   require(first.has_value(), "known no-mutation refusal did not permit retry");
   controller.settle_effect(*first, EditResult::AppliedReadback);
   require(controller.state_applicable(d.frontend[1].key), "ordered preedit blocked");
-  controller.settle_front_state(d.frontend[1].key, EditResult::RefusedNoMutation);
-  require(controller.pending().size() == 2 && !controller.open_effect(d.frontend[2].key),
-          "preedit refusal dropped ordering watermark");
-  controller.settle_front_state(d.frontend[1].key, EditResult::AppliedReadback);
+  require(!controller.open_effect(d.frontend[2].key), "waiting preedit still gates the last effect");
+  const auto consumed_before = controller.core().consumed_state();
+  require(controller.settle_front_state(d.frontend[1].key, EditResult::RefusedNoMutation) ==
+              Result::Accepted &&
+              controller.pending().size() == 1 &&
+              controller.core().consumed_state() == consumed_before,
+          "refused preedit settles without advancing the consumed watermark");
   auto last = controller.open_effect(d.frontend[2].key);
-  require(last.has_value(), "last effect missing after consumed preedit");
+  require(last.has_value(), "last effect missing after the refused preedit settled");
   controller.settle_effect(*last, EditResult::Indeterminate);
   require(!controller.open_effect(d.frontend[2].key) && !controller.finish_pass(),
           "indeterminate retry or Forward");
@@ -1530,10 +1534,21 @@ int main() {
       options.fixture_default_method = "shuangpin";
       auto burst_backend = make_fcitx_backend(options);
       SemanticController c(998, 128, *burst_backend, 2);
+      fusion::tsf::KeyRecovery recovery;
+      unsigned sync_drains = 0;
+      auto recovery_route = [&](const KeyAction &action) {
+        return recovery.before_key(c, action, [](const char *, const char *) {},
+                                   [] { return false; }, [&] { ++sync_drains; });
+      };
       // The queue an asynchronously granted session would find when it finally runs: exactly what
       // `settle_frontend_work` puts there, and nothing else.
       std::vector<std::pair<std::string, std::uint64_t>> queued_commits;
       auto dispatch_deferred = [&](const KeyAction &action) {
+        const bool waiting = !c.pending().empty();
+        require(recovery_route(action) ==
+                    (waiting ? fusion::tsf::KeyRecovery::Route::QueueBehind
+                             : fusion::tsf::KeyRecovery::Route::Proceed),
+                "character enters the normal dispatch with or without waiting work");
         const SemanticDecision decision = c.begin_key(action, true);
         require(decision.route != SemanticDecision::Route::FailOpen &&
                     decision.route != SemanticDecision::Route::CancelledRecovery,
@@ -1559,6 +1574,9 @@ int main() {
       // live composition, which is the batch a "latest response" implementation would read back.
       for (const char *ch = "women"; *ch; ++ch)
         dispatch_deferred(physical(*ch));
+      require(recovery_route(translate_key(kVkReturn, false, false, false)) ==
+                  fusion::tsf::KeyRecovery::Route::EatWaiting && sync_drains == 1,
+              "async-only destination eats Return after one refused sync drain");
       require(queued_commits.size() >= 3, "the burst produced fewer than three commits");
       std::cout << "deferred queue: " << c.pending().size() << " entries, "
                 << queued_commits.size() << " commits\n";
@@ -1599,6 +1617,16 @@ int main() {
               "the deferred session did not write every commit exactly once, in order");
       require(!expected.empty(), "the burst committed nothing");
       require(c.finish_pass(), "the drained queue left a pass barrier up");
+      const auto summary = fusion::tsf::summarize_teardown(
+          c.core().records(), c.pending().size(), recovery.counts());
+      std::cout << "Word burst recovery waits=" << summary.recovery.waits
+                << " queued-behind=" << summary.recovery.queued_behind
+                << " eaten_waiting=" << summary.recovery.eaten_waiting
+                << " lost=" << summary.recovery.lost << " settled=" << summary.recovery.settled
+                << " sync-drains=" << sync_drains << " async-grants=1 writes=" << drained << '\n';
+      require(summary.recovery.waits == summary.recovery.queued_behind + 1 &&
+                  summary.recovery.lost == 0 && summary.recovery.settled == 0,
+              "Word burst keeps all queued characters with no recovery loss");
       c.destroy();
       section("PASS R53 Word burst: deferred commits are bound to their key and written in order");
     }

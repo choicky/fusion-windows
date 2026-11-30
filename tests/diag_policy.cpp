@@ -141,13 +141,14 @@ int main(int argc, char **argv) {
     fusion::tsf::diag::diagf("STATE_HOST_MODIFIED",
                              "cid=%" PRIu64 " reason=caret len=%lu want=%zu",
                              std::uint64_t{7}, 3ul, std::size_t{3});
-    // R55: the bounded hold and its forced settlement are content-free counts.
-    fusion::tsf::diag::diagf("RECOVERY_HOLD",
-                             "cid=%" PRIu64 " held=%zu reason=%s",
-                             std::uint64_t{7}, std::size_t{2}, "uncertain");
-    fusion::tsf::diag::diagf("RECOVERY_FORCED",
-                             "cid=%" PRIu64 " held=%zu settled=%zu trigger=%s",
-                             std::uint64_t{7}, std::size_t{3}, std::size_t{1}, "limit");
+    fusion::tsf::diag::event("RECOVERY_SETTLED", "cid=7 settled=1");
+    fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=2 reason=write-failed");
+    fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=1 reason=no-session");
+    fusion::tsf::diag::event("RECOVERY_LOST", "cid=7 count=1 reason=teardown");
+    fusion::tsf::diag::event("CANCELLED_RECOVERY", "cid=7 key.seq=18 reason=waiting");
+    fusion::tsf::diag::event("CONTEXT_TEARDOWN",
+                            "reason=deactivate cid=7 owned=1 clean=1 "
+                            "waits=5 queued-behind=4 eaten_waiting=1 lost=4 settled=1");
     std::ifstream input(file);
     const std::string contents((std::istreambuf_iterator<char>(input)), {});
     require(contents.find("TEST_KEY privacy=redacted") != std::string::npos,
@@ -189,10 +190,17 @@ int main(int argc, char **argv) {
                 contents.find("STATE_HOST_MODIFIED cid=7 reason=caret len=3 want=3") !=
                     std::string::npos,
             "host-modification diagnostics were redacted");
-    require(contents.find("RECOVERY_HOLD cid=7 held=2 reason=uncertain") != std::string::npos &&
-                contents.find("RECOVERY_FORCED cid=7 held=3 settled=1 trigger=limit") !=
+    require(contents.find("RECOVERY_SETTLED cid=7 settled=1") != std::string::npos &&
+                contents.find("RECOVERY_LOST cid=7 count=2 reason=write-failed") != std::string::npos &&
+                contents.find("RECOVERY_LOST cid=7 count=1 reason=no-session") != std::string::npos &&
+                contents.find("RECOVERY_LOST cid=7 count=1 reason=teardown") != std::string::npos &&
+                contents.find("CANCELLED_RECOVERY cid=7 key.seq=18 reason=waiting") != std::string::npos &&
+                contents.find("waits=5 queued-behind=4 eaten_waiting=1 lost=4 settled=1") !=
                     std::string::npos,
-            "bounded-hold diagnostics were redacted");
+            "recovery diagnostics were redacted");
+    require(contents.find("RECOVERY_HOLD") == std::string::npos &&
+                contents.find("RECOVERY_FORCED") == std::string::npos,
+            "retired recovery diagnostics appeared");
     require(contents.find("vk=") == std::string::npos && contents.find("secret") == std::string::npos,
             "diagnostic content policy leaked key/text data");
     DeleteFileA(file.c_str());
