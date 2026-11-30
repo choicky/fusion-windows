@@ -22,7 +22,7 @@ namespace {
 // rather than a shorter log: an earlier round of this file silently returned after five of
 // its sections and still exited 0, which made "88/88 and unchanged oracles" look like
 // coverage it did not have.
-constexpr int kExpectedSections = 32;
+constexpr int kExpectedSections = 35;
 int sections_completed = 0;
 bool failure_reported = false;
 
@@ -292,6 +292,172 @@ void reset_after_external_termination() {
     section("PASS R51 a key that arrives first runs the armed reset and the boundary adds none");
   }
 }
+// R56: a key the engine received and then forwarded is Fcitx's to settle; it must not clear
+// the live composition or reset the engine. `route_forwarded` is the whole decision, so this
+// fixture stands in for TextService's cleanup callback: if it is asked to clean, it would do
+// what `handle_reject_cleanup` does — clear the composition and arm the Host reset.
+class ForwardOnlyModifiersBackend final : public Backend {
+public:
+  LinkStatus link{LinkState::Established, 0, 0};
+  bool bind(Binding) override { return true; }
+  bool reset(Binding) override { return true; }
+  void unbind(Binding) override {}
+  bool healthy() const override { return true; }
+  LinkStatus link_status() const override { return link; }
+  std::uint64_t session_id() const override { return 42; }
+  BackendBatch send(const BackendStimulus &input) override {
+    BackendBatch batch;
+    batch.backend_session_id = 42;
+    batch.binding = input.binding;
+    batch.stimulus_id = input.stimulus_id;
+    if (input.keysym == kKeysymShiftL || input.keysym == kKeysymShiftR || input.keysym == 0xffc2) {
+      // A modifier or function key the engine binds to nothing: Fcitx hands it back.
+      batch.disposition = BackendBatch::Disposition::Forward;
+      batch.operations = {{BackendOperation::Type::ForwardKey, "", {}, true}};
+    } else {
+      buffer_.push_back(static_cast<char>(input.keysym));
+      batch.disposition = BackendBatch::Disposition::Consumed;
+      batch.operations = {{BackendOperation::Type::SetPreedit, buffer_}};
+    }
+    return batch;
+  }
+
+private:
+  std::string buffer_;
+};
+
+void forwarded_modifier_keeps_composition() {
+  using fusion::tsf::KeyRecovery;
+  ForwardOnlyModifiersBackend backend;
+  SemanticController controller(1301, 64, backend);
+  Document doc;
+  KeyRecovery recovery;
+  auto log = [](const char *, const char *) {};
+  unsigned cleanups = 0;
+  const auto press = [&](const KeyAction &action) {
+    const auto decision = controller.begin_key(action, true);
+    doc.apply(controller, decision);
+    require(decision.forward && decision.frontend.empty(),
+            "the fixture engine did not forward the modifier/function key");
+    require(recovery.route_forwarded(
+                controller, action, true, KeyRecovery::engine_gave_no_decision(decision), log,
+                [] { return false; }, [] {},
+                [&](bool) {
+                  ++cleanups;
+                  doc.preedit.clear();
+                  controller.note_composition_terminated();
+                }) == KeyRecovery::Forwarded::Pass,
+            "a forwarded key did not pass with the composition intact");
+  };
+  type(controller, doc, "a");
+  require(doc.preedit == "a", "the fixture composition did not start");
+  press(translate_key(kVkRShift, false, false, false, 0, false, false, kScanShiftRight));
+  press(translate_key(kVkLShift, false, false, false, 0, false, false, kScanShiftLeft));
+  press(translate_key(kVkRShift, false, false, false, 0, false, false, kScanShiftRight));
+  require(cleanups == 0 && !controller.backend_reset_pending() && doc.preedit == "a",
+          "a forwarded modifier press cleared the composition or reset the engine");
+  press(translate_key(0x74, false, false, false)); // VK_F5
+  require(cleanups == 0 && !controller.backend_reset_pending() && doc.preedit == "a",
+          "a forwarded function key cleared the composition or reset the engine");
+  // The rule narrowed; it did not vanish. The same live composition, but a key the engine
+  // never decided (FailOpen), still asks for the cleanup that round 3 introduced.
+  backend.link.state = LinkState::Disconnected;
+  const auto fail_open = controller.begin_key(translate_key(0x74, false, false, false), true);
+  require(fail_open.route == SemanticDecision::Route::FailOpen &&
+              KeyRecovery::engine_gave_no_decision(fail_open),
+          "a disconnected frontend is not the engine-gave-no-decision case");
+  controller.destroy();
+  section("PASS R56 a forwarded modifier or function key leaves the live composition alone");
+}
+
+void r56_real_engine() {
+  using fusion::tsf::KeyRecovery;
+  // The owner's shape: Shift_R, then a, then the release, then Shift_L, then i — the two
+  // letters must compose together. The letter's own shift state is the application's (the
+  // shell types it as lowercase text, dev policy); this case is about the Shift keys the
+  // shell forwards while that composition is live.
+  {
+    FcitxBackendOptions options;
+    options.fixture_input_methods = {"shuangpin"};
+    options.fixture_default_method = "shuangpin";
+    options.fixture_alt_trigger_key = "Shift_R";
+    auto shift_backend = make_fcitx_backend(options);
+    SemanticController c(1302, 64, *shift_backend);
+    Document d;
+    KeyRecovery recovery;
+    auto log = [](const char *, const char *) {};
+    unsigned cleanups = 0;
+    auto dispatch = [&](const KeyAction &action) {
+      const auto decision = c.begin_key(action, true);
+      d.apply(c, decision);
+      if (decision.forward) {
+        require(recovery.route_forwarded(
+                    c, action, true, KeyRecovery::engine_gave_no_decision(decision), log,
+                    [] { return false; }, [] {},
+                    [&](bool) {
+                      ++cleanups;
+                      d.preedit.clear();
+                      c.note_composition_terminated();
+                    }) == KeyRecovery::Forwarded::Pass,
+                "a forwarded Shift press did not pass");
+      }
+      return decision;
+    };
+    auto shift_r = translate_key(kVkRShift, false, false, false, 0, false, false, kScanShiftRight);
+    const auto down_r = dispatch(shift_r);
+    require(down_r.forward && down_r.frontend.empty(), "the engine did not forward Shift_R");
+    require(!dispatch(physical('a')).frontend.empty(), "the first letter did not compose");
+    auto up_r = shift_r;
+    up_r.release = true;
+    require(!c.routes_release(up_r), "a Shift used with a letter armed a release");
+    const auto down_l =
+        dispatch(translate_key(kVkLShift, false, false, false, 0, false, false, kScanShiftLeft));
+    require(down_l.forward && down_l.frontend.empty(), "the engine did not forward Shift_L");
+    require(!dispatch(physical('i')).frontend.empty(), "the second letter did not compose");
+    std::string letters;
+    for (char ch : d.preedit)
+      if (ch >= 'a' && ch <= 'z')
+        letters.push_back(ch);
+    std::cout << "R56 alternating Shift preedit=[" << d.preedit << "] letters=[" << letters
+              << "]\n";
+    require(letters.find('a') != std::string::npos && letters.find('i') != std::string::npos,
+            "a forwarded Shift press erased the earlier letter");
+    require(cleanups == 0 && !c.backend_reset_pending(),
+            "a forwarded Shift press asked for cleanup or a reset");
+    c.destroy();
+    section("PASS R56 alternating Shift keeps both letters of the real shuangpin composition");
+  }
+  // A lone Shift on a live composition is the engine's own binding: its configured
+  // SwitchInputMethodBehavior decides what the commit is, and the release switches the input
+  // method off. The shell must have left the engine's buffer alone for that to be possible.
+  {
+    FcitxBackendOptions options;
+    options.fixture_input_methods = {"shuangpin"};
+    options.fixture_default_method = "shuangpin";
+    auto shift_backend = make_fcitx_backend(options);
+    SemanticController c(1303, 64, *shift_backend);
+    Document d;
+    type(c, d, "nihk");
+    require(!d.preedit.empty(), "nihk did not compose");
+    auto release = translate_key(kVkLShift, false, false, false, 0, false, false, kScanShiftLeft);
+    const auto down = c.begin_key(release, true);
+    require(down.forward && down.frontend.empty(), "the lone Shift press was not forwarded");
+    release.release = true;
+    require(c.routes_release(release), "the lone Shift release is not relayed");
+    d.apply(c, c.release_key(release));
+    std::cout << "R56 nihk committed=[" << d.committed << "]\n";
+    require(d.committed == "nihk",
+            "the lone Shift did not commit the raw input under SwitchInputMethodBehavior");
+    const auto after = c.begin_key(physical('n'), true);
+    require(!after.forward && after.eaten && after.frontend.size() == 1 &&
+                after.frontend.front().operation.type == BackendOperation::Type::CommitText &&
+                after.frontend.front().operation.text == "n",
+            "the lone Shift did not switch the input method");
+    c.destroy();
+    section("PASS R56 a lone Shift after nihk commits the raw input and switches the method");
+  }
+}
+
 int main() {
   _set_error_mode(_OUT_TO_STDERR);
   _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
@@ -304,6 +470,8 @@ int main() {
     fallback();
     state_only_routing();
     reset_after_external_termination();
+    forwarded_modifier_keeps_composition();
+    r56_real_engine();
     auto backend = make_fcitx_backend();
     SemanticController controller(901, 64, *backend);
     Document doc;
