@@ -141,6 +141,13 @@ int main(int argc, char **argv) {
     fusion::tsf::diag::diagf("STATE_HOST_MODIFIED",
                              "cid=%" PRIu64 " reason=caret len=%lu want=%zu",
                              std::uint64_t{7}, 3ul, std::size_t{3});
+    // R55: the bounded hold and its forced settlement are content-free counts.
+    fusion::tsf::diag::diagf("RECOVERY_HOLD",
+                             "cid=%" PRIu64 " held=%zu reason=%s",
+                             std::uint64_t{7}, std::size_t{2}, "uncertain");
+    fusion::tsf::diag::diagf("RECOVERY_FORCED",
+                             "cid=%" PRIu64 " held=%zu settled=%zu trigger=%s",
+                             std::uint64_t{7}, std::size_t{3}, std::size_t{1}, "limit");
     std::ifstream input(file);
     const std::string contents((std::istreambuf_iterator<char>(input)), {});
     require(contents.find("TEST_KEY privacy=redacted") != std::string::npos,
@@ -182,6 +189,10 @@ int main(int argc, char **argv) {
                 contents.find("STATE_HOST_MODIFIED cid=7 reason=caret len=3 want=3") !=
                     std::string::npos,
             "host-modification diagnostics were redacted");
+    require(contents.find("RECOVERY_HOLD cid=7 held=2 reason=uncertain") != std::string::npos &&
+                contents.find("RECOVERY_FORCED cid=7 held=3 settled=1 trigger=limit") !=
+                    std::string::npos,
+            "bounded-hold diagnostics were redacted");
     require(contents.find("vk=") == std::string::npos && contents.find("secret") == std::string::npos,
             "diagnostic content policy leaked key/text data");
     DeleteFileA(file.c_str());

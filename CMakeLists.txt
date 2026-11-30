@@ -483,7 +483,7 @@ if(BUILD_TESTING)
   else()
     target_compile_options(tsf_orchestration PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
-  foreach(test routing cleanup termination)
+  foreach(test routing cleanup termination recovery_write recovery_hold)
     add_test(NAME tsf_orchestration_${test} COMMAND tsf_orchestration ${test})
   endforeach()
   # Stage 4C lifecycle obligations and teardown accounting are platform-free
