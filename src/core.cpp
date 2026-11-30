@@ -155,6 +155,13 @@ Result Core::reject(Key key) {
     return Result::Blocked;
   }
   r->terminal = Terminal::FailedNoEffect;
+  if (r->kind == Kind::State) {
+    for (auto &effect : records_) {
+      if (effect.key.binding == key.binding && effect.kind == Kind::Effect &&
+          effect.terminal == Terminal::Pending && effect.required_state == key.sequence)
+        effect.required_state = resolved_state_;
+    }
+  }
   return Result::Accepted;
 }
 
@@ -194,8 +201,9 @@ Result Core::reconcile_state(Key key, Readback result) {
   }
   r->uncertain = false;
   r->terminal = result == Readback::Applied ? Terminal::Consumed : Terminal::FailedNoEffect;
-  if (result == Readback::Applied && applicable(key)) {
-    consumed_state_ = std::max(consumed_state_, key.sequence);
+  if (applicable(key)) {
+    if (result == Readback::Applied)
+      consumed_state_ = std::max(consumed_state_, key.sequence);
     resolved_state_ = std::max(resolved_state_, key.sequence);
   }
   return Result::Accepted;
