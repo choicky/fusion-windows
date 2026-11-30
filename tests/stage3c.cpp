@@ -152,7 +152,7 @@ void state_only_routing() {
   require(controller.begin_key(action, true).route == SemanticDecision::Route::FailOpen,
           "disconnected real frontend fails open");
   bool cleanup_pending = false;
-  require(recovery.route_forwarded(controller, action, true, log,
+  require(recovery.route_forwarded(controller, action, true, true, log,
                  [&] { return cleanup_pending; }, [&] { ++drains; }, [&](bool sync) {
                    require(sync, "fail-open with a live composition requests synchronous cleanup");
                    ++cleanups;
@@ -1612,7 +1612,7 @@ int main() {
           }
         }
         if (decision.forward)
-          return recovery.route_forwarded(c, action, true, log, [] { return false; },
+          return recovery.route_forwarded(c, action, true, false, log, [] { return false; },
                                           [&] { ++sync_drains; }, [](bool) {});
         recovery.note_owned(waiting, decision.frontend.size());
         return fusion::tsf::KeyRecovery::Forwarded::Pass;
