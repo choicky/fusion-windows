@@ -620,7 +620,9 @@ if(BUILD_TESTING)
       add_test(NAME fcitx_candidate_filter COMMAND fcitx_candidate_filter)
     endif()
   endif()
-  foreach(test loss duplicate context stale order bounds pass terminal cancelled retry reference)
+  foreach(test loss duplicate context stale order bounds pass terminal cancelled retry reference
+               dependency_consumed dependency_write_failed dependency_rejected
+               dependency_reconciled dependency_fenced dependency_coalesced)
     add_test(NAME rg0_${test} COMMAND rg0 ${test})
   endforeach()
   foreach(test state_path effect_path pass pass_barrier delay reorder duplicate stale restart

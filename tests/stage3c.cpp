@@ -89,6 +89,7 @@ void type(SemanticController &controller, Document &doc, const std::string &text
 class CallbackBackend final : public Backend {
 public:
   BackendBatch next;
+  std::size_t sent = 0;
   // The link identity this fake reports. R53's cached mode travels with it, so a test can move
   // the "Host" under a controller without a real process.
   LinkStatus link{LinkState::Established, 0, 0};
@@ -99,6 +100,7 @@ public:
   LinkStatus link_status() const override { return link; }
   std::uint64_t session_id() const override { return 42; }
   BackendBatch send(const BackendStimulus &input) override {
+    ++sent;
     auto batch = next;
     batch.backend_session_id = 42;
     batch.binding = input.binding;
@@ -106,6 +108,59 @@ public:
     return batch;
   }
 };
+void state_only_routing() {
+  using fusion::tsf::KeyRecovery;
+  CallbackBackend backend;
+  backend.next.disposition = BackendBatch::Disposition::Consumed;
+  backend.next.operations = {{BackendOperation::Type::SetPreedit, "pending"}};
+  SemanticController controller(952, 64, backend);
+  KeyRecovery recovery;
+  auto log = [](const char *, const char *) {};
+  unsigned drains = 0;
+  unsigned cleanups = 0;
+  const auto waiting_state = controller.core().own(Kind::State, true).value();
+  controller.enqueue_state(waiting_state, "replaceable");
+  require(!controller.engine_has_work_for(translate_key(0x74, false, false, false)) &&
+              !KeyRecovery::blocks_pass(controller, false),
+          "a state-only queue cannot claim F5 on the real frontend");
+  auto dispatch = [&](const KeyAction &action) {
+    recovery.settle_uncertain(controller, log);
+    const bool waiting = recovery.note_dispatch(controller, false);
+    const auto decision = controller.begin_key(action, true);
+    require(decision.eaten && !decision.forward && decision.frontend.size() == 1,
+            "engine-owned editing key reaches the engine ahead of the recovery gate");
+    controller.enqueue_state(decision.frontend.front().key, decision.frontend.front().operation.text);
+    recovery.note_owned(waiting, 1);
+  };
+  dispatch(physical('n'));
+  for (const auto vk : {kVkBack, kVkReturn, std::uint32_t{0x25}})
+    dispatch(translate_key(vk, false, false, false));
+  require(backend.sent == 4 && controller.pending().size() == 5 &&
+              !KeyRecovery::blocks_pass(controller, false) && recovery.counts().eaten_waiting == 0,
+          "Backspace, Return and Left dispatch in a state-only queue without a recovery eat");
+  std::uint64_t last = 0;
+  while (!controller.pending().empty()) {
+    const auto work = controller.pending().front();
+    require(work.key.sequence > last && controller.state_applicable(work.key),
+            "engine results preserve their dispatch order");
+    require(controller.settle_front_state(work.key, EditResult::AppliedReadback) == Result::Accepted,
+            "deferred state settles");
+    last = work.key.sequence;
+  }
+  backend.link.state = LinkState::Disconnected;
+  const auto action = translate_key(0x74, false, false, false);
+  require(controller.begin_key(action, true).route == SemanticDecision::Route::FailOpen,
+          "disconnected real frontend fails open");
+  bool cleanup_pending = false;
+  require(recovery.route_forwarded(controller, action, true, log,
+                 [&] { return cleanup_pending; }, [&] { ++drains; }, [&](bool sync) {
+                   require(sync, "fail-open with a live composition requests synchronous cleanup");
+                   ++cleanups;
+                   cleanup_pending = true;
+                 }) == KeyRecovery::Forwarded::Eat &&
+              cleanups == 1 && drains == 0,
+          "pending fail-open cleanup fences the forwarded command");
+}
 void fallback() {
   CallbackBackend backend;
   backend.next.disposition = BackendBatch::Disposition::Consumed;
@@ -247,6 +302,7 @@ int main() {
   SectionCoverage coverage;
   try {
     fallback();
+    state_only_routing();
     reset_after_external_termination();
     auto backend = make_fcitx_backend();
     SemanticController controller(901, 64, *backend);
@@ -365,9 +421,9 @@ int main() {
     auto back = controller.begin_key(translate_key(kVkBack, false, false, false), true);
     require(back.eaten && !back.frontend.empty(), "real Backspace");
     doc.apply(controller, back);
-    auto ret = controller.begin_key(translate_key(kVkReturn, false, false, false), true);
     require(controller.engine_has_work_for(translate_key(kVkReturn, false, false, false)),
             "composing Return stays engine work, so the shell claims it");
+    auto ret = controller.begin_key(translate_key(kVkReturn, false, false, false), true);
     require(ret.backend_session_id && ret.route != SemanticDecision::Route::CancelledRecovery,
             "real Return composition");
     doc.apply(controller, ret);
@@ -1536,19 +1592,13 @@ int main() {
       SemanticController c(998, 128, *burst_backend, 2);
       fusion::tsf::KeyRecovery recovery;
       unsigned sync_drains = 0;
-      auto recovery_route = [&](const KeyAction &action) {
-        return recovery.before_key(c, action, [](const char *, const char *) {},
-                                   [] { return false; }, [&] { ++sync_drains; });
-      };
       // The queue an asynchronously granted session would find when it finally runs: exactly what
-      // `settle_frontend_work` puts there, and nothing else.
+      // `enqueue_frontend_work` puts there, and nothing else.
       std::vector<std::pair<std::string, std::uint64_t>> queued_commits;
       auto dispatch_deferred = [&](const KeyAction &action) {
-        const bool waiting = !c.pending().empty();
-        require(recovery_route(action) ==
-                    (waiting ? fusion::tsf::KeyRecovery::Route::QueueBehind
-                             : fusion::tsf::KeyRecovery::Route::Proceed),
-                "character enters the normal dispatch with or without waiting work");
+        const auto log = [](const char *, const char *) {};
+        recovery.settle_uncertain(c, log);
+        const bool waiting = recovery.note_dispatch(c, false);
         const SemanticDecision decision = c.begin_key(action, true);
         require(decision.route != SemanticDecision::Route::FailOpen &&
                     decision.route != SemanticDecision::Route::CancelledRecovery,
@@ -1561,6 +1611,11 @@ int main() {
             c.enqueue_state(work.key, work.operation.text, work.operation.preedit);
           }
         }
+        if (decision.forward)
+          return recovery.route_forwarded(c, action, true, log, [] { return false; },
+                                          [&] { ++sync_drains; }, [](bool) {});
+        recovery.note_owned(waiting, decision.frontend.size());
+        return fusion::tsf::KeyRecovery::Forwarded::Pass;
       };
       auto type_word = [&](const char *pinyin) {
         for (const char *ch = pinyin; *ch; ++ch)
@@ -1574,9 +1629,9 @@ int main() {
       // live composition, which is the batch a "latest response" implementation would read back.
       for (const char *ch = "women"; *ch; ++ch)
         dispatch_deferred(physical(*ch));
-      require(recovery_route(translate_key(kVkReturn, false, false, false)) ==
-                  fusion::tsf::KeyRecovery::Route::EatWaiting && sync_drains == 1,
-              "async-only destination eats Return after one refused sync drain");
+      require(dispatch_deferred(translate_key(kVkReturn, false, false, false)) ==
+                  fusion::tsf::KeyRecovery::Forwarded::Pass && sync_drains == 0,
+              "engine handles Return without a sync drain");
       require(queued_commits.size() >= 3, "the burst produced fewer than three commits");
       std::cout << "deferred queue: " << c.pending().size() << " entries, "
                 << queued_commits.size() << " commits\n";
@@ -1624,7 +1679,7 @@ int main() {
                 << " eaten_waiting=" << summary.recovery.eaten_waiting
                 << " lost=" << summary.recovery.lost << " settled=" << summary.recovery.settled
                 << " sync-drains=" << sync_drains << " async-grants=1 writes=" << drained << '\n';
-      require(summary.recovery.waits == summary.recovery.queued_behind + 1 &&
+      require(summary.recovery.eaten_waiting == 0 &&
                   summary.recovery.lost == 0 && summary.recovery.settled == 0,
               "Word burst keeps all queued characters with no recovery loss");
       c.destroy();

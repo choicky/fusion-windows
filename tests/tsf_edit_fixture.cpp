@@ -103,9 +103,21 @@ private:
   Range &range_;
 };
 
+class KeyboardDisabled final : public TestCom<ITfCompartment> {
+public:
+  STDMETHODIMP SetValue(TfClientId, const VARIANT *) override { return E_NOTIMPL; }
+  STDMETHODIMP GetValue(VARIANT *out) override {
+    VariantInit(out);
+    out->vt = VT_I4;
+    out->lVal = 1;
+    return S_OK;
+  }
+};
+
 class EditingContext final : public Context,
                              public ITfContextComposition,
-                             public ITfInsertAtSelection {
+                             public ITfInsertAtSelection,
+                             public ITfCompartmentMgr {
 public:
   explicit EditingContext(Document &document) : Context(document) {}
 
@@ -117,6 +129,7 @@ public:
   bool refuse_start = false;
   bool refuse_sync = false;
   bool refuse_async = false;
+  bool keyboard_disabled = false;
   unsigned write_sync_requests = 0;
   unsigned write_async_requests = 0;
   unsigned insertions = 0;
@@ -126,6 +139,8 @@ public:
       *out = static_cast<ITfContextComposition *>(this);
     else if (iid == __uuidof(ITfInsertAtSelection))
       *out = static_cast<ITfInsertAtSelection *>(this);
+    else if (iid == __uuidof(ITfCompartmentMgr))
+      *out = static_cast<ITfCompartmentMgr *>(this);
     else
       return Context::QueryInterface(iid, out);
     AddRef();
@@ -133,6 +148,14 @@ public:
   }
   STDMETHODIMP_(ULONG) AddRef() override { return Context::AddRef(); }
   STDMETHODIMP_(ULONG) Release() override { return Context::Release(); }
+  STDMETHODIMP GetCompartment(REFGUID key, ITfCompartment **out) override {
+    if (keyboard_disabled && key == GUID_COMPARTMENT_KEYBOARD_DISABLED)
+      return get<ITfCompartment>(&disabled_, out);
+    *out = nullptr;
+    return E_FAIL;
+  }
+  STDMETHODIMP ClearCompartment(TfClientId, REFGUID) override { return E_NOTIMPL; }
+  STDMETHODIMP EnumCompartments(IEnumGUID **) override { return E_NOTIMPL; }
   STDMETHODIMP RequestEditSession(TfClientId, ITfEditSession *session, DWORD flags,
                                   HRESULT *result) override {
     if ((flags & TF_ES_READWRITE) != TF_ES_READWRITE) {
@@ -198,6 +221,7 @@ public:
   }
 
 private:
+  KeyboardDisabled disabled_;
   std::deque<ComRef<ITfEditSession>> admitted_;
 };
 
@@ -221,6 +245,11 @@ struct EditFixture {
   bool press(WPARAM key) {
     BOOL eaten = FALSE;
     require(SUCCEEDED(service.OnKeyDown(&context, key, 0, &eaten)), "key dispatch");
+    return eaten != FALSE;
+  }
+  bool claim(WPARAM key) {
+    BOOL eaten = FALSE;
+    require(SUCCEEDED(service.OnTestKeyDown(&context, key, 0, &eaten)), "test key");
     return eaten != FALSE;
   }
   Key queue(Kind kind, const char *text, std::uint64_t dependency = 0) {
@@ -302,6 +331,30 @@ void async_order() {
           "original commit, forwarded space and preedit each wrote once in order");
   f.context.refuse_sync = false;
   require(!f.press(VK_F2), "non-character passes once clear");
+  require(f.context.store.text == L"prefixfirst " && f.context.composition.ended == 1,
+          "pass clears the live preedit and preserves committed text");
+
+  EditFixture state_only;
+  state_only.context.refuse_sync = true;
+  state_only.queue(Kind::State, "pending");
+  state_only.service.schedule_async_pump(*state_only.entry);
+  require(!state_only.claim(VK_F5) && !state_only.press(VK_F5) &&
+              state_only.context.write_sync_requests == 0,
+          "T and K allow F5 with state-only waiting work");
+
+  EditFixture policy;
+  policy.context.refuse_sync = true;
+  policy.context.keyboard_disabled = true;
+  const auto earlier = policy.queue(Kind::Effect, "earlier");
+  policy.service.schedule_async_pump(*policy.entry);
+  require(policy.claim(VK_F5) && policy.press('A'), "the same effect barrier applies at T and K");
+  require(policy.entry->semantic.core().records().size() == 1 &&
+              policy.entry->semantic.pending().size() == 1 &&
+              policy.entry->semantic.pending().front().key == earlier &&
+              policy.context.write_sync_requests == 1 && policy.context.store.writes == 0,
+          "a policy-denied character creates no record and performs no write");
+  require(policy.context.grant_one() && policy.context.store.text == L"prefixearlier" &&
+              !policy.press('A'), "denied character passes once earlier work clears");
 
   EditFixture refused;
   refused.context.store.refuse_all_writes = true;

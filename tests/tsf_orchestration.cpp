@@ -215,22 +215,34 @@ void recovery_queue() {
     return *key;
   };
   unsigned drains = 0;
-  auto route = [&](const KeyAction &key) {
-    return recovery.before_key(semantic, key, log, [&] { return cleanup.pending(); },
-                               [&] { ++drains; });
+  auto route = [&](const KeyAction &key, bool allows = true) {
+    recovery.settle_uncertain(semantic, log);
+    recovery.note_dispatch(semantic, cleanup.pending());
+    return recovery.route_forwarded(semantic, key, allows, log,
+                                    [&] { return cleanup.pending(); },
+                                    [&] { ++drains; }, [](bool) {});
   };
   const KeyAction letter{KeyAction::Type::AppendChar, 'x'};
   const KeyAction command{KeyAction::Type::Pass};
   const auto state = work(Kind::State, "preedit");
+  require(!KeyRecovery::blocks_pass(semantic, false) &&
+              route(command) == KeyRecovery::Forwarded::Pass && drains == 0,
+          "a forwarded command passes a state-only queue");
   const auto commit = work(Kind::Effect, "first", state.sequence);
   require(!semantic.open_effect(commit), "an admitted async state still blocks its commit");
-  require(route(letter) == KeyRecovery::Route::QueueBehind && drains == 0,
+  require(route(letter) == KeyRecovery::Forwarded::WriteCharacter && drains == 0,
           "characters queue immediately behind a waiting state");
   const auto forwarded_ch = KeyRecovery::character(letter);
   require(forwarded_ch == U'x', "reuse the physical character for a forwarded key");
   const auto forwarded = work(Kind::Effect, "x");
-  require(route(command) == KeyRecovery::Route::EatWaiting && drains == 1,
+  require(route(command) == KeyRecovery::Forwarded::Eat && drains == 1,
           "non-character tries one drain then is eaten");
+  const auto record_count = semantic.core().records().size();
+  require(route(letter, false) == KeyRecovery::Forwarded::Eat && drains == 2 &&
+              semantic.core().records().size() == record_count,
+          "denied character cannot write or create a cancellation record");
+  require(lines.back() == "CANCELLED_RECOVERY cid=1 reason=waiting",
+          "policy-denied key logs without an ownership sequence");
   require(lines.back().find("reason=waiting") != std::string::npos, "waiting disposition logged");
   require(semantic.pending().size() == 3 &&
               record(semantic.core(), state).terminal == Terminal::Pending,
@@ -255,7 +267,7 @@ void recovery_queue() {
   apply(commit);
   cleanup.retain(1, &composition);
   require(cleanup.request(), "cleanup has an admitted opportunity");
-  require(route(letter) == KeyRecovery::Route::QueueBehind, "key can queue behind cleanup");
+  require(route(letter) == KeyRecovery::Forwarded::WriteCharacter, "key can queue behind cleanup");
   const auto next = work(Kind::Effect, "next");
   require(written == "first" && cleanup.pending(), "queue leaves committed text alone");
   require(cleanup.execute(cleanup.serial(), 1, &composition, [] { return true; }) == true,
@@ -263,7 +275,7 @@ void recovery_queue() {
   apply(forwarded);
   apply(next);
   require(written == "firstxnext" && semantic.pending().empty(), "document order preserved");
-  require(route(command) == KeyRecovery::Route::Proceed && drains == 1,
+  require(route(command) == KeyRecovery::Forwarded::Pass && drains == 2,
           "a clear context passes a non-character");
 
   const auto first_denied = work(Kind::Effect, "denied");
@@ -294,7 +306,7 @@ void recovery_queue() {
   require(semantic.open_effect(issued).has_value(), "issued effect can become uncertain");
   semantic.core().disconnect();
   require(semantic.pass_probe() == Pass::RecoveryRequired, "fence produced uncertainty");
-  require(route(letter) == KeyRecovery::Route::Proceed && semantic.finish_pass(),
+  require(route(letter) == KeyRecovery::Forwarded::Pass && semantic.finish_pass(),
           "next key proceeds immediately after accounting");
   const auto handled = semantic.begin_key(letter, true);
   require(handled.eaten && handled.key.has_value(), "current key handled normally");
@@ -305,8 +317,8 @@ void recovery_queue() {
           "undeliverable queued work counted at teardown");
   const auto summary = summarize_teardown(semantic.core().records(), semantic.pending().size(),
                                           recovery.counts());
-  require(summary.queued == 1 && summary.recovery.waits == 3 &&
-              summary.recovery.queued_behind == 2 && summary.recovery.eaten_waiting == 1 &&
+  require(summary.queued == 1 && summary.recovery.waits == 5 &&
+              summary.recovery.queued_behind == 2 && summary.recovery.eaten_waiting == 2 &&
               summary.recovery.lost == 8 && summary.recovery.settled == 1,
           "teardown recovery counts");
 }
