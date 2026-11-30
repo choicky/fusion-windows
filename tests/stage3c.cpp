@@ -362,10 +362,22 @@ void forwarded_modifier_keeps_composition() {
   // The rule narrowed; it did not vanish. The same live composition, but a key the engine
   // never decided (FailOpen), still asks for the cleanup that round 3 introduced.
   backend.link.state = LinkState::Disconnected;
-  const auto fail_open = controller.begin_key(translate_key(0x74, false, false, false), true);
+  const auto fail_open_action = translate_key(0x74, false, false, false);
+  const auto fail_open = controller.begin_key(fail_open_action, true);
   require(fail_open.route == SemanticDecision::Route::FailOpen &&
               KeyRecovery::engine_gave_no_decision(fail_open),
           "a disconnected frontend is not the engine-gave-no-decision case");
+  unsigned fail_open_cleanups = 0;
+  require(recovery.route_forwarded(controller, fail_open_action, true,
+                          KeyRecovery::engine_gave_no_decision(fail_open), log,
+                          [] { return false; }, [] {},
+                          [&](bool sync) {
+                            require(sync, "fail-open cleanup of a live composition must be "
+                                          "synchronous");
+                            ++fail_open_cleanups;
+                          }) == KeyRecovery::Forwarded::Pass &&
+              fail_open_cleanups == 1,
+          "a key the engine never decided no longer requests cleanup");
   controller.destroy();
   section("PASS R56 a forwarded modifier or function key leaves the live composition alone");
 }
