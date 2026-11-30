@@ -82,7 +82,7 @@ struct KeyAction {
     Pass,       // not part of the Stage 2.5 vocabulary: genuine PASS candidate
   };
   Type type = Type::Pass;
-  char ch = '\0'; // valid only for AppendChar
+  char ch = '\0'; // valid only for AppendChar in the portable classification
   std::uint32_t virtual_key = 0;
   bool modified = false;
   // True for the key-up half of a key the engine may bind as a modifier-only hotkey. A
@@ -91,6 +91,10 @@ struct KeyAction {
   bool release = false;
   std::uint32_t keysym = 0;
   std::uint32_t modifiers = 0;
+  // The character physical_key already computed from the real keyboard event.
+  // Last so existing aggregate initializers keep their meaning. Carried here so
+  // a held key can be written by the TIP without a second key-to-character map.
+  char32_t character = 0;
 };
 
 // Pure classification of one physical key-down. Modifier combinations and every

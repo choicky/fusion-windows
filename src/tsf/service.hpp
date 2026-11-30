@@ -159,7 +159,8 @@ private:
   // Shared real-frontend settlement for a key dispatch and a candidate click:
   // enqueue the ordered callbacks, run one synchronous frontend session, apply the
   // natural-forward/PASS answer when a physical key is present (pfEaten nullable).
-  void settle_frontend_work(ContextEntry &entry, const SemanticDecision &decision, BOOL *pfEaten);
+  void settle_frontend_work(ContextEntry &entry, const SemanticDecision &decision, BOOL *pfEaten,
+                            const KeyAction *action);
   // Show, reposition or hide the candidate surface from the controller projection.
   void sync_candidate_view(ContextEntry &entry);
   // The one door every product-path hide goes through: the page leaves the screen and this
@@ -206,6 +207,15 @@ private:
   void drain_frontend_work(ContextEntry &entry);
   void drain_effect_work(ContextEntry &entry, const PendingWork &work);
   bool reject_cleanup_work(ContextEntry &entry);
+  // Existing key path, entered after the physical event has been classified.
+  // Called both by OnKeyDown and, in order, by recovery for held keys.
+  void dispatch_key_action(ContextEntry &entry, const KeyAction &action, BOOL *pfEaten,
+                           bool policy_allows, const char *mod);
+  // A held key the engine forwarded: write its already-computed character once
+  // through the same edit-session path, never by sending a physical key again.
+  void write_forwarded_character(ContextEntry &entry, char32_t character);
+  bool replay_key(ContextEntry &entry, const KeyAction &action);
+  static KeyRecovery::BlockReason recovery_block_reason(const ContextEntry &entry);
   void handle_owned_state(ContextEntry &entry, const SemanticDecision &decision);
   void handle_owned_effect(ContextEntry &entry, const SemanticDecision &decision);
   void handle_reject_cleanup(ContextEntry &entry);
