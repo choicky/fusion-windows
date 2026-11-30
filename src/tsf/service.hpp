@@ -165,7 +165,8 @@ private:
   // enqueue the ordered callbacks, run one synchronous frontend session, apply the
   // natural-forward/PASS answer when a physical key is present (pfEaten nullable).
   void enqueue_frontend_work(ContextEntry &entry, const SemanticDecision &decision);
-  bool finish_forwarded_key(ContextEntry &entry, const KeyAction &action, bool policy_allows);
+  bool finish_forwarded_key(ContextEntry &entry, const KeyAction &action, bool policy_allows,
+                            bool may_clear_composition);
   // Show, reposition or hide the candidate surface from the controller projection.
   void sync_candidate_view(ContextEntry &entry);
   // The one door every product-path hide goes through: the page leaves the screen and this

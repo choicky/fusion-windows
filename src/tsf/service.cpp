@@ -1246,7 +1246,8 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
       decision.route != SemanticDecision::Route::CancelledRecovery) {
     enqueue_frontend_work(entry, decision);
     if (decision.forward)
-      *pfEaten = finish_forwarded_key(entry, action, policy_allows);
+      *pfEaten = finish_forwarded_key(entry, action, policy_allows,
+                                      KeyRecovery::engine_gave_no_decision(decision));
     else {
       entry.recovery.note_owned(was_waiting, decision.frontend.size());
       request_pending_work(entry);
@@ -1262,7 +1263,8 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
     if (decision.route == SemanticDecision::Route::FailOpen)
       diag::diagf("OWN_FAIL_OPEN", "vk=0x%03llX policy=%d",
                   static_cast<unsigned long long>(action.virtual_key), policy_allows ? 1 : 0);
-    *pfEaten = finish_forwarded_key(entry, action, policy_allows);
+    *pfEaten = finish_forwarded_key(entry, action, policy_allows,
+                                    KeyRecovery::engine_gave_no_decision(decision));
     if (!*pfEaten)
       diag::diagf("PASS", "genuine symbolic=%s", decision.symbolic.c_str());
     break;
@@ -2119,9 +2121,9 @@ void TextService::enqueue_frontend_work(ContextEntry &entry, const SemanticDecis
 }
 
 bool TextService::finish_forwarded_key(ContextEntry &entry, const KeyAction &action,
-                                       bool policy_allows) {
+                                       bool policy_allows, bool may_clear_composition) {
   const auto disposition = entry.recovery.route_forwarded(
-      entry.semantic, action, policy_allows, recovery_log,
+      entry.semantic, action, policy_allows, may_clear_composition, recovery_log,
       [&] { return entry.cleanup.pending(); },
       [&] {
         if (entry.cleanup.pending())

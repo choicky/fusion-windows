@@ -32,6 +32,19 @@ public:
     return cleanup_pending || semantic.pass_probe() != Pass::Clear;
   }
 
+  // The only pass that may clear a live composition: the engine gave no decision for
+  // this key. That is a FailOpen on the real frontend (the Host was unreachable, a
+  // reconnect or rebind failed, the hard policy refused it, or it was never dispatched)
+  // and a genuine PASS on the Mock fixture, and it is exactly `!decision.forward`. A
+  // key the engine received and then forwarded keeps both this composition and the
+  // engine's own buffer: Fcitx decides what a lone Shift press means and settles it on
+  // release (`Hotkey/AltTriggerKeys`), and `SwitchInputMethodBehavior` decides what that
+  // commit is. Clearing on a forwarded key is what erased the composing `a` from
+  // `Shift_R+a` when another Shift was pressed (R56).
+  static bool engine_gave_no_decision(const SemanticDecision &decision) {
+    return !decision.forward;
+  }
+
   // Notes a dispatch against an entry with work already pending. Returns whether it
   // waited behind work. A clear entry leaves counts alone.
   bool note_dispatch(const SemanticController &semantic, bool cleanup_pending) {
@@ -47,13 +60,16 @@ public:
       ++counts_.queued_behind;
   }
 
-  // Routes a forwarded or fail-open key after engine dispatch. The caller supplies
-  // policy, cleanup status, a single drain and a cleanup callback. Denied keys
-  // never get a write or a cancellation record. Failed drains preserve the barrier.
+  // Routes a forwarded or fail-open key after engine dispatch. `may_clear_composition`
+  // is `engine_gave_no_decision(decision)` for this key: only that pass may request
+  // cleanup of a live composition. An engine-forwarded key passes with the composition
+  // and the engine's buffer untouched. The caller supplies policy, cleanup status, a
+  // single drain and a cleanup callback. Denied keys never get a write or a
+  // cancellation record. Failed drains preserve the barrier.
   template <typename Log, typename CleanupPending, typename Drain, typename Cleanup>
   Forwarded route_forwarded(SemanticController &semantic, const KeyAction &action, bool allows,
-                            Log log, CleanupPending cleanup_pending, Drain drain,
-                            Cleanup cleanup) {
+                            bool may_clear_composition, Log log, CleanupPending cleanup_pending,
+                            Drain drain, Cleanup cleanup) {
     if (allows && character(action) != 0 &&
         (blocks_pass(semantic, cleanup_pending()) || !semantic.pending().empty())) {
       ++counts_.queued_behind;
@@ -70,9 +86,12 @@ public:
     }
     if (allows) {
       // A replaceable state queue does not claim this key. Request cleanup
-      // without a sync drain and leave the admitted work with the pump.
+      // without a sync drain and leave the admitted work with the pump. Only a pass
+      // the engine never decided may clear a live composition (see
+      // `engine_gave_no_decision`); an engine-forwarded key leaves it to Fcitx.
       const bool state_only = !semantic.pending().empty();
-      cleanup(!needs_drain && !state_only);
+      if (may_clear_composition)
+        cleanup(!needs_drain && !state_only);
       if (!state_only && blocks_pass(semantic, cleanup_pending())) {
         if (character(action) != 0) {
           ++counts_.queued_behind;

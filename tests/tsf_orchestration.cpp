@@ -218,7 +218,7 @@ void recovery_queue() {
   auto route = [&](const KeyAction &key, bool allows = true) {
     recovery.settle_uncertain(semantic, log);
     recovery.note_dispatch(semantic, cleanup.pending());
-    return recovery.route_forwarded(semantic, key, allows, log,
+    return recovery.route_forwarded(semantic, key, allows, false, log,
                                     [&] { return cleanup.pending(); },
                                     [&] { ++drains; }, [](bool) {});
   };
