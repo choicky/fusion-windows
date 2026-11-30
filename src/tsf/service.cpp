@@ -1466,29 +1466,26 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ecWrite,
         request_backend_reset(entry, ResetSource::Terminated);
         return true;
       }
-      if (entry.cleanup.pending() &&
-          (entry.cleanup_preserves_text || !entry.semantic.pending().empty())) {
-        entry.composition->Release();
-        entry.composition = nullptr;
-        entry.cleanup.reconciled();
-        hide_candidate_page(entry);
-        schedule_async_pump(entry);
-        return true;
-      }
-      // External authority event (D072 §9): reconcile the projection; queued
-      // and pending work reaches explicit terminals, never silent loss. The text
-      // the app keeps loses its composition styling (presentation only).
-      ITfRange *terminated_range = nullptr;
-      if (SUCCEEDED(entry.composition->GetRange(&terminated_range)) && terminated_range) {
-        ComRef<ITfRange> held(terminated_range);
-        if (!clear_display_attributes(entry.context, held.get(), ecWrite))
+      const bool resume_queued = entry.cleanup.pending() && entry.cleanup_preserves_text;
+      if (!resume_queued) {
+        // The application keeps its text. Clear only the old composition styling.
+        ComRef<ITfRange> terminated_range;
+        if (SUCCEEDED(entry.composition->GetRange(terminated_range.out())) && terminated_range &&
+            !clear_display_attributes(entry.context, terminated_range.get(), ecWrite))
           diag::diagf("DISPLAY_ATTRIBUTE", "clear-failed terminated");
       }
       entry.composition->Release();
       entry.composition = nullptr;
       entry.cleanup.reconciled();
-      entry.semantic.note_composition_terminated();
       hide_candidate_page(entry); // the composition the candidates belonged to is gone
+      if (resume_queued) {
+        schedule_async_pump(entry);
+        return true;
+      }
+      // External authority event (D072 §9): settle stale queued work explicitly.
+      entry.semantic.note_composition_terminated();
+      entry.recovery.composition_terminated(entry.semantic.context_id(), before.queued,
+                                            recovery_log);
       diag::diagf("COMPOSITION_TERMINATED",
             "cid=%" PRIu64 " owned=%zu pending_effects=%zu uncertain=%zu queued=%zu remaining=%zu",
             entry.semantic.context_id(), before.records, before.pending_effects, before.uncertain,

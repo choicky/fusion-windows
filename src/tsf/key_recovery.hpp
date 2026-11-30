@@ -148,6 +148,14 @@ public:
       record_loss(cid, unpublished, "teardown", log);
   }
 
+  // Records the already-cancelled FIFO count for an external termination in cid.
+  // A zero count emits nothing. The caller owns cancellation and reset.
+  template <typename Log>
+  void composition_terminated(std::uint64_t cid, std::size_t cancelled, Log log) {
+    if (cancelled != 0)
+      record_loss(cid, cancelled, "terminated", log);
+  }
+
   // Returns the current context counters by value. Never fails.
   RecoveryCounts counts() const { return counts_; }
 
