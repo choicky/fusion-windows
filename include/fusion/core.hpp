@@ -57,6 +57,10 @@ public:
   std::optional<Key> own(Kind kind, bool policy_allows);
   Result consume_state(Key key, EditResult result);
   Result propose_effect(Key key, std::uint64_t required_state);
+  // Given a proposed effect key, issue its one execution ticket once the required
+  // state has a known outcome (Consumed or FailedNoEffect from a failed write).
+  // Return no ticket for a stale or ineligible key, including pending or uncertain
+  // predecessors. A refused admission changes no records.
   std::optional<Ticket> begin_effect(Key key);
   Result complete_effect(Ticket ticket, EditResult result);
   Result reject(Key key);
@@ -91,6 +95,9 @@ private:
   std::uint64_t sequence_ = 0;
   std::uint64_t ticket_serial_ = 0;
   std::uint64_t consumed_state_ = 0;
+  // Latest in-order state with a known write outcome in this binding. Retains
+  // the evidence across acknowledgement; rejection without a write adds none.
+  std::uint64_t resolved_state_ = 0;
   std::uint64_t effect_fence_ = 0;
   bool alive_ = true;
   bool ready_ = true;
