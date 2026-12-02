@@ -43,7 +43,6 @@ Set-StrictMode -Version 2.0
 
 $installRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Fcitx5 Fusion'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$clsid = '{8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}'
 $statePath = Join-Path $EvidenceRoot 'state.json'
 $snapshotIndex = 0
 
@@ -222,6 +221,19 @@ function New-Snapshot([string]$label) {
   return $text
 }
 
+# The registration a normal desktop process resolves, from the shared helpers:
+# HKLM, HKCU and the effective DLL (a per-user class shadows HKLM). Recorded at
+# every step that also asserts the registration, so a stale override is visible.
+function Add-EffectiveRegistrationResult([string]$Step) {
+  $effective = Get-FusionEffectiveDll
+  $stale = Test-FusionStaleUserComOverride -Effective $effective
+  Add-Result $Step '断言：有效注册（host-state.ps1）' ("HKLM={0} HKCU={1} effective={2} source={3} stale={4}" -f
+    $(if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' }),
+    $(if ($effective.HkcuKey) { $effective.HkcuDll } else { 'none' }),
+    $(if ($effective.EffectiveDll) { $effective.EffectiveDll } else { '(none)' }),
+    $effective.Source, $stale)
+}
+
 # --- fail fast -------------------------------------------------------------
 #
 # A step whose command exits non-zero stops the walkthrough immediately: the step,
@@ -290,6 +302,7 @@ function Assert-HostAndRegistration {
   }
   Add-Result $Step '断言：注册' ("HKLM={0} HKCU={1} expected={2}" -f
     $result.Registration.Hklm, $(if ($result.Registration.Hkcu) { $result.Registration.Hkcu } else { '(none)' }), $result.Dll)
+  Add-EffectiveRegistrationResult -Step $Step
   Add-Result $Step '断言：记事本模块（本步不查）' $result.NotepadReason
   if (-not $result.Ok) {
     Stop-Walkthrough -Step $Step -Command ("assert Host and registration for $VersionDir") -Code 8 `
@@ -379,6 +392,7 @@ function Assert-InstalledTipInUse {
   }
   Add-Result $Step '断言：注册' ("HKLM={0} HKCU={1} expected={2}" -f
     $result.Registration.Hklm, $(if ($result.Registration.Hkcu) { $result.Registration.Hkcu } else { '(none)' }), $result.Dll)
+  Add-EffectiveRegistrationResult -Step $Step
   Add-Result $Step '断言：记事本进程的选择' $(if ($result.Notepad) {
       "checked pid={0} path={1} title='{2}' because={3}; launcher pid={4}; visible Notepad windows={5}" -f
         $result.Notepad.Id, $result.Notepad.Path, $result.Notepad.Title, $result.NotepadReason, $result.LauncherPid,

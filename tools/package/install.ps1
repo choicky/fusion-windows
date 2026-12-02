@@ -11,6 +11,10 @@
 #   5. copy the package into C:\Program Files\Fcitx5 Fusion\<version>\ (one
 #      directory per version, never a shared directory that an upgrade rewrites);
 #   6. register the TIP from the new directory (reusing tools\register.ps1);
+#   6b. remove a stale per-user COM class (HKCU\Software\Classes\CLSID) left by an
+#      old or development build, after backing it up with reg.exe export into
+#      %LOCALAPPDATA%\fusion-installer, and then require the DLL a desktop process
+#      resolves to be the installed one;
 #   7. create or update the per-user logon tasks (Host and tray; interactive
 #      token, limited run level, no execution time limit, no second instance);
 #   8. start the Host for the current interactive user and report its identity,
@@ -19,6 +23,11 @@
 #      registered one.
 #
 # Nothing here modifies PATH, and nothing deletes a directory a process holds open.
+#
+# The per-user half of the COM registration belongs to the account this process
+# runs as. An elevated install started under a *different* administrator account
+# therefore sees that administrator's HKCU, not the signed-in user's: for that
+# user, host-diagnostics.ps1 -Status reports the stale override and its fix.
 #
 # Failures are self-describing: every phase sets $currentStep, and the catch prints
 # "INSTALL FAILED at step '<x>': <message>" with the script position before exiting
@@ -43,6 +52,8 @@ Set-StrictMode -Version 2.0
 $taskName = 'FusionHost'
 $trayTaskName = 'FusionTray'
 $installRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Fcitx5 Fusion'
+# Same directory the installer transcript uses (the EXE passes its transcript here).
+$logDir = Join-Path $env:LOCALAPPDATA 'fusion-installer'
 $currentStep = 'start'
 
 function Write-Step([string]$message) { Write-Host "== $message" }
@@ -87,6 +98,8 @@ try {
   Write-Host "Runtime:  $($manifest.runtime.identity)"
   Write-Host "Target:   $versionDir"
   Write-Host "Task user: $user (session $sessionId, interactive, limited run level)"
+  Write-Host "HKCU user: $user (the per-user COM class checked and cleaned here belongs to this account; an elevated run under a different administrator account sees that account's HKCU, not the signed-in user's)"
+  Write-Host "Backup:   $logDir (a stale per-user COM class is exported here before it is removed)"
 
   $currentStep = 'verify'
   Write-Step 'verifying package integrity'
@@ -160,6 +173,37 @@ try {
   if (-not $registration.Ok) {
     throw ("register.ps1 did not succeed{0}" -f $(if ($registration.Error) { ": $($registration.Error)" } else { '' }))
   }
+
+  # The product never writes a per-user COM class (src/tsf/register.cpp writes HKLM
+  # only), so an HKCU key for our CLSID can only be left by an old or development
+  # build. It shadows HKLM for normal desktop processes, so remove it after a backup.
+  $currentStep = 'user-com-override'
+  Write-Step 'removing a stale per-user COM class'
+  $override = Remove-FusionStaleUserComOverride -BackupDir $logDir
+  if ($override.Failure) {
+    throw ("the stale per-user COM class was not cleaned up: {0}" -f $override.Failure)
+  }
+  if ($override.Removed) {
+    Write-Host ("  removed the per-user COM class that pointed at {0}; backup: {1}" -f
+      $(if ($override.RemovedDll) { $override.RemovedDll } else { '(no DLL value)' }), $override.BackupPath)
+  } else {
+    Write-Host ("  nothing to remove: {0}" -f $override.Reason)
+  }
+
+  # The post-install check must look at the DLL a normal desktop process resolves,
+  # not at HKLM alone: an HKCU class shadows the machine registration.
+  $currentStep = 'registration-check'
+  Write-Step 'checking the registration a desktop process resolves'
+  $effective = Get-FusionEffectiveDll
+  if (-not $effective.EffectiveDll -or
+      -not $effective.EffectiveDll.Equals($tsfDll, [StringComparison]::OrdinalIgnoreCase)) {
+    throw ("the DLL a desktop process resolves is {0} (from {1}), expected the installed {2}; sign out and back in after correcting the per-user COM class" -f
+      $(if ($effective.EffectiveDll) { $effective.EffectiveDll } else { '(none)' }), $effective.Source, $tsfDll)
+  }
+  Write-Host ("  HKLM={0}; HKCU={1}; effective={2} (from {3})" -f
+    $(if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' }),
+    $(if ($effective.HkcuKey) { $effective.HkcuDll } else { 'none' }),
+    $effective.EffectiveDll, $effective.Source)
 
   $currentStep = 'task'
   Write-Step "creating or updating the logon task '$taskName'"
