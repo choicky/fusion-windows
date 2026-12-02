@@ -363,6 +363,14 @@ if(BUILD_TESTING)
     target_link_libraries(tray_settings_window PRIVATE user32)
     add_test(NAME tray_settings_window COMMAND tray_settings_window)
 
+    # R58: the package-layout function, the one place that knows where the language
+    # model lives. Platform paths only; no Fcitx and no real package.
+    add_executable(package_paths tests/package_paths.cpp src/host/package_paths.cpp)
+    target_include_directories(package_paths PRIVATE src)
+    target_compile_features(package_paths PRIVATE cxx_std_20)
+    target_compile_options(package_paths PRIVATE /W4 /WX /utf-8)
+    add_test(NAME package_paths COMMAND package_paths)
+
     add_test(NAME stage4a_ipc_protocol COMMAND stage4a protocol)
     add_test(NAME stage4a_ipc_pipeendpoint COMMAND stage4a pipeendpoint)
     add_test(NAME stage4a_ipc_connectfailure COMMAND stage4a connectfailure)
@@ -386,6 +394,17 @@ if(BUILD_TESTING)
         SKIP_REGULAR_EXPRESSION "SKIP integration")
       if(FUSION_STAGE4A_INTEGRATION_PIPE)
         set_tests_properties(stage4a_ipc_integration PROPERTIES
+          ENVIRONMENT "FUSION_STAGE4A_INTEGRATION_PIPE=${FUSION_STAGE4A_INTEGRATION_PIPE}")
+      endif()
+
+      # R58: the relocated-package ranking check. It needs a Host extracted from the
+      # package and an isolated endpoint (the driver sets both); without the endpoint
+      # it prints SKIP and connects to nothing.
+      add_test(NAME stage4a_ipc_relocated COMMAND stage4a relocated)
+      set_tests_properties(stage4a_ipc_relocated PROPERTIES
+        SKIP_REGULAR_EXPRESSION "SKIP relocated")
+      if(FUSION_STAGE4A_INTEGRATION_PIPE)
+        set_tests_properties(stage4a_ipc_relocated PROPERTIES
           ENVIRONMENT "FUSION_STAGE4A_INTEGRATION_PIPE=${FUSION_STAGE4A_INTEGRATION_PIPE}")
       endif()
     endif()

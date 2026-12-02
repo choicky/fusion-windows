@@ -1,0 +1,140 @@
+# R58 A5: the relocated-package test.
+#
+# Extract the built package ZIP to a temporary directory that is unrelated to any
+# build path, start that package's FusionHost with FUSION_FCITX_SKIP_USER_PATH=1,
+# drive it with the existing stage4a relocated mode, and confirm:
+#   * the Host's LANGUAGE_MODEL line is loaded=1 and its path is inside the
+#     extracted package;
+#   * the stage4a mode reports the two Ziranma first candidates (the C++ mode
+#     asserts 了 and 但是; this script asserts its PASS line and exit code).
+#
+# The Host is stopped through its own named stop event. Nothing is installed or
+# registered. The extracted package, the throwaway profile and the logs remain in
+# the temporary directory until the script removes them; -EvidenceDir keeps a copy
+# of the Host log and the stage4a output for the task report.
+#
+# Usage:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File relocated-package.tests.ps1 `
+#     -PackageZip <fusion-...zip> -Stage4a <build>\bin\stage4a.exe [-EvidenceDir <dir>]
+
+param(
+  [Parameter(Mandatory = $true)][string]$PackageZip,
+  [Parameter(Mandatory = $true)][string]$Stage4a,
+  [string]$EvidenceDir = ''
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2.0
+# FusionNative provides OpenEventW/SetEvent/CloseHandle; no registry reader is used.
+. (Join-Path $PSScriptRoot '..\host-state.ps1')
+
+$PackageZip = (Resolve-Path -LiteralPath $PackageZip).Path
+$Stage4a = (Resolve-Path -LiteralPath $Stage4a).Path
+$runRoot = Join-Path $env:TEMP ("fusion-r58-relocated-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+$packageRoot = Join-Path $runRoot 'package'
+$profileRoot = Join-Path $runRoot 'profile'
+$localAppData = Join-Path $profileRoot 'AppData\Local'
+$roamingAppData = Join-Path $profileRoot 'AppData\Roaming'
+$pipeName = 'fusion-r58-relocated-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$scope = $pipeName
+$eventName = 'Local\FusionHost-stop-' + $scope
+$process = $null
+
+function Stop-TestHost {
+  if ($null -ne $script:process -and -not $script:process.HasExited) {
+    $handle = [FusionNative]::OpenEventW(0x0002, $false, $eventName) # EVENT_MODIFY_STATE
+    if ($handle -ne [IntPtr]::Zero) {
+      [void][FusionNative]::SetEvent($handle)
+      [void][FusionNative]::CloseHandle($handle)
+    }
+    if (-not $script:process.WaitForExit(20000)) {
+      Stop-Process -Id $script:process.Id -Force -ErrorAction SilentlyContinue
+      [void]$script:process.WaitForExit(5000)
+    }
+  }
+}
+
+try {
+  New-Item -ItemType Directory -Force $packageRoot, $localAppData, $roamingAppData | Out-Null
+  Expand-Archive -LiteralPath $PackageZip -DestinationPath $packageRoot -Force
+  $hostExe = Join-Path $packageRoot 'bin\FusionHost.exe'
+  if (-not (Test-Path -LiteralPath $hostExe)) {
+    throw "the package has no bin\FusionHost.exe: $hostExe"
+  }
+  if (-not (Test-Path -LiteralPath (Join-Path $packageRoot 'lib\libime\zh_CN.lm'))) {
+    throw "the package has no lib\libime\zh_CN.lm: $packageRoot"
+  }
+
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $hostExe
+  $psi.Arguments = '--pipe-name \\.\pipe\' + $pipeName + ' --stop-event-scope ' + $scope
+  $psi.WorkingDirectory = $packageRoot
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardError = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.EnvironmentVariables['FUSION_FCITX_SKIP_USER_PATH'] = '1'
+  $psi.EnvironmentVariables['FUSION_HOST_DIAGNOSTICS'] = '1'
+  $psi.EnvironmentVariables['LOCALAPPDATA'] = $localAppData
+  $psi.EnvironmentVariables['APPDATA'] = $roamingAppData
+  $psi.EnvironmentVariables['USERPROFILE'] = $profileRoot
+  $script:process = [System.Diagnostics.Process]::Start($psi)
+  $stderrTask = $script:process.StandardError.ReadToEndAsync()
+  $stdoutTask = $script:process.StandardOutput.ReadToEndAsync()
+
+  $logPath = Join-Path $localAppData ("fusion-host\fusion-host-" + $script:process.Id + '.log')
+  $deadline = (Get-Date).AddSeconds(20)
+  $languageModelLine = $null
+  while ((Get-Date) -lt $deadline) {
+    if (Test-Path -LiteralPath $logPath) {
+      $languageModelLine = Get-Content -LiteralPath $logPath |
+        Where-Object { $_ -match 'LANGUAGE_MODEL' } | Select-Object -Last 1
+      if ($languageModelLine) { break }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $languageModelLine) {
+    throw "the Host wrote no LANGUAGE_MODEL line (log: $logPath)"
+  }
+
+  $oldPipe = $env:FUSION_STAGE4A_INTEGRATION_PIPE
+  try {
+    $env:FUSION_STAGE4A_INTEGRATION_PIPE = $pipeName
+    $stage4aOutput = & $Stage4a relocated 2>&1
+    $stage4aCode = $LASTEXITCODE
+  } finally {
+    $env:FUSION_STAGE4A_INTEGRATION_PIPE = $oldPipe
+  }
+  $stage4aText = ($stage4aOutput | Out-String)
+  Write-Host $stage4aText
+
+  if ($EvidenceDir) {
+    New-Item -ItemType Directory -Force $EvidenceDir | Out-Null
+    Copy-Item -LiteralPath $logPath -Destination (Join-Path $EvidenceDir 'host.log') -Force
+    Set-Content -LiteralPath (Join-Path $EvidenceDir 'stage4a.txt') -Value $stage4aText -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $EvidenceDir 'language-model.txt') -Value $languageModelLine -Encoding UTF8
+  }
+
+  if ($stage4aCode -ne 0) {
+    throw "stage4a relocated failed with exit $stage4aCode"
+  }
+  if ($stage4aText -notmatch 'PASS relocated package language model ranking') {
+    throw "stage4a relocated did not report its final PASS line"
+  }
+  if ($languageModelLine -notmatch 'loaded=1') {
+    throw "the Host did not load the language model: $languageModelLine"
+  }
+  $expectedRoot = (Resolve-Path -LiteralPath $packageRoot).Path
+  if (-not $languageModelLine.ToLowerInvariant().Contains($expectedRoot.ToLowerInvariant())) {
+    throw "the LANGUAGE_MODEL path is not inside the extracted package: $languageModelLine"
+  }
+  Write-Host ("PASS relocated package: " + $languageModelLine.Trim())
+  exit 0
+} catch {
+  Write-Host ("FAIL relocated package: " + $_.Exception.Message) -ForegroundColor Red
+  exit 1
+} finally {
+  Stop-TestHost
+  if (Test-Path -LiteralPath $runRoot) {
+    Remove-Item -LiteralPath $runRoot -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}

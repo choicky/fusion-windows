@@ -3255,6 +3255,122 @@ void test_integration() {
   controller.destroy();
   std::cout << "PASS integration with real Fcitx over IPC\n";
 }
+
+// R58: a Host extracted from the package, started with FUSION_FCITX_SKIP_USER_PATH=1,
+// must rank with the package's own language model. The first-run group is Pinyin, so
+// this selects Shuangpin through the existing settings protocol, then checks the
+// first candidate for two Ziranma words. The package and the Host log are prepared
+// and checked by the driver; this mode asserts the engine result over IPC.
+void test_relocated() {
+  if (std::getenv("FUSION_STAGE4A_SKIP_INTEGRATION")) {
+    std::cout << "SKIP relocated (FUSION_STAGE4A_SKIP_INTEGRATION set)\n";
+    return;
+  }
+  const char *configured = std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+  if (configured == nullptr || *configured == '\0') {
+    std::cout << "SKIP relocated (FUSION_STAGE4A_INTEGRATION_PIPE not set)\n";
+    return;
+  }
+  const std::wstring endpoint = wide_from_utf8(configured);
+  const std::wstring isolated = logical_pipe_name(endpoint);
+  if (isolated.empty() || is_production_endpoint(endpoint)) {
+    throw std::runtime_error("relocated: refusing an invalid or production endpoint");
+  }
+  const std::wstring device_path = std::wstring(pipe_device_path_prefix) + isolated;
+
+  // Select Shuangpin through the settings protocol. The package's owner profile is
+  // Shuangpin, but FUSION_FCITX_SKIP_USER_PATH=1 has no profile, so the Host's
+  // first-run group is Pinyin; this is the one public way to choose the default
+  // scheme without writing a user profile.
+  PipeClient settings_client(device_path);
+  std::uint64_t incarnation = 0;
+  SettingsStatus handshake = SettingsStatus::Error;
+  require(connect_settings_client(settings_client, protocol_version, settings_api_version,
+                                  incarnation, handshake) &&
+              handshake == SettingsStatus::Ok,
+          "relocated settings handshake");
+  std::vector<std::uint8_t> select_payload;
+  detail::write_string(select_payload, "shuangpin");
+  auto select_reply = settings_request(settings_client, MessageType::SettingsSelectInputMethodRequest,
+                                       select_payload, incarnation);
+  require(select_reply.has_value(), "relocated select request returned a reply");
+  detail::Reader select_reader{select_reply->payload.data(), select_reply->payload.size()};
+  auto select_status = deserialize_settings_status(select_reader);
+  SettingsSelection selection;
+  // The selection reply names the group's fallback in some group shapes; the
+  // active method is what the engine composes with, and the two words below are
+  // the proof of that. Only the acceptance of the switch is asserted here.
+  require(select_status && select_status->status == SettingsStatus::Ok &&
+              settings_detail::read_selection(select_reader, selection) &&
+              select_reader.at_end(),
+          "relocated settings accepted the Shuangpin switch");
+  require(std::find(selection.available.begin(), selection.available.end(), "shuangpin") !=
+              selection.available.end(),
+          "relocated Shuangpin is available");
+
+  auto backend = make_ipc_backend(device_path, std::chrono::milliseconds(2000));
+  require(backend != nullptr && backend->healthy(), "relocated semantic link");
+  SemanticController controller(902, 64, *backend);
+  Binding binding{902, 1, 1};
+
+  const auto type = [&](const std::string &keys) {
+    for (char c : keys) {
+      auto d = controller.begin_key(physical(c), true);
+      require(d.eaten && d.backend_session_id,
+              "relocated key did not reach Fcitx");
+      for (const auto &work : d.frontend) {
+        if (work.operation.type == BackendOperation::Type::SetPreedit) {
+          controller.settle_state(work.key, EditResult::AppliedReadback);
+        } else if (work.operation.type == BackendOperation::Type::CommitText) {
+          auto ticket = controller.open_effect(work.key);
+          if (ticket)
+            controller.settle_effect(*ticket, EditResult::AppliedReadback);
+        }
+      }
+    }
+  };
+  const auto first_candidate = [&]() {
+    const auto page = controller.displayed_page();
+    if (!page)
+      return std::string();
+    for (const auto &entry : page->entries) {
+      if (!entry.placeholder && !entry.text.empty())
+        return entry.text;
+    }
+    return std::string();
+  };
+  const auto commit_first = [&]() {
+    auto space = controller.begin_key(translate_key(0x20, false, false, false), true);
+    require(space.eaten && space.backend_session_id, "relocated Space");
+    std::string committed;
+    for (const auto &work : space.frontend) {
+      if (work.operation.type == BackendOperation::Type::CommitText) {
+        committed += work.operation.text;
+        auto ticket = controller.open_effect(work.key);
+        if (ticket)
+          controller.settle_effect(*ticket, EditResult::AppliedReadback);
+      } else if (work.operation.type == BackendOperation::Type::SetPreedit) {
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+      }
+    }
+    return committed;
+  };
+
+  type("le");
+  const std::string le = first_candidate();
+  require(le == "\u4E86", "relocated le first candidate is 了");
+  std::cout << "PASS relocated le first candidate: " << le << "\n";
+  require(commit_first() == le, "relocated le commit is the first candidate");
+
+  type("djui");
+  const std::string djui = first_candidate();
+  require(djui == "\u4F46\u662F", "relocated djui first candidate is 但是");
+  std::cout << "PASS relocated djui first candidate: " << djui << "\n";
+  require(commit_first() == djui, "relocated djui commit is the first candidate");
+
+  controller.destroy();
+  std::cout << "PASS relocated package language model ranking\n";
+}
 #endif // FUSION_WITH_FCITX5
 
 // ---------------------------------------------------------------------------
@@ -3273,7 +3389,8 @@ int main(int argc, char *argv[]) {
 #ifdef FUSION_WITH_FCITX5
   const char *usage = "Usage: stage4a "
                       "<protocol|pipeendpoint|connectfailure|pipesecurity|loopback|hostserver|"
-                      "wp3singleton|wp3shutdown|wp4stopevent|wp4sessionend|hostdiag|integration>\n";
+                      "wp3singleton|wp3shutdown|wp4stopevent|wp4sessionend|hostdiag|integration|"
+                      "relocated>\n";
 #else
   const char *usage = "Usage: stage4a "
                       "<protocol|pipeendpoint|connectfailure|pipesecurity|loopback|hostserver|"
@@ -3312,6 +3429,13 @@ int main(int argc, char *argv[]) {
       test_integration();
 #else
       std::fprintf(stderr, "integration mode requires the FUSION_WITH_FCITX5 build\n");
+      return 1;
+#endif
+    } else if (mode == "relocated") {
+#ifdef FUSION_WITH_FCITX5
+      test_relocated();
+#else
+      std::fprintf(stderr, "relocated mode requires the FUSION_WITH_FCITX5 build\n");
       return 1;
 #endif
     } else {
