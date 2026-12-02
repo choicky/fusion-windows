@@ -89,16 +89,18 @@ but was measured not to change this installation's `cl.exe` banner, and is not w
 dependency tracking work.
 
 **The Chinese engine is the Android product's fork, not a Windows-only copy.**
-`tools/fcitx/build-native.ps1` pins `choicky/fcitx5-chinese-addons` at `3551b5d` beside the
+`tools/fcitx/build-native.ps1` pins `choicky/fcitx5-chinese-addons` at `98a8cc5` beside the
 official Fcitx core (`a7f2528`) and LibIME (`171edcf`), so the MoQi auxiliary filter and the
 mixed Chinese/English pipeline have one implementation for both products. That revision is not a
 second declaration of its own: `cmake/settings-ui/versions.cmake` pins the same value,
 `tools/package/build-package.ps1` refuses to package a runtime checkout that is not it, and both
 the packaged `SOURCE-ACCESS.txt` link and the `package.json` record are generated from it. The
-fork's `fusion` branch is the shared line: `3551b5d` contains the commit the Android **release**
-workflow pins (`0d0102b82b35debf4cf22ce192060c07f10e7b35`) and the tip of the branch its test-APK
-workflow follows (`21eecda`), and then adds this branch's checked save for the punctuation map —
-the write it prepares before committing and the map it then publishes without rebuilding either.
+fork's `fusion` branch is the shared line: `98a8cc5` carries `3551b5d` (the checked save for the
+punctuation map — the write it prepares before committing and the map it then publishes without
+rebuilding either), which contains the commit the Android **release** workflow pins
+(`0d0102b82b35debf4cf22ce192060c07f10e7b35`) and the tip of the branch its test-APK workflow
+follows (`21eecda`); `98a8cc5` adds the locale-domain fix, which registers the addon catalog
+through Fcitx core's `StandardPaths::fcitxPath("localedir")` instead of the compile-time prefix.
 The two products pin their own revisions, so one fork is not one commit: Windows currently builds
 ahead of the Android pins, and a Windows pin change moves Windows only. The mixed-slot fix this
 line carries since `2145c4b`: the bounded insertion

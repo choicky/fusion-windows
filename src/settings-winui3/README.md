@@ -136,8 +136,8 @@ against that runtime the mixed-option section stopped at that assertion and the 
 **814** with exactly that one check failing — the option was not in the engine there, which is not a
 client defect. That 814 is what `b8a81aa` printed on this machine. `tools/fcitx/build-native.ps1` has since
 rebuilt the same pinned generation from the sources `cmake/settings-ui/versions.cmake` names — the addon
-at `2145c4bf1cff8c62112b9c38db4e6032a190b280` at that round, since moved to `3551b5d` for the checked
-save below — and against that runtime the suite
+at `2145c4bf1cff8c62112b9c38db4e6032a190b280` at that round, since moved (the current pin is `98a8cc5`,
+which adds the locale-domain fix) for the checked save below — and against that runtime the suite
 prints **856 checks with nothing failing** at `e43ccad`; the no-Host half was not run
 separately there either, so no split figure is quoted for it, and neither the 821 nor the 846
 above covers the Chinese-name chain, which landed after both. The no-Host half also covers the

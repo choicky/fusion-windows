@@ -20,7 +20,12 @@
 param(
   [Parameter(Mandatory = $true)][string]$PackageZip,
   [Parameter(Mandatory = $true)][string]$Stage4a,
-  [string]$EvidenceDir = ''
+  [string]$EvidenceDir = '',
+  # Empty: start the Host with no LANGUAGE/LC_* variables and only report the
+  # punctuation comment. Set (for example zh_CN): pass LANGUAGE to the Host and
+  # require the translated comment as well.
+  [string]$Language = '',
+  [string]$RequirePunctuationComment = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -77,6 +82,14 @@ try {
   $psi.EnvironmentVariables['LOCALAPPDATA'] = $localAppData
   $psi.EnvironmentVariables['APPDATA'] = $roamingAppData
   $psi.EnvironmentVariables['USERPROFILE'] = $profileRoot
+  # The Host must not inherit this shell's locale overrides; each run states its
+  # own. The real-locale run reports what gettext answered with no variables.
+  foreach ($name in @('LANGUAGE', 'LANG', 'LC_ALL', 'LC_MESSAGES')) {
+    $psi.EnvironmentVariables.Remove($name)
+  }
+  if ($Language) {
+    $psi.EnvironmentVariables['LANGUAGE'] = $Language
+  }
   $script:process = [System.Diagnostics.Process]::Start($psi)
   $stderrTask = $script:process.StandardError.ReadToEndAsync()
   $stdoutTask = $script:process.StandardOutput.ReadToEndAsync()
@@ -155,6 +168,28 @@ try {
   if (-not $languageModelLine.ToLowerInvariant().Contains($expectedRoot.ToLowerInvariant())) {
     throw "the LANGUAGE_MODEL path is not inside the extracted package: $languageModelLine"
   }
+
+  # The half-width punctuation candidate's comment is translated through the
+  # chinese-addons gettext domain. Report what this run's environment selected;
+  # a caller that states -RequirePunctuationComment makes it an assertion.
+  $commentMatch = [regex]::Match($stage4aText, 'relocated punctuation comment: (.*)')
+  if (-not $commentMatch.Success) {
+    throw 'stage4a relocated did not report the punctuation comment'
+  }
+  $punctuationComment = $commentMatch.Groups[1].Value.Trim()
+  $culture = [System.Globalization.CultureInfo]::CurrentUICulture.Name
+  $localeState = if ($Language) { "LANGUAGE=$Language" } else { 'no LANGUAGE/LC_*' }
+  Write-Host ("punctuation comment: '{0}' ({1}; Windows UI culture {2})" -f
+    $punctuationComment, $localeState, $culture)
+  if ($EvidenceDir) {
+    Set-Content -LiteralPath (Join-Path $EvidenceDir 'punctuation-comment.txt') `
+      -Value ("{0}`n{1}`n{2}" -f $punctuationComment, $localeState, $culture) -Encoding UTF8
+  }
+  if ($RequirePunctuationComment -and $punctuationComment -ne $RequirePunctuationComment) {
+    throw ("the punctuation comment is '{0}', not '{1}' ({2})" -f
+      $punctuationComment, $RequirePunctuationComment, $localeState)
+  }
+
   Write-Host ("PASS relocated package: " + $languageModelLine.Trim())
   exit 0
 } catch {

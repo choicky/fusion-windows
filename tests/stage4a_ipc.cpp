@@ -3366,6 +3366,29 @@ void test_relocated() {
   require(djui == "\u4F46\u662F", "relocated djui first candidate is 但是");
   require(commit_first() == djui, "relocated djui commit is the first candidate");
 
+  // A half-width punctuation candidate carries the engine's comment for the
+  // typed ASCII character. The comment is translated through the addon's
+  // gettext domain, so the driver can read it to check that the catalog was
+  // found where the package installs it. The comment itself is not asserted
+  // here: whether gettext selects a locale is the driver's question.
+  type("[");
+  std::string punctuation_first;
+  std::string punctuation_comment;
+  if (const auto page = controller.displayed_page()) {
+    for (const auto &entry : page->entries) {
+      if (entry.placeholder || entry.text.empty())
+        continue;
+      if (punctuation_first.empty())
+        punctuation_first = entry.text;
+      if (entry.text == "[") {
+        punctuation_comment = entry.comment;
+        break;
+      }
+    }
+  }
+  std::cout << "relocated punctuation first: " << punctuation_first << "\n";
+  std::cout << "relocated punctuation comment: " << punctuation_comment << "\n";
+
   controller.destroy();
   std::cout << "PASS relocated package language model ranking\n";
 }
