@@ -98,6 +98,7 @@ if(WIN32 AND MSVC)
       src/host/main.cpp
       src/host/host_server.cpp
       src/host/host_diag.cpp
+      src/host/package_paths.cpp
       src/ipc/pipe_server.cpp
       src/ipc/pipe_security.cpp
       src/ipc/pipe_security_server.cpp)
