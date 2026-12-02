@@ -4,7 +4,9 @@
 # asks a running Host for an *orderly* stop through the product's own named stop
 # event, and Stop-FusionTray asks the tray to exit through its window, force-stopping
 # only a verified tray that does not answer. Both act only on processes whose user,
-# session and product path this file has verified. Nothing here writes user data.
+# session and product path this file has verified. Remove-FusionStaleUserComOverride
+# deletes one per-user COM class, after reg.exe has exported it; it never touches
+# HKLM or CTF\TIP. Nothing here writes user data.
 
 Set-StrictMode -Version 2.0
 
@@ -139,14 +141,52 @@ function Get-FusionHostState {
   return $result
 }
 
+# The TSF identifiers are defined once in src/tsf/guids.hpp
+# (CLSID_FusionTsfTextService, GUID_FusionTsfProfile). This is the one PowerShell
+# copy; every script that dot-sources host-state.ps1 uses it instead of repeating
+# the literals.
+function Get-FusionTsfIdentity {
+  return [pscustomobject]@{
+    Clsid   = '{8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}'
+    Profile = '{D4A1F6B2-3C58-4E77-8A90-1B5D9C06E4F1}'
+  }
+}
+
+# The registry roots the registration helpers read. Without -Base they are the real
+# machine/user locations. With -Base (a test-only scratch root, for example
+# HKCU:\Software\FusionTest\<run-id>) every helper can be pointed at that root, so a
+# test never reads or writes the real CLSID key, HKLM or CTF\TIP.
+function Get-FusionRegistrationRoots {
+  param([string]$Base = '')
+  if ($Base) {
+    return @{
+      HklmClasses = Join-Path $Base 'machine\Classes'
+      HkcuClasses = Join-Path $Base 'user\Classes'
+      HklmTip     = Join-Path $Base 'machine\CTF\TIP'
+      HkcuTip     = Join-Path $Base 'user\CTF\TIP'
+    }
+  }
+  return @{
+    HklmClasses = 'HKLM:\SOFTWARE\Classes'
+    HkcuClasses = 'HKCU:\SOFTWARE\Classes'
+    HklmTip     = 'HKLM:\SOFTWARE\Microsoft\CTF\TIP'
+    HkcuTip     = 'HKCU:\SOFTWARE\Microsoft\CTF\TIP'
+  }
+}
+
 # Registration inventory (same keys tools/tsf/check-state.ps1 inspects), as data.
 function Get-FusionRegistrationState {
-  $clsid = '{8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}'
-  $profile = '{D4A1F6B2-3C58-4E77-8A90-1B5D9C06E4F1}'
+  param([hashtable]$Roots)
+  if (-not $Roots) { $Roots = Get-FusionRegistrationRoots }
+  $identity = Get-FusionTsfIdentity
+  $clsid = $identity.Clsid
+  $profile = $identity.Profile
   $result = @()
-  foreach ($hive in @('HKLM', 'HKCU')) {
-    $com = "${hive}:\SOFTWARE\Classes\CLSID\$clsid\InprocServer32"
-    $tip = "${hive}:\SOFTWARE\Microsoft\CTF\TIP\$clsid"
+  foreach ($entry in @(
+      @{ Hive = 'HKLM'; Classes = $Roots.HklmClasses; Tip = $Roots.HklmTip },
+      @{ Hive = 'HKCU'; Classes = $Roots.HkcuClasses; Tip = $Roots.HkcuTip })) {
+    $com = Join-Path (Join-Path $entry.Classes "CLSID\$clsid") 'InprocServer32'
+    $tip = Join-Path $entry.Tip $clsid
     $dll = $null
     if (Test-Path -LiteralPath $com) { $dll = (Get-Item -LiteralPath $com).GetValue('') }
     $languages = @()
@@ -159,7 +199,7 @@ function Get-FusionRegistrationState {
       }
     }
     $result += [pscustomobject]@{
-      Hive      = $hive
+      Hive      = $entry.Hive
       ComKey    = Test-Path -LiteralPath $com
       Dll       = $dll
       DllExists = if ($dll) { Test-Path -LiteralPath $dll } else { $false }
@@ -267,11 +307,174 @@ function New-FusionSessionEndCancelledTrigger {
 # $null and the property read throws "cannot be found on this object". Every caller
 # that needs this value goes through here instead.
 function Get-FusionRegisteredDll {
-  $entries = @(Get-FusionRegistrationState | Where-Object { $_.Hive -eq 'HKLM' })
+  param([hashtable]$Roots)
+  $entries = @(Get-FusionRegistrationState -Roots $Roots | Where-Object { $_.Hive -eq 'HKLM' })
   if ($entries.Count -eq 0) { return $null }
   $dll = $entries[0].Dll
   if ([string]::IsNullOrEmpty($dll)) { return $null }
   return [string]$dll
+}
+
+# The DLL a normal desktop process resolves for our CLSID, and which hive supplied
+# it. Windows COM resolves a per-user class (HKCU\Software\Classes) before the
+# machine class for desktop processes; an AppContainer (the taskbar search box)
+# uses the machine class. So a per-user key that points elsewhere shadows HKLM for
+# every normal application even though the HKLM registration is correct.
+function Get-FusionEffectiveDll {
+  param([hashtable]$Roots)
+  if (-not $Roots) { $Roots = Get-FusionRegistrationRoots }
+  $identity = Get-FusionTsfIdentity
+  $state = @(Get-FusionRegistrationState -Roots $Roots)
+  $hklm = @($state | Where-Object { $_.Hive -eq 'HKLM' })
+  $hkcu = @($state | Where-Object { $_.Hive -eq 'HKCU' })
+  $hklmKey = ($hklm.Count -gt 0 -and $hklm[0].ComKey)
+  $hkcuKey = ($hkcu.Count -gt 0 -and $hkcu[0].ComKey)
+  $hklmDll = if ($hklmKey -and -not [string]::IsNullOrEmpty($hklm[0].Dll)) { [string]$hklm[0].Dll } else { $null }
+  $hkcuDll = if ($hkcuKey -and -not [string]::IsNullOrEmpty($hkcu[0].Dll)) { [string]$hkcu[0].Dll } else { $null }
+  $source = if ($hkcuKey) { 'HKCU' } elseif ($hklmKey) { 'HKLM' } else { 'none' }
+  $effective = if ($hkcuKey) { $hkcuDll } elseif ($hklmKey) { $hklmDll } else { $null }
+  return [pscustomobject]@{
+    Clsid        = $identity.Clsid
+    HklmKey      = $hklmKey
+    HklmDll      = $hklmDll
+    HkcuKey      = $hkcuKey
+    HkcuDll      = $hkcuDll
+    EffectiveDll = $effective
+    Source       = $source
+  }
+}
+
+# A stale per-user COM override: our CLSID has a per-user class whose DLL is not
+# the machine (product) DLL. A per-user class equal to the machine DLL is not
+# stale - it shadows it with the same value and there is nothing to clean up.
+function Test-FusionStaleUserComOverride {
+  param([hashtable]$Roots, $Effective)
+  if (-not $Effective) { $Effective = Get-FusionEffectiveDll -Roots $Roots }
+  if (-not $Effective.HkcuKey) { return $false }
+  return ([string]$Effective.HkcuDll -ne [string]$Effective.HklmDll)
+}
+
+# Removes a stale per-user COM override, after a successful reg.exe export of the
+# whole CLSID key. It never touches HKLM or CTF\TIP, and it deletes nothing unless
+# the backup file exists, is non-empty and contains this CLSID. The caller supplies
+# the backup directory (install.ps1 uses %LOCALAPPDATA%\fusion-installer).
+function Remove-FusionStaleUserComOverride {
+  param(
+    [Parameter(Mandatory = $true)][string]$BackupDir,
+    [hashtable]$Roots
+  )
+  if (-not $Roots) { $Roots = Get-FusionRegistrationRoots }
+  if ($Roots.HkcuClasses -match '^HKLM:') {
+    throw "refusing to remove a per-user COM class from HKLM: $($Roots.HkcuClasses)"
+  }
+  $effective = Get-FusionEffectiveDll -Roots $Roots
+  $result = [pscustomobject]@{
+    Removed    = $false
+    BackupPath = $null
+    RemovedDll = $null
+    ClassesKey = $null
+    Failure    = $null
+    Reason     = ''
+  }
+  if (-not $effective.HkcuKey) {
+    $result.Reason = 'no per-user COM class'
+    return $result
+  }
+  if (-not (Test-FusionStaleUserComOverride -Effective $effective)) {
+    $result.Reason = 'the per-user COM class points at the machine DLL'
+    return $result
+  }
+  $identity = Get-FusionTsfIdentity
+  $classesKey = Join-Path (Join-Path $Roots.HkcuClasses 'CLSID') $identity.Clsid
+  $result.ClassesKey = $classesKey
+  $result.RemovedDll = $effective.HkcuDll
+  $regKey = $classesKey -replace '^([A-Za-z]+):\\', '$1\'
+  $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss-fff')
+  $backup = Join-Path $BackupDir ("fusion-user-com-override-$stamp.reg")
+
+  try {
+    if (-not (Test-Path -LiteralPath $BackupDir)) {
+      New-Item -ItemType Directory -Force $BackupDir | Out-Null
+    }
+    $reg = Join-Path $env:SystemRoot 'System32\reg.exe'
+    if (-not (Test-Path -LiteralPath $reg)) { $reg = 'reg.exe' }
+    $output = & $reg export $regKey $backup /y 2>&1
+    if ($LASTEXITCODE -ne 0) {
+      throw ("reg.exe export failed (exit {0}): {1}" -f $LASTEXITCODE, (@($output) -join ' '))
+    }
+    if (-not (Test-Path -LiteralPath $backup)) { throw 'reg.exe export did not create the backup file' }
+    if ((Get-Item -LiteralPath $backup).Length -eq 0) { throw 'reg.exe export created an empty backup file' }
+    $text = Get-Content -LiteralPath $backup -Raw
+    if ($text -notmatch [regex]::Escape($identity.Clsid)) {
+      throw 'the backup file does not contain this CLSID'
+    }
+  } catch {
+    $result.Failure = "cannot back up $regKey`: $($_.Exception.Message.Trim())"
+    return $result
+  }
+
+  $result.BackupPath = $backup
+  try {
+    Remove-Item -LiteralPath $classesKey -Recurse -Force -ErrorAction Stop
+  } catch {
+    $result.Failure = "the backup is at ${backup}, but $classesKey could not be removed: $($_.Exception.Message.Trim())"
+    return $result
+  }
+  if (Test-Path -LiteralPath $classesKey) {
+    $result.Failure = "the backup is at ${backup}, but $classesKey still exists"
+    return $result
+  }
+  $result.Removed = $true
+  $result.Reason = 'removed a stale per-user COM class'
+  return $result
+}
+
+# The display lines host-diagnostics.ps1 -Status prints for the TIP registration:
+# the machine DLL, the per-user DLL (or none) and the DLL a desktop process
+# resolves. When a stale override exists the warning carries the fix. Read-only.
+function Get-FusionRegistrationStatus {
+  param([hashtable]$Roots)
+  if (-not $Roots) { $Roots = Get-FusionRegistrationRoots }
+  $effective = Get-FusionEffectiveDll -Roots $Roots
+  $stale = Test-FusionStaleUserComOverride -Effective $effective
+  $hklm = if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' }
+  $hkcu = if (-not $effective.HkcuKey) {
+    'none'
+  } elseif ($effective.HkcuDll) {
+    $effective.HkcuDll
+  } else {
+    '(key present, no DLL value)'
+  }
+  $resolved = if ($effective.EffectiveDll) { $effective.EffectiveDll } else { '(none)' }
+  $lines = @(
+    ("TIP registration: HKLM DLL: {0}" -f $hklm),
+    ("                  HKCU DLL: {0}" -f $hkcu),
+    ("                  effective DLL: {0} (from {1})" -f $resolved, $effective.Source)
+  )
+  $warnings = @()
+  if ($stale) {
+    $identity = Get-FusionTsfIdentity
+    $classesKey = Join-Path (Join-Path $Roots.HkcuClasses 'CLSID') $identity.Clsid
+    $regKey = $classesKey -replace '^([A-Za-z]+):\\', '$1\'
+    $warnings = @(
+      ("WARNING: a per-user COM class at {0} points at {1}, not the machine DLL {2}." -f
+        $classesKey, $(if ($effective.HkcuDll) { $effective.HkcuDll } else { '(no DLL value)' }), $hklm),
+      '  Normal desktop applications load the per-user DLL; the taskbar search box (an AppContainer) uses the machine one.',
+      '  Fix: re-run the installer as this user, or run:',
+      ('    reg.exe export "{0}" "%USERPROFILE%\fusion-user-com.reg" /y' -f $regKey),
+      ('    reg.exe delete "{0}" /f' -f $regKey),
+      '  then sign out and back in.'
+    )
+  }
+  return [pscustomobject]@{
+    HklmDll      = $effective.HklmDll
+    HkcuDll      = $effective.HkcuDll
+    EffectiveDll = $effective.EffectiveDll
+    Source       = $effective.Source
+    Stale        = $stale
+    Lines        = $lines
+    Warnings     = $warnings
+  }
 }
 
 # The per-user input state that outlives the machine-wide registration: the HKCU
@@ -280,9 +483,11 @@ function Get-FusionRegisteredDll {
 # tips. After an uninstall that removed only HKLM, the enable flag is what keeps a
 # "ghost" input method visible in the user's input indicator.
 function Get-FusionUserInputState {
-  $clsid = '{8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}'
-  $profile = '{D4A1F6B2-3C58-4E77-8A90-1B5D9C06E4F1}'
-  $tipKey = "HKCU:\SOFTWARE\Microsoft\CTF\TIP\$clsid"
+  param([string]$TipRoot = 'HKCU:\SOFTWARE\Microsoft\CTF\TIP')
+  $identity = Get-FusionTsfIdentity
+  $clsid = $identity.Clsid
+  $profile = $identity.Profile
+  $tipKey = Join-Path $TipRoot $clsid
   $enableKey = "$tipKey\LanguageProfile\0x00000804\$profile"
   $enable = $null
   if (Test-Path -LiteralPath $enableKey) { $enable = (Get-Item -LiteralPath $enableKey).GetValue('Enable') }
@@ -312,11 +517,17 @@ function Get-FusionUserInputState {
 # synthetic key instead of the real registration.
 function Remove-FusionUserInputState {
   param(
-    [string]$Clsid = '{8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}',
-    [string]$Profile = '{D4A1F6B2-3C58-4E77-8A90-1B5D9C06E4F1}'
+    [string]$TipRoot = 'HKCU:\SOFTWARE\Microsoft\CTF\TIP',
+    [string]$Clsid = '',
+    [string]$Profile = ''
   )
+  if (-not $Clsid -or -not $Profile) {
+    $identity = Get-FusionTsfIdentity
+    if (-not $Clsid) { $Clsid = $identity.Clsid }
+    if (-not $Profile) { $Profile = $identity.Profile }
+  }
   $result = [pscustomobject]@{
-    TipKey         = "HKCU:\SOFTWARE\Microsoft\CTF\TIP\$Clsid"
+    TipKey         = Join-Path $TipRoot $Clsid
     TipKeyExisted  = $false
     EnableWas      = $null
     TipKeyRemoved  = $false

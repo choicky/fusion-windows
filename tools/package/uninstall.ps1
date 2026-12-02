@@ -32,7 +32,7 @@ Set-StrictMode -Version 2.0
 
 $taskName = 'FusionHost'
 $trayTaskName = 'FusionTray'
-$clsid = '{8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}'
+$clsid = (Get-FusionTsfIdentity).Clsid
 $installRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Fcitx5 Fusion'
 $currentStep = 'start'
 
@@ -100,6 +100,14 @@ try {
   $currentStep = 'unregister'
   Write-Step 'unregistering the TIP'
   $registered = Get-FusionRegisteredDll
+  # A per-user COM class shadows HKLM for normal desktop processes. Uninstall does
+  # not delete it (the installer does, after a backup); it must not go unreported.
+  $effective = Get-FusionEffectiveDll
+  if (Test-FusionStaleUserComOverride -Effective $effective) {
+    Write-Host ("  WARNING: a per-user COM class points at {0}, not the HKLM registration {1}; normal desktop applications load the per-user DLL. The installer removes it after a backup; this uninstall leaves it." -f
+      $(if ($effective.HkcuDll) { $effective.HkcuDll } else { '(no DLL value)' }),
+      $(if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' })) -ForegroundColor Yellow
+  }
   $ours = ($registered -and $registered.StartsWith($installRoot, [StringComparison]::OrdinalIgnoreCase))
   if ($ours) {
     if (Test-Path -LiteralPath $registered) {

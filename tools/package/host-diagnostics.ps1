@@ -15,13 +15,20 @@
 #   powershell -ExecutionPolicy Bypass -File host-diagnostics.ps1 -Status
 #   powershell -ExecutionPolicy Bypass -File host-diagnostics.ps1 -Enable  [-NoRestart]
 #   powershell -ExecutionPolicy Bypass -File host-diagnostics.ps1 -Disable [-NoRestart]
+#
+# -Status also reports the TIP registration: the machine (HKLM) DLL, the per-user
+# (HKCU) DLL or "none", and the DLL a normal desktop process resolves. A stale
+# per-user class is a warning with the fix; -Status never changes anything.
 
 param(
   [switch]$Enable,
   [switch]$Disable,
   [switch]$Status,
   [switch]$NoRestart,
-  [switch]$Pause
+  [switch]$Pause,
+  # Test-only: point the registration lines at HKCU:\Software\FusionTest\<run-id>.
+  # -Status only reads it; the default is the real HKCU/HKLM registration.
+  [string]$RegistrationRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -91,6 +98,12 @@ function Show-Status {
   $value = Get-Setting
   Write-Host ("{0} (user) = {1}" -f $variable, $(if ($value) { "'$value'" } else { '(not set: the product default, off)' }))
   Write-Host ("log directory: {0}{1}" -f $logDir, $(if (Test-Path -LiteralPath $logDir) { '' } else { ' (does not exist)' }))
+  # Read-only: which DLL the machine class and the per-user class name, and which
+  # one a normal desktop process actually loads.
+  $roots = if ($RegistrationRoot) { Get-FusionRegistrationRoots -Base $RegistrationRoot } else { $null }
+  $registration = Get-FusionRegistrationStatus -Roots $roots
+  foreach ($line in $registration.Lines) { Write-Host $line }
+  foreach ($line in $registration.Warnings) { Write-Host $line -ForegroundColor Yellow }
   $hosts = @(Get-VerifiedHosts)
   if ($hosts.Count -eq 0) {
     Write-Host 'running Host:  (none)'
