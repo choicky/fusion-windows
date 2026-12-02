@@ -35,6 +35,7 @@
 #include "fusion/ipc_protocol.hpp"
 #include "host/host_diag.hpp"
 #include "host/host_server.hpp"
+#include "host/package_paths.hpp"
 #include "ipc/pipe_security.hpp"
 
 #ifndef NOMINMAX
@@ -299,6 +300,31 @@ int run_host(const std::vector<std::wstring> &arguments) {
     std::fprintf(stderr, "[FusionHost] WARNING: %s (no persistence, no user dictionary)\n",
                  fusion::kFcitxUserDataDisabledAnnouncement);
     fusion::host::diag::event("fcitx_user_path", "enabled=0");
+  }
+
+  // R58: libime's compile-time model directory is the builder's, so the packaged
+  // model is never found on another machine unless the Host points libime at its
+  // own package. Resolve that first, fail visibly when it is missing, and only
+  // then construct the backend (which loads the pinyin addon).
+  fusion::host::PackagePaths package_paths;
+  std::string language_model_error;
+  const bool language_model_ready =
+      fusion::host::configure_language_model_environment(&package_paths, &language_model_error);
+  {
+    const std::string details = "lang=zh_CN loaded=" +
+                                std::string(language_model_ready ? "1" : "0") + " path=" +
+                                package_paths.language_model_file.string();
+    std::fprintf(stderr, "[FusionHost] LANGUAGE_MODEL %s%s\n", details.c_str(),
+                 language_model_ready ? "" : (" error=" + language_model_error).c_str());
+    const std::string event_details =
+        language_model_ready ? details : details + " error=" + language_model_error;
+    fusion::host::diag::event("LANGUAGE_MODEL", event_details.c_str());
+  }
+  if (!language_model_ready) {
+    std::fprintf(stderr,
+                 "[FusionHost] refusing to start without the packaged language model: %s\n",
+                 language_model_error.c_str());
+    return 1;
   }
 
   std::unique_ptr<fusion::Backend> backend;
