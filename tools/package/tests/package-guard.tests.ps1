@@ -10,12 +10,21 @@ Set-StrictMode -Version 2.0
 
 $root = Join-Path $env:TEMP ("fusion-r58-guard-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $planted = 'C:\Users\builder\worktmp\fusion-r58\native'
+$nonAscii = 'C:\Users\构建者\worktmp\native'
 $script:Failures = 0
 
 function Assert-True {
   param([bool]$Condition, [string]$Message)
   if ($Condition) { Write-Host "PASS  $Message" }
   else { Write-Host "FAIL  $Message" -ForegroundColor Red; $script:Failures++ }
+}
+
+function New-AllowedEntry {
+  param([string]$File, [string]$Path, [string]$Encoding, [int]$Count)
+  return [pscustomobject]@{
+    File = $File; Path = $Path; Encoding = $Encoding; Count = $Count
+    Reason = 'test: a compile-time string that is never used to locate data at run time'
+  }
 }
 
 try {
@@ -27,34 +36,70 @@ try {
   Assert-True ($result.Ok) 'clean package passes'
   Assert-True ($result.Scanned -eq 1) 'clean package scanned its file'
   Assert-True ($result.Unexpected.Count -eq 0) 'clean package has no unexpected hit'
+  Assert-True ($result.Stale.Count -eq 0) 'clean package has no stale entry'
 
-  # --- a planted ASCII path fails, and names the file ---------------------
+  # --- a planted ASCII path fails, and names the file, encoding and count --
   $dirty = Join-Path $root 'dirty'
   New-Item -ItemType Directory -Force (Join-Path $dirty 'bin') | Out-Null
   Set-Content -LiteralPath (Join-Path $dirty 'bin\host.txt') -Value ("prefix " + $planted + "/runtime-release/lib/libime") -Encoding Ascii
   $result = Test-FusionPackageBuildPaths -PackageRoot $dirty -ForbiddenPaths @($planted)
   Assert-True (-not $result.Ok) 'planted ASCII path fails the package'
-  Assert-True ($result.Unexpected.Count -ge 1) 'planted ASCII path is reported'
-  Assert-True (@($result.Unexpected | Where-Object { $_.File -eq 'bin/host.txt' }).Count -ge 1) 'planted ASCII path names its file'
-  Assert-True (@($result.Unexpected | Where-Object { $_.Encoding -eq 'ascii/utf-8' }).Count -ge 1) 'planted ASCII path is reported as ASCII'
+  $hit = @($result.Unexpected | Where-Object { $_.File -eq 'bin/host.txt' -and $_.Encoding -eq 'ascii/utf-8' })
+  Assert-True ($hit.Count -eq 1) 'planted ASCII path is reported as ASCII'
+  Assert-True ($hit.Count -eq 1 -and $hit[0].Count -eq 1) 'planted ASCII path reports one occurrence'
+
+  # --- the same path twice is one hit with count two ----------------------
+  $twice = Join-Path $root 'twice'
+  New-Item -ItemType Directory -Force (Join-Path $twice 'bin') | Out-Null
+  Set-Content -LiteralPath (Join-Path $twice 'bin\host.txt') -Value ("$planted $planted") -Encoding Ascii
+  $result = Test-FusionPackageBuildPaths -PackageRoot $twice -ForbiddenPaths @($planted)
+  $hit = @($result.Unexpected | Where-Object { $_.Encoding -eq 'ascii/utf-8' })
+  Assert-True ($hit.Count -eq 1 -and $hit[0].Count -eq 2) 'two occurrences are one hit with count two'
 
   # --- the same path in UTF-16LE is found too -----------------------------
   $wide = Join-Path $root 'wide'
   New-Item -ItemType Directory -Force (Join-Path $wide 'bin') | Out-Null
   Set-Content -LiteralPath (Join-Path $wide 'bin\host.bin') -Value $planted -Encoding Unicode
   $result = Test-FusionPackageBuildPaths -PackageRoot $wide -ForbiddenPaths @($planted)
-  Assert-True (-not $result.Ok) 'planted UTF-16LE path fails the package'
-  Assert-True (@($result.Unexpected | Where-Object { $_.Encoding -eq 'utf-16le' }).Count -ge 1) 'planted UTF-16LE path is reported as UTF-16LE'
+  $hit = @($result.Unexpected | Where-Object { $_.Encoding -eq 'utf-16le' })
+  Assert-True ($hit.Count -eq 1 -and $hit[0].Count -eq 1) 'planted UTF-16LE path is reported as UTF-16LE'
 
-  # --- an allowed hit is explicit, and still printed ----------------------
-  $allowed = @([pscustomobject]@{
-      File = 'bin/host.txt'; Path = $planted; Encoding = 'any'
-      Reason = 'test: a third-party compile-time string that is never used at run time'
-    })
+  # --- a non-ASCII build root: UTF-8 bytes and UTF-16LE -------------------
+  $utf8dir = Join-Path $root 'utf8'
+  New-Item -ItemType Directory -Force (Join-Path $utf8dir 'bin') | Out-Null
+  Set-Content -LiteralPath (Join-Path $utf8dir 'bin\host.txt') -Value ("prefix " + $nonAscii) -Encoding UTF8
+  $result = Test-FusionPackageBuildPaths -PackageRoot $utf8dir -ForbiddenPaths @($nonAscii)
+  $hit = @($result.Unexpected | Where-Object { $_.Encoding -eq 'utf-8' })
+  Assert-True ($hit.Count -eq 1 -and $hit[0].Count -eq 1) 'a non-ASCII root planted as UTF-8 is found as UTF-8'
+  Assert-True (@($result.Unexpected | Where-Object { $_.Encoding -eq 'ascii/utf-8' }).Count -eq 0) 'the non-ASCII root is not reported as a byte match'
+
+  $wideNonAscii = Join-Path $root 'wide-non-ascii'
+  New-Item -ItemType Directory -Force (Join-Path $wideNonAscii 'bin') | Out-Null
+  Set-Content -LiteralPath (Join-Path $wideNonAscii 'bin\host.bin') -Value $nonAscii -Encoding Unicode
+  $result = Test-FusionPackageBuildPaths -PackageRoot $wideNonAscii -ForbiddenPaths @($nonAscii)
+  $hit = @($result.Unexpected | Where-Object { $_.Encoding -eq 'utf-16le' })
+  Assert-True ($hit.Count -eq 1 -and $hit[0].Count -eq 1) 'a non-ASCII root planted as UTF-16LE is found as UTF-16LE'
+
+  # --- an exact allowed hit passes; a wider one does not ------------------
+  $allowed = @(New-AllowedEntry -File 'bin/host.txt' -Path $planted -Encoding 'ascii/utf-8' -Count 1)
   $result = Test-FusionPackageBuildPaths -PackageRoot $dirty -ForbiddenPaths @($planted) -AllowedHits $allowed
-  Assert-True ($result.Ok) 'an explicitly allowed hit passes'
-  Assert-True ($result.Allowed.Count -ge 1) 'the allowed hit is reported'
+  Assert-True ($result.Ok) 'an exact allowed hit passes'
+  Assert-True ($result.Allowed.Count -eq 1 -and $result.Allowed[0].Count -eq 1) 'the allowed hit is reported with its count'
   Assert-True ($result.Unexpected.Count -eq 0) 'an allowed hit is not unexpected'
+  Assert-True ($result.Stale.Count -eq 0) 'a used entry is not stale'
+
+  $overCount = @(New-AllowedEntry -File 'bin/host.txt' -Path $planted -Encoding 'ascii/utf-8' -Count 2)
+  $result = Test-FusionPackageBuildPaths -PackageRoot $dirty -ForbiddenPaths @($planted) -AllowedHits $overCount
+  Assert-True (-not $result.Ok) 'an allowed entry with the wrong count fails'
+  Assert-True ($result.Unexpected.Count -eq 1 -and $result.Stale.Count -eq 1) 'the wrong count is unexpected and the entry is stale'
+
+  $wrongEncoding = @(New-AllowedEntry -File 'bin/host.txt' -Path $planted -Encoding 'utf-16le' -Count 1)
+  $result = Test-FusionPackageBuildPaths -PackageRoot $dirty -ForbiddenPaths @($planted) -AllowedHits $wrongEncoding
+  Assert-True (-not $result.Ok) 'an allowed entry for another encoding fails'
+
+  $stale = @(New-AllowedEntry -File 'bin/readme.txt' -Path $planted -Encoding 'ascii/utf-8' -Count 1)
+  $result = Test-FusionPackageBuildPaths -PackageRoot $clean -ForbiddenPaths @($planted) -AllowedHits $stale
+  Assert-True (-not $result.Ok -and $result.Stale.Count -eq 1) 'an unused entry is stale and fails the scan'
 } finally {
   if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 }
