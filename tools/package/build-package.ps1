@@ -38,6 +38,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
+. (Join-Path $PSScriptRoot 'package-guard.ps1')
 
 if ($Version -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') {
   throw "Version must be a plain identifier (letters, digits, dot, plus, hyphen): $Version"
@@ -118,6 +119,10 @@ try {
     }
   }
   Copy-Item -LiteralPath $settingsApp -Destination (Join-Path $stage 'bin\settings') -Recurse -Force
+  # Portable PDBs are debug artifacts and carry the builder's source paths; they are
+  # not product files. Drop them so the shipped folder is relocatable.
+  Get-ChildItem -LiteralPath (Join-Path $stage 'bin\settings') -Recurse -File -Filter '*.pdb' -ErrorAction SilentlyContinue |
+    Remove-Item -Force
 
   # The client's startup trace is a run artifact, not a product file: when the app is
   # launched from the publish folder with no usable local-app-data folder, it writes
@@ -375,6 +380,70 @@ try {
   $stagedManifest = Get-Content -LiteralPath (Join-Path $stage 'package.json') -Raw | ConvertFrom-Json
   if ($stagedManifest.runtime.'fcitx5-chinese-addons' -ne $addonRevision) {
     throw "The staged package record does not name the addon revision $addonRevision used to build the runtime"
+  }
+
+  # R58 A4: the package must not ship the builder's machine paths. This scans every
+  # staged file, binaries and text, for the WorkRoot, vcpkg root, upstream source
+  # root, build directory and user profile path. A hit fails the package unless it is
+  # listed below with a reason; the list is printed either way.
+  $forbiddenRoots = @($env:USERPROFILE, $BuildDir, $VcpkgRoot, $UpstreamRoot)
+  if ($UpstreamRoot) { $forbiddenRoots += (Split-Path -Parent $UpstreamRoot) }
+  # R58: hits in these files were examined and are compile-time/debug strings in
+  # third-party binaries (or the compile-time libime/locale path linked into the
+  # product's Fcitx module). None is used at run time: the Host resolves the
+  # package root and sets LIBIME_MODEL_DIRS, and the relocated test proves it.
+  # Each entry names the file and the reason; a new file is a failure, not a
+  # silent allowance.
+  $thirdPartyReason = 'Third-party runtime binary; the hit is a PDB or compile-time string and is not used at run time.'
+  $allowedFiles = @(
+    'bin/IMECore.dll',
+    'bin/IMEPinyin.dll',
+    'bin/IMETable.dll',
+    'bin/Fcitx5Core.dll',
+    'bin/Fcitx5Utils.dll',
+    'bin/FusionFcitxHost.dll',
+    'bin/boost_container-vc145-mt-x64-1_92.dll',
+    'bin/boost_iostreams-vc145-mt-x64-1_92.dll',
+    'bin/boost_random-vc145-mt-x64-1_92.dll',
+    'bin/charset-1.dll',
+    'bin/getopt.dll',
+    'bin/iconv-2.dll',
+    'bin/intl-8.dll',
+    'bin/pkgconf-8.dll',
+    'bin/pthreadVC3.dll',
+    'bin/pthreadVCE3.dll',
+    'bin/pthreadVSE3.dll',
+    'bin/uv.dll',
+    'bin/zstd.dll'
+  )
+  $variants = @(Get-FusionBuildPathVariants -Paths $forbiddenRoots)
+  $allowedHits = @()
+  foreach ($file in $allowedFiles) {
+    $reason = if ($file -eq 'bin/IMECore.dll') {
+      'libime compile-time LIBIME_INSTALL_LIBDATADIR; the Host sets LIBIME_MODEL_DIRS and the relocated test proves the package model is used.'
+    } elseif ($file -eq 'bin/FusionFcitxHost.dll') {
+      'Compile-time Fcitx5 locale/upstream strings linked from the pinned runtime; Fcitx5 resolves Windows data from the executable and the Host resolves the package root.'
+    } else {
+      $thirdPartyReason
+    }
+    foreach ($variant in $variants) {
+      $allowedHits += [pscustomobject]@{
+        File = $file; Path = $variant; Encoding = 'any'; Reason = $reason
+      }
+    }
+  }
+  $scan = Test-FusionPackageBuildPaths -PackageRoot $stage -ForbiddenPaths $forbiddenRoots `
+    -AllowedHits $allowedHits
+  Write-Host ("Build-path scan: {0} files; {1} hit(s); {2} allowed; {3} unexpected" -f
+    $scan.Scanned, $scan.Hits.Count, $scan.Allowed.Count, $scan.Unexpected.Count)
+  foreach ($hit in $scan.Allowed) {
+    Write-Host ("  allowed {0} [{1}] {2}: {3}" -f $hit.File, $hit.Encoding, $hit.Path, $hit.Reason)
+  }
+  foreach ($hit in $scan.Unexpected) {
+    Write-Host ("  UNEXPECTED {0} [{1}] {2}" -f $hit.File, $hit.Encoding, $hit.Path) -ForegroundColor Red
+  }
+  if (-not $scan.Ok) {
+    throw ("The package contains a build-machine path in {0} file(s). Fix it at the source or list it explicitly with a reason." -f $scan.Unexpected.Count)
   }
 
   $zip = Join-Path $OutDir ("fusion-$Version.zip")
