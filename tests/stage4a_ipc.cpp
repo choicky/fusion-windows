@@ -3278,10 +3278,12 @@ void test_relocated() {
   }
   const std::wstring device_path = std::wstring(pipe_device_path_prefix) + isolated;
 
-  // Select Shuangpin through the settings protocol. The package's owner profile is
+  // Choose Shuangpin through the settings protocol. The package's owner profile is
   // Shuangpin, but FUSION_FCITX_SKIP_USER_PATH=1 has no profile, so the Host's
-  // first-run group is Pinyin; this is the one public way to choose the default
-  // scheme without writing a user profile.
+  // first-run group is Pinyin. The list API makes the first enabled method the one
+  // in use, which is the public in-memory way to choose a scheme without writing a
+  // profile; the single-select API leaves the marked off slot untouched when its
+  // name already matches, so it cannot switch this group.
   PipeClient settings_client(device_path);
   std::uint64_t incarnation = 0;
   SettingsStatus handshake = SettingsStatus::Error;
@@ -3289,24 +3291,20 @@ void test_relocated() {
                                   incarnation, handshake) &&
               handshake == SettingsStatus::Ok,
           "relocated settings handshake");
-  std::vector<std::uint8_t> select_payload;
-  detail::write_string(select_payload, "shuangpin");
-  auto select_reply = settings_request(settings_client, MessageType::SettingsSelectInputMethodRequest,
-                                       select_payload, incarnation);
-  require(select_reply.has_value(), "relocated select request returned a reply");
-  detail::Reader select_reader{select_reply->payload.data(), select_reply->payload.size()};
-  auto select_status = deserialize_settings_status(select_reader);
-  SettingsSelection selection;
-  // The selection reply names the group's fallback in some group shapes; the
-  // active method is what the engine composes with, and the two words below are
-  // the proof of that. Only the acceptance of the switch is asserted here.
-  require(select_status && select_status->status == SettingsStatus::Ok &&
-              settings_detail::read_selection(select_reader, selection) &&
-              select_reader.at_end(),
-          "relocated settings accepted the Shuangpin switch");
-  require(std::find(selection.available.begin(), selection.available.end(), "shuangpin") !=
-              selection.available.end(),
-          "relocated Shuangpin is available");
+  std::vector<std::uint8_t> list_payload =
+      serialize_settings_set_im_list_request({"shuangpin", "pinyin"});
+  require(!list_payload.empty(), "relocated list request serializes");
+  auto list_reply = settings_request(settings_client, MessageType::SettingsSetImListRequest,
+                                     list_payload, incarnation);
+  require(list_reply.has_value(), "relocated list request returned a reply");
+  detail::Reader list_reader{list_reply->payload.data(), list_reply->payload.size()};
+  auto list_status = deserialize_settings_status(list_reader);
+  ImList applied;
+  require(list_status && list_status->status == SettingsStatus::Ok &&
+              settings_detail::read_im_list(list_reader, applied) && list_reader.at_end(),
+          "relocated settings accepted the Shuangpin list");
+  require(!applied.enabled.empty() && applied.enabled.front() == "shuangpin",
+          "relocated Shuangpin is first in the enabled list");
 
   auto backend = make_ipc_backend(device_path, std::chrono::milliseconds(2000));
   require(backend != nullptr && backend->healthy(), "relocated semantic link");
@@ -3358,14 +3356,14 @@ void test_relocated() {
 
   type("le");
   const std::string le = first_candidate();
+  std::cout << "relocated le first candidate: " << le << "\n";
   require(le == "\u4E86", "relocated le first candidate is 了");
-  std::cout << "PASS relocated le first candidate: " << le << "\n";
   require(commit_first() == le, "relocated le commit is the first candidate");
 
   type("djui");
   const std::string djui = first_candidate();
+  std::cout << "relocated djui first candidate: " << djui << "\n";
   require(djui == "\u4F46\u662F", "relocated djui first candidate is 但是");
-  std::cout << "PASS relocated djui first candidate: " << djui << "\n";
   require(commit_first() == djui, "relocated djui commit is the first candidate");
 
   controller.destroy();

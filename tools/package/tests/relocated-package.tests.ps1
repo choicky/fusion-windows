@@ -96,12 +96,40 @@ try {
     throw "the Host wrote no LANGUAGE_MODEL line (log: $logPath)"
   }
 
+  # The LANGUAGE_MODEL line is written before the backend is constructed, so the
+  # pipe server is not listening yet. Wait for an instance to accept a connection
+  # before running the client; the probe is closed at once and stage4a makes its
+  # own connection.
+  $pipeDeadline = (Get-Date).AddSeconds(60)
+  $pipeReady = $false
+  while ((Get-Date) -lt $pipeDeadline) {
+    $probe = New-Object System.IO.Pipes.NamedPipeClientStream('.', $pipeName, [System.IO.Pipes.PipeDirection]::InOut)
+    try {
+      $probe.Connect(250)
+      $pipeReady = $true
+      break
+    } catch {
+      Start-Sleep -Milliseconds 100
+    } finally {
+      $probe.Dispose()
+    }
+  }
+  if (-not $pipeReady) {
+    throw "the Host pipe did not accept a connection within 60 seconds"
+  }
+
   $oldPipe = $env:FUSION_STAGE4A_INTEGRATION_PIPE
+  # Windows PowerShell 5.1 turns a native program's stderr into a terminating error
+  # while ErrorActionPreference is Stop; the exit code and the captured text are the
+  # contract here, so relax it around the driver call only.
+  $previousPreference = $ErrorActionPreference
   try {
+    $ErrorActionPreference = 'Continue'
     $env:FUSION_STAGE4A_INTEGRATION_PIPE = $pipeName
     $stage4aOutput = & $Stage4a relocated 2>&1
     $stage4aCode = $LASTEXITCODE
   } finally {
+    $ErrorActionPreference = $previousPreference
     $env:FUSION_STAGE4A_INTEGRATION_PIPE = $oldPipe
   }
   $stage4aText = ($stage4aOutput | Out-String)
