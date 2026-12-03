@@ -100,6 +100,33 @@ try {
   $stale = @(New-AllowedEntry -File 'bin/readme.txt' -Path $planted -Encoding 'ascii/utf-8' -Count 1)
   $result = Test-FusionPackageBuildPaths -PackageRoot $clean -ForbiddenPaths @($planted) -AllowedHits $stale
   Assert-True (-not $result.Ok -and $result.Stale.Count -eq 1) 'an unused entry is stale and fails the scan'
+
+  # --- C2: allowances derive from the roots this build actually uses ------
+  $spec = @(
+    [pscustomobject]@{ File = 'bin/host.txt'; Root = 'profile'; Slash = $false; Count = 1; Reason = 'test profile row' }
+    [pscustomobject]@{ File = 'bin/host.txt'; Root = 'work'; Slash = $false; Count = 1; Reason = 'test work row' }
+  )
+  $outsideProfile = @{
+    profile = 'C:\Users\builder'; profileSlash = 'C:/Users/builder'
+    work = 'D:\fusion-native'; workSlash = 'D:/fusion-native'
+  }
+  $entries = @(New-FusionBuildPathAllowances -Spec $spec -Paths $outsideProfile -IncludeProfile $false)
+  Assert-True ($entries.Count -eq 1 -and $entries[0].Path -eq 'D:\fusion-native') 'a WorkRoot outside the profile contributes no profile entry'
+  $entries = @(New-FusionBuildPathAllowances -Spec $spec -Paths $outsideProfile -IncludeProfile $true)
+  Assert-True ($entries.Count -eq 2) 'the profile entry is kept when the profile is in use'
+
+  # --- C2: an allowed non-ASCII root selects the utf-8 encoding -----------
+  $nonAsciiStage = Join-Path $root 'non-ascii-allowed'
+  New-Item -ItemType Directory -Force (Join-Path $nonAsciiStage 'bin') | Out-Null
+  Set-Content -LiteralPath (Join-Path $nonAsciiStage 'bin\host.txt') -Value ("prefix " + $nonAscii) -Encoding UTF8
+  $nonAsciiPaths = @{ work = $nonAscii; workSlash = ($nonAscii.Replace([char]92, [char]47)) }
+  $nonAsciiSpec = @(
+    [pscustomobject]@{ File = 'bin/host.txt'; Root = 'work'; Slash = $false; Count = 1; Reason = 'test non-ASCII row' }
+  )
+  $nonAsciiEntries = @(New-FusionBuildPathAllowances -Spec $nonAsciiSpec -Paths $nonAsciiPaths -IncludeProfile $false)
+  Assert-True ($nonAsciiEntries.Count -eq 1 -and $nonAsciiEntries[0].Encoding -eq 'utf-8') 'a non-ASCII root selects the utf-8 encoding'
+  $result = Test-FusionPackageBuildPaths -PackageRoot $nonAsciiStage -ForbiddenPaths @($nonAscii) -AllowedHits $nonAsciiEntries
+  Assert-True ($result.Ok -and $result.Unexpected.Count -eq 0) 'an allowed non-ASCII hit passes with its derived entry'
 } finally {
   if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 }

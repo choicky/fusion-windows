@@ -3327,6 +3327,49 @@ void test_relocated() {
       }
     }
   };
+  const auto page_texts = [&]() {
+    std::vector<std::string> texts;
+    if (const auto page = controller.displayed_page()) {
+      for (const auto &entry : page->entries) {
+        if (!entry.placeholder && !entry.text.empty())
+          texts.push_back(entry.text);
+      }
+    }
+    return texts;
+  };
+  const auto text_has_latin_letter = [](const std::string &text) {
+    for (const unsigned char c : text) {
+      if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+        return true;
+    }
+    return false;
+  };
+  const auto page_has = [&](const std::string &needle) {
+    for (const auto &text : page_texts()) {
+      if (text.find(needle) != std::string::npos)
+        return true;
+    }
+    return false;
+  };
+  const auto page_has_latin_letter = [&]() {
+    for (const auto &text : page_texts()) {
+      if (text_has_latin_letter(text))
+        return true;
+    }
+    return false;
+  };
+  const auto clear_context = [&]() {
+    auto escape = controller.begin_key(translate_key(0xFF1B, false, false, false), true);
+    for (const auto &work : escape.frontend) {
+      if (work.operation.type == BackendOperation::Type::SetPreedit) {
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+      } else if (work.operation.type == BackendOperation::Type::CommitText) {
+        auto ticket = controller.open_effect(work.key);
+        if (ticket)
+          controller.settle_effect(*ticket, EditResult::AppliedReadback);
+      }
+    }
+  };
   const auto first_candidate = [&]() {
     const auto page = controller.displayed_page();
     if (!page)
@@ -3364,6 +3407,9 @@ void test_relocated() {
   const std::string djui = first_candidate();
   std::cout << "relocated djui first candidate: " << djui << "\n";
   require(djui == "\u4F46\u662F", "relocated djui first candidate is 但是");
+  // R59: a lowercase two-letter English segment inside a longer input never
+  // forms a fused candidate, curated or not.
+  require(!page_has_latin_letter(), "R59 no fused candidate for djui");
   require(commit_first() == djui, "relocated djui commit is the first candidate");
 
   // A half-width punctuation candidate carries the engine's comment for the
@@ -3388,6 +3434,43 @@ void test_relocated() {
   }
   std::cout << "relocated punctuation first: " << punctuation_first << "\n";
   std::cout << "relocated punctuation comment: " << punctuation_comment << "\n";
+
+
+  // R59 admission and inventory cases through the packaged Host.
+  for (const char *raw : {"fhdiij", "dsuivh", "pjjtfhxd", "viuiijqr", "fzihhk"}) {
+    type(raw);
+    const std::string message =
+        std::string("R59 no fused candidate for ") + raw;
+    require(!page_has_latin_letter(), message.c_str());
+    clear_context();
+  }
+  // Uppercase is authoritative: UI typed uppercase leads.
+  type("dsUIvh");
+  require(page_has("UI"), "R59 uppercase UI in dsUIvh offers a fused candidate");
+  clear_context();
+  // Whole-raw English words: offered, first when the raw is not pinyin.
+  type("mac");
+  require(page_has("Mac"), "R59 mac offers Mac");
+  clear_context();
+  type("fob");
+  require(page_has("FOB"), "R59 fob offers FOB");
+  clear_context();
+  type("etf");
+  require(page_has("ETF"), "R59 curated finance acronym ETF is offered");
+  clear_context();
+  // A lowercase four-letter lexicon word behind the Chinese head.
+  type("woxdmliphone");
+  require(page_has("iPhone"), "R59 woxdmliphone keeps iPhone on the first page");
+  clear_context();
+  // A general English word outside the narrowed inventory is not offered.
+  type("interesting");
+  require(!page_has_latin_letter(),
+          "R59 interesting offers no English candidate");
+  clear_context();
+  // A kept system phrase from the cn_en table.
+  type("txu");
+  require(page_has("T\u6064"), "R59 system phrase T恤 is offered");
+  clear_context();
 
   controller.destroy();
   std::cout << "PASS relocated package language model ranking\n";
