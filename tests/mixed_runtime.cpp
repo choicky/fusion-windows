@@ -127,13 +127,15 @@ std::string commit_first_screen(Driver &driver, const std::string &expected) {
 // 1. A Latin word is an English candidate of the mixed pipeline and commits as itself.
 void section_english_candidate() {
   Driver driver;
-  driver.type("hello");
-  print_candidates("hello", driver);
-  const auto index = driver.index_of("hello");
-  require(index >= 0, "the English lexicon did not supply a candidate for \"hello\"");
+  // R59: the inventory keeps English that Chinese users mix in; GitHub is curated
+  // and in it.
+  driver.type("github");
+  print_candidates("github", driver);
+  const auto index = driver.index_of("GitHub");
+  require(index >= 0, "the English lexicon did not supply a candidate for \"github\"");
   const auto committed = driver.committed(driver.select(index));
-  std::printf("[hello] committed [%s]\n", committed.c_str());
-  require(committed == "hello", "the English candidate did not commit its own text");
+  std::printf("[github] committed [%s]\n", committed.c_str());
+  require(committed == "GitHub", "the English candidate did not commit its own text");
 }
 
 // 2. A Chinese syllable is unchanged: the Chinese candidate still comes first and commits.
