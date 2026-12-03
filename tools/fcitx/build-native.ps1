@@ -93,7 +93,7 @@ $taskCore=Get-PinnedSource 'fcitx5' 'https://github.com/fcitx/fcitx5.git' 'a7f25
 # fork is not sharing a commit, and this literal moves Windows only.
 # The Fcitx core and LibIME stay at their official pins above: the fork is based on the same
 # core, and neither is moved for this.
-$taskChinese=Get-PinnedSource 'fcitx5-chinese-addons' 'https://github.com/choicky/fcitx5-chinese-addons.git' 'd2e3b6f38a256ab2bb290eacd0b7a54579fccaf9' $taskSourceRoot
+$taskChinese=Get-PinnedSource 'fcitx5-chinese-addons' 'https://github.com/choicky/fcitx5-chinese-addons.git' '7afbfd8fe0707414c9edea5857a13b245515b172' $taskSourceRoot
 $taskLibime=Get-PinnedSource 'libime' 'https://github.com/fcitx/libime.git' '171edcf137001e8eb8274f53ec010058cda70b09' $taskSourceRoot
 Invoke-Native 'git' @('-C',$taskLibime,'submodule','update','--init','--depth','1')
 $taskLibimeDiff=& git -C $taskLibime status --porcelain
@@ -190,6 +190,11 @@ Copy-Item (Join-Path $taskChineseBuild 'chinese\im\pinyin\pinyin.conf') (Join-Pa
 Copy-Item (Join-Path $taskChineseBuild 'chinese\im\pinyin\shuangpin.conf') (Join-Path $taskData 'inputmethod\shuangpin.conf') -Force
 Copy-Item (Join-Path $taskChineseBuild 'chinese\modules\pinyinhelper\pinyinhelper.conf') (Join-Path $taskData 'addon') -Force
 Copy-Item (Join-Path $taskChineseBuild 'chinese\modules\punctuation\punctuation.conf') (Join-Path $taskData 'addon') -Force
+# The mixed-input data resources are addon files, not covered by the target list
+# above; copy them from the pinned source so the packaged Host reads the same
+# bytes the configure-time SHA-256 gates verified.
+Copy-Item (Join-Path $taskChinese 'im\pinyin\english_lexicon.tsv') (Join-Path $taskData 'pinyin') -Force
+Copy-Item (Join-Path $taskChinese 'im\pinyin\cn_en_phrases.tsv') (Join-Path $taskData 'pinyin') -Force
 Copy-Item (Join-Path $taskChinese 'im\pinyin\symbols') (Join-Path $taskData 'pinyin') -Force
 # The mixed Chinese/English engine reads its production lexicon from the Fcitx data root
 # (pinyin/english_lexicon.tsv), and the MoQi filter reads pinyinhelper/moqima_gb18030.txt.
