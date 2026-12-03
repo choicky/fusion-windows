@@ -154,3 +154,45 @@ function Test-FusionPackageBuildPaths {
     Stale      = $stale
   }
 }
+
+# Expands an allowlist specification into exact entries for the roots that
+# this build actually uses.
+#
+# Inputs:  Spec    rows with File, Root ('profile'|'work'|'upstream'|'vcpkg'),
+#                  Slash (forward-slash spelling), Count and Reason;
+#          Paths   hashtable with each root under its key and its Slash key
+#                  (for example 'work' and 'workSlash');
+#          IncludeProfile  false when the build root is outside the user
+#                  profile, so no occurrence of the profile string is
+#                  expected (or allowed).
+# Output:  the exact allowlist entries, with Encoding 'utf-8' for a root that
+#          is not ASCII and 'ascii/utf-8' otherwise. Rows whose root path is
+#          empty are skipped.
+# Failure: throws when a row names an unknown root kind.
+function New-FusionBuildPathAllowances {
+  param(
+    [Parameter(Mandatory = $true)][object[]]$Spec,
+    [Parameter(Mandatory = $true)][hashtable]$Paths,
+    [bool]$IncludeProfile = $true
+  )
+  $entries = @()
+  foreach ($row in @($Spec)) {
+    if ($row.Root -notin @('profile', 'work', 'upstream', 'vcpkg')) {
+      throw "Unknown allowance root kind: $($row.Root)"
+    }
+    if ($row.Root -eq 'profile' -and -not $IncludeProfile) {
+      continue
+    }
+    $key = if ($row.Slash) { $row.Root + 'Slash' } else { $row.Root }
+    $path = $Paths[$key]
+    if ([string]::IsNullOrWhiteSpace($path)) {
+      continue
+    }
+    $encoding = if ($path -match '[^\x00-\x7F]') { 'utf-8' } else { 'ascii/utf-8' }
+    $entries += [pscustomobject]@{
+      File = $row.File; Path = $path; Encoding = $encoding
+      Count = [int]$row.Count; Reason = $row.Reason
+    }
+  }
+  return $entries
+}

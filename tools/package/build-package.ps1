@@ -396,81 +396,74 @@ try {
   $upstreamSlash = $UpstreamRoot.Replace([char]92, [char]47)
   $forbiddenRoots = @($profilePath, $BuildDir, $VcpkgRoot, $UpstreamRoot, $workRoot)
 
-  # The readers behind each allowed string, with the round-2 citations.
+  # The readers behind each allowed string, with the source citations.
   $reasonLogFile = 'FCITX_LOG/FCITX_ASSERT (fcitx-utils/log.h, macros.h) and kenlm UTIL_THROW (kenlm/util/exception.hh) embed __FILE__ in log and exception text; no code reads it to locate data.'
   $reasonLibimeModel = 'LIBIME_INSTALL_LIBDATADIR (libime/CMakeLists.txt); DefaultLanguageModelResolver::languageModelFileNameForLanguage (src/libime/core/languagemodel.cpp) reads it only when LIBIME_MODEL_DIRS is unset, and the Host sets that to lib/libime (src/host/package_paths.cpp).'
   $reasonLegacyPaths = 'FCITX_INSTALL_* table of the legacy StandardPath::fcitxPath (fcitx-utils/standardpath.cpp); only IconTheme and the deprecated ini parser read it, neither on the headless Host path: no UI addon is enabled and Fusion renders its own text.'
   $reasonLibimeDicts = 'LIBIME_INSTALL_PKGDATADIR fallbacks for data/libime/sc.dict and extb.dict (im/pinyin/pinyin.cpp, PinyinEngine); used only when the package data is missing, and the package ships both files.'
   $reasonPdbPath = 'CodeView (RSDS) record of a vcpkg-built runtime DLL: the PDB path of the build tree, debug metadata, never read to locate data.'
   $reasonIntl = 'gettext libintl compile-time default locale and library directories; every domain the product uses is bound with bindtextdomain (fcitx-utils/i18n.cpp), which overrides the defaults.'
-  $allowedHits = @(
-    [pscustomobject]@{ File = 'bin/IMECore.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 18; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/IMECore.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 18; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/IMECore.dll'; Path = $UpstreamRoot; Encoding = 'ascii/utf-8'; Count = 18; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/IMECore.dll'; Path = $profileSlash; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonLibimeModel },
-    [pscustomobject]@{ File = 'bin/IMECore.dll'; Path = $workRootSlash; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonLibimeModel },
-    [pscustomobject]@{ File = 'bin/IMEPinyin.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/IMEPinyin.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/IMEPinyin.dll'; Path = $UpstreamRoot; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/IMETable.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/IMETable.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/IMETable.dll'; Path = $UpstreamRoot; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/Fcitx5Core.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 7; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/Fcitx5Core.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 7; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/Fcitx5Core.dll'; Path = $UpstreamRoot; Encoding = 'ascii/utf-8'; Count = 7; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/Fcitx5Utils.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 4; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/Fcitx5Utils.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 4; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/Fcitx5Utils.dll'; Path = $UpstreamRoot; Encoding = 'ascii/utf-8'; Count = 4; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/Fcitx5Utils.dll'; Path = $profileSlash; Encoding = 'ascii/utf-8'; Count = 7; Reason = $reasonLegacyPaths },
-    [pscustomobject]@{ File = 'bin/Fcitx5Utils.dll'; Path = $workRootSlash; Encoding = 'ascii/utf-8'; Count = 7; Reason = $reasonLegacyPaths },
-    [pscustomobject]@{ File = 'bin/FusionFcitxHost.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 3; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/FusionFcitxHost.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 3; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/FusionFcitxHost.dll'; Path = $UpstreamRoot; Encoding = 'ascii/utf-8'; Count = 3; Reason = $reasonLogFile },
-    [pscustomobject]@{ File = 'bin/FusionFcitxHost.dll'; Path = $profileSlash; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonLibimeDicts },
-    [pscustomobject]@{ File = 'bin/FusionFcitxHost.dll'; Path = $workRootSlash; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonLibimeDicts },
-    [pscustomobject]@{ File = 'bin/boost_container-vc145-mt-x64-1_92.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/boost_container-vc145-mt-x64-1_92.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/boost_container-vc145-mt-x64-1_92.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/boost_iostreams-vc145-mt-x64-1_92.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/boost_iostreams-vc145-mt-x64-1_92.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/boost_iostreams-vc145-mt-x64-1_92.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/boost_random-vc145-mt-x64-1_92.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/boost_random-vc145-mt-x64-1_92.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/boost_random-vc145-mt-x64-1_92.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/charset-1.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/charset-1.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/charset-1.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/getopt.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/getopt.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/getopt.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/iconv-2.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/iconv-2.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/iconv-2.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/intl-8.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/intl-8.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/intl-8.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/intl-8.dll'; Path = $profileSlash; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonIntl },
-    [pscustomobject]@{ File = 'bin/intl-8.dll'; Path = $workRootSlash; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonIntl },
-    [pscustomobject]@{ File = 'bin/intl-8.dll'; Path = $vcpkgSlash; Encoding = 'ascii/utf-8'; Count = 2; Reason = $reasonIntl },
-    [pscustomobject]@{ File = 'bin/pkgconf-8.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pkgconf-8.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pkgconf-8.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pthreadVC3.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pthreadVC3.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pthreadVC3.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pthreadVCE3.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pthreadVCE3.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pthreadVCE3.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pthreadVSE3.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pthreadVSE3.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/pthreadVSE3.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/uv.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/uv.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/uv.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/zstd.dll'; Path = $profilePath; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/zstd.dll'; Path = $workRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath },
-    [pscustomobject]@{ File = 'bin/zstd.dll'; Path = $VcpkgRoot; Encoding = 'ascii/utf-8'; Count = 1; Reason = $reasonPdbPath }
-  )
+
+  # The allowlist is derived from the roots this build actually uses. A root
+  # outside the user profile contributes no profile entries, so an external
+  # WorkRoot cannot make the list stale; a non-ASCII root is reported by the
+  # scanner as utf-8, and this expansion selects that encoding.
+  $allowSpec = New-Object System.Collections.ArrayList
+  $addAllowance = {
+    param([string]$File, [string]$Root, [bool]$Slash, [int]$Count, [string]$Reason)
+    [void]$allowSpec.Add([pscustomobject]@{
+        File = $File; Root = $Root; Slash = $Slash; Count = $Count; Reason = $Reason
+      })
+  }
+  foreach ($pair in @(
+      @('bin/IMECore.dll', 18),
+      @('bin/IMEPinyin.dll', 2),
+      @('bin/IMETable.dll', 2),
+      @('bin/Fcitx5Core.dll', 7),
+      @('bin/Fcitx5Utils.dll', 4),
+      @('bin/FusionFcitxHost.dll', 3))) {
+    foreach ($root in @('profile', 'work', 'upstream')) {
+      & $addAllowance $pair[0] $root $false $pair[1] $reasonLogFile
+    }
+  }
+  & $addAllowance 'bin/IMECore.dll' 'profile' $true 1 $reasonLibimeModel
+  & $addAllowance 'bin/IMECore.dll' 'work' $true 1 $reasonLibimeModel
+  & $addAllowance 'bin/Fcitx5Utils.dll' 'profile' $true 7 $reasonLegacyPaths
+  & $addAllowance 'bin/Fcitx5Utils.dll' 'work' $true 7 $reasonLegacyPaths
+  & $addAllowance 'bin/FusionFcitxHost.dll' 'profile' $true 2 $reasonLibimeDicts
+  & $addAllowance 'bin/FusionFcitxHost.dll' 'work' $true 2 $reasonLibimeDicts
+  foreach ($file in @(
+      'bin/boost_container-vc145-mt-x64-1_92.dll',
+      'bin/boost_iostreams-vc145-mt-x64-1_92.dll',
+      'bin/boost_random-vc145-mt-x64-1_92.dll',
+      'bin/charset-1.dll',
+      'bin/getopt.dll',
+      'bin/iconv-2.dll',
+      'bin/intl-8.dll',
+      'bin/pkgconf-8.dll',
+      'bin/pthreadVC3.dll',
+      'bin/pthreadVCE3.dll',
+      'bin/pthreadVSE3.dll',
+      'bin/uv.dll',
+      'bin/zstd.dll')) {
+    foreach ($root in @('profile', 'work', 'vcpkg')) {
+      & $addAllowance $file $root $false 1 $reasonPdbPath
+    }
+  }
+  foreach ($root in @('profile', 'work', 'vcpkg')) {
+    & $addAllowance 'bin/intl-8.dll' $root $true 2 $reasonIntl
+  }
+  $paths = @{
+    profile = $profilePath; profileSlash = $profileSlash
+    work = $workRoot; workSlash = $workRootSlash
+    upstream = $UpstreamRoot; upstreamSlash = $upstreamSlash
+    vcpkg = $VcpkgRoot; vcpkgSlash = $vcpkgSlash
+  }
+  $profileUsed = $workRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase) -or
+    $UpstreamRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase) -or
+    $VcpkgRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase)
+  $allowedHits = New-FusionBuildPathAllowances -Spec $allowSpec.ToArray() -Paths $paths -IncludeProfile $profileUsed
+
   $scan = Test-FusionPackageBuildPaths -PackageRoot $stage -ForbiddenPaths $forbiddenRoots `
     -AllowedHits $allowedHits
   Write-Host ("Build-path scan: {0} files; {1} hit(s); {2} allowed; {3} unexpected; {4} stale" -f
