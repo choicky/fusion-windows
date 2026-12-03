@@ -89,13 +89,13 @@ but was measured not to change this installation's `cl.exe` banner, and is not w
 dependency tracking work.
 
 **The Chinese engine is the Android product's fork, not a Windows-only copy.**
-`tools/fcitx/build-native.ps1` pins `choicky/fcitx5-chinese-addons` at `d2e3b6f` beside the
+`tools/fcitx/build-native.ps1` pins `choicky/fcitx5-chinese-addons` at `7afbfd8` beside the
 official Fcitx core (`a7f2528`) and LibIME (`171edcf`), so the MoQi auxiliary filter and the
 mixed Chinese/English pipeline have one implementation for both products. That revision is not a
 second declaration of its own: `cmake/settings-ui/versions.cmake` pins the same value,
 `tools/package/build-package.ps1` refuses to package a runtime checkout that is not it, and both
 the packaged `SOURCE-ACCESS.txt` link and the `package.json` record are generated from it. The
-fork's `fusion` branch is the shared line: `d2e3b6f` carries `98a8cc5` (the locale-domain fix,
+fork's `fusion` branch is the shared line: `7afbfd8` carries `98a8cc5` (the locale-domain fix,
 which registers the addon catalog through Fcitx core's `StandardPaths::fcitxPath("localedir")`
 instead of the compile-time prefix) and `3551b5d` (the checked save for the punctuation map),
 which contains the commit the Android **release** workflow pins
