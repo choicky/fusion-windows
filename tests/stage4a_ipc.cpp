@@ -3358,18 +3358,6 @@ void test_relocated() {
     }
     return false;
   };
-  const auto clear_context = [&]() {
-    auto escape = controller.begin_key(translate_key(0xFF1B, false, false, false), true);
-    for (const auto &work : escape.frontend) {
-      if (work.operation.type == BackendOperation::Type::SetPreedit) {
-        controller.settle_state(work.key, EditResult::AppliedReadback);
-      } else if (work.operation.type == BackendOperation::Type::CommitText) {
-        auto ticket = controller.open_effect(work.key);
-        if (ticket)
-          controller.settle_effect(*ticket, EditResult::AppliedReadback);
-      }
-    }
-  };
   const auto first_candidate = [&]() {
     const auto page = controller.displayed_page();
     if (!page)
@@ -3442,35 +3430,37 @@ void test_relocated() {
     const std::string message =
         std::string("R59 no fused candidate for ") + raw;
     require(!page_has_latin_letter(), message.c_str());
-    clear_context();
+    commit_first();
   }
   // Uppercase is authoritative: UI typed uppercase leads.
   type("dsUIvh");
   require(page_has("UI"), "R59 uppercase UI in dsUIvh offers a fused candidate");
-  clear_context();
+  commit_first();
   // Whole-raw English words: offered, first when the raw is not pinyin.
   type("mac");
+  for (const auto &text : page_texts())
+    std::cout << "  mac page: " << text << std::endl;
   require(page_has("Mac"), "R59 mac offers Mac");
-  clear_context();
+  commit_first();
   type("fob");
   require(page_has("FOB"), "R59 fob offers FOB");
-  clear_context();
+  commit_first();
   type("etf");
   require(page_has("ETF"), "R59 curated finance acronym ETF is offered");
-  clear_context();
+  commit_first();
   // A lowercase four-letter lexicon word behind the Chinese head.
   type("woxdmliphone");
   require(page_has("iPhone"), "R59 woxdmliphone keeps iPhone on the first page");
-  clear_context();
+  commit_first();
   // A general English word outside the narrowed inventory is not offered.
   type("interesting");
   require(!page_has_latin_letter(),
           "R59 interesting offers no English candidate");
-  clear_context();
+  commit_first();
   // A kept system phrase from the cn_en table.
   type("txu");
   require(page_has("T\u6064"), "R59 system phrase T恤 is offered");
-  clear_context();
+  commit_first();
 
   controller.destroy();
   std::cout << "PASS relocated package language model ranking\n";
