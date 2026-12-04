@@ -13,16 +13,11 @@
 #   package.json  manifest: version, source commit, runtime identity and the
 #                 SHA-256 of every file
 #
-# No MSI, no installer toolchain, no signing: the owner-only test package decided
-# with U4 at WP8. Versions are provisional test identifiers, not a versioning
-# policy.
-#
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File build-package.ps1 `
-#     -Version 0.0.0-wp4.1+572fdb9 -BuildDir <release-build-dir>
+#     -BuildDir <release-build-dir>
 
 param(
-  [Parameter(Mandatory = $true)][string]$Version,
   [Parameter(Mandatory = $true)][string]$BuildDir,
   [string]$RuntimeIdentity = 'runtime-wp3-20261018',
   [string]$UpstreamRoot = '',
@@ -39,11 +34,12 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'package-guard.ps1')
 
-if ($Version -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') {
-  throw "Version must be a plain identifier (letters, digits, dot, plus, hyphen): $Version"
-}
 if (-not $RepoRoot) { $RepoRoot = Join-Path $PSScriptRoot '..\..' }
 $RepoRoot = ConvertTo-FusionPackageRoot $RepoRoot
+$productVersion = (Get-Content -LiteralPath (Join-Path $RepoRoot 'VERSION') -Raw).Trim()
+if ($productVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+  throw "VERSION must contain a numeric major.minor.patch version: $productVersion"
+}
 $BuildDir = ConvertTo-FusionPackageRoot $BuildDir
 $SettingsAppDir = ConvertTo-FusionPackageRoot $SettingsAppDir
 $VcpkgRoot = ConvertTo-FusionPackageRoot $VcpkgRoot
@@ -210,6 +206,7 @@ try {
   $commit = (& git -C $RepoRoot rev-parse HEAD)
   if ($LASTEXITCODE -ne 0) { throw 'git rev-parse HEAD failed' }
   $commit = ([string]$commit).Trim()
+  $version = "$productVersion+$($commit.Substring(0, 7))"
   $dirty = (& git -C $RepoRoot status --porcelain)
   if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
   if ($dirty) { throw 'Owner-test package must be built from a clean committed fusion-windows worktree' }
@@ -332,7 +329,7 @@ try {
     throw ("The package contains an unexpected build-machine path ({0}) or a stale allowlist entry ({1}). Fix it at the source or list the exact file, string, encoding and count with a reason." -f $scan.Unexpected.Count, $scan.Stale.Count)
   }
 
-  $zip = Join-Path $OutDir ("fusion-$Version.zip")
+  $zip = Join-Path $OutDir ("fusion-windows-$productVersion.zip")
   if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
   Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
 

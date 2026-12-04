@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
 using Fusion.Settings.App.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -31,13 +33,34 @@ public sealed class AboutPage : SettingsPageBase
         var rows = new List<FrameworkElement>
         {
             Field("程序", "Fusion 设置（WinUI 3）"),
-            Field("版本", typeof(AboutPage).Assembly.GetName().Version?.ToString() ?? "未知"),
+            Field("版本", ReadBuildVersion()),
             Field("Host 端点", Workspace.Endpoint),
             Field("端点类型", Workspace.IsProductionEndpoint ? "当前用户的正式端点" : "隔离端点（--pipe-name）"),
             Field("状态", Workspace.StatusText),
         };
 
         PageChrome.AddSection(body, "连接", null, rows);
+    }
+
+    private static string ReadBuildVersion()
+    {
+        try
+        {
+            using var manifest = JsonDocument.Parse(File.ReadAllText(
+                Path.Combine(AppContext.BaseDirectory, "..", "..", "package.json")));
+            if (manifest.RootElement.TryGetProperty("version", out var version) &&
+                version.ValueKind == JsonValueKind.String && version.GetString() is { } buildVersion)
+            {
+                return buildVersion;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // A development build can run without a package manifest.
+        }
+
+        return typeof(AboutPage).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion ?? "未知";
     }
 
     private void AddLimitations(StackPanel body)
