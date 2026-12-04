@@ -200,7 +200,7 @@ function New-FusionBuildPathAllowances {
 # Return the ordered package allowance spec (file, logical root, slash form,
 # count and reason). There are no inputs or policy-specific failures. Pass
 # the spec and normalized path variants to New-FusionBuildPathAllowances;
-# that function resolves the root keys and validates the supplied paths.
+# that function rejects unknown root kinds and expands the supplied paths.
 function Get-FusionPackageBuildPathAllowanceSpec {
   # The readers behind each allowed string, with the source citations.
   $reasonLogFile = 'FCITX_LOG/FCITX_ASSERT (fcitx-utils/log.h, macros.h) and kenlm UTIL_THROW (kenlm/util/exception.hh) embed __FILE__ in log and exception text; no code reads it to locate data.'
