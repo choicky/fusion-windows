@@ -635,11 +635,28 @@ NSIS unpacks its own plug-ins there, including a native `System.dll`, and `Add-T
 default reference `System.dll` against the working directory first — the owner's first install with `+c2a5ee1` died
 exactly there, with `SOURCE_CODE_ERROR` and "not a valid assembly", before `install.ps1` could write a line.
 
-Build it from a clean commit, after the package:
+**Build the WinUI owner-test package.** From a clean checkout in an x64 Visual
+Studio Developer PowerShell with MSVC, the Windows SDK, CMake and Ninja on
+PATH, choose a fresh build work root and run these commands from the repository
+root. The work root may be under the Windows user profile. Use Windows
+PowerShell 5.1 for the packaging scripts.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\package\build-package.ps1 -Version <version> -BuildDir <release build> -SettingsAppDir <published client> -VcpkgRoot <pinned vcpkg> -UpstreamRoot <pinned sources> -OutDir <out>
-powershell -ExecutionPolicy Bypass -File tools\installer\build-installer.ps1 -PackageZip <out>\fusion-<version>.zip -OutDir <out> -NsisRoot <nsis 3 directory>
+$WorkRoot = '<absolute work root>'
+chcp 65001
+powershell -ExecutionPolicy Bypass -File tools\fcitx\build-native.ps1 -Configuration Release -WorkRoot "$WorkRoot/native"
+cmake -S . -B "$WorkRoot/build-release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DFUSION_WITH_FCITX5=ON -DFUSION_WITH_SETTINGS_UI=OFF "-DFUSION_FCITX5_ROOT=$WorkRoot/native/runtime-release" "-DCMAKE_TOOLCHAIN_FILE=$WorkRoot/native/deps/vcpkg/scripts/buildsystems/vcpkg.cmake"
+cmake --build "$WorkRoot/build-release"
+```
+
+Publish the Release client using the [WinUI build instructions](src/settings-winui3/README.md#build-and-test),
+with `"$WorkRoot/publish"` as the publish directory. Then assemble the ZIP and EXE
+with the same native roots used for the build:
+
+```powershell
+$Version = '<version>'
+powershell -ExecutionPolicy Bypass -File tools\package\build-package.ps1 -Version $Version -BuildDir "$WorkRoot/build-release" -SettingsAppDir "$WorkRoot/publish" -VcpkgRoot "$WorkRoot/native/deps/vcpkg" -UpstreamRoot "$WorkRoot/native/upstream" -OutDir "$WorkRoot/packages"
+powershell -ExecutionPolicy Bypass -File tools\installer\build-installer.ps1 -PackageZip "$WorkRoot/packages/fusion-$Version.zip" -OutDir "$WorkRoot/packages" -NsisRoot <nsis 3 directory>
 ```
 
 `build-installer.ps1` verifies the payload with the package's own `install.ps1 -VerifyOnly` before compressing it,
