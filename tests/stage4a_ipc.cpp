@@ -3587,6 +3587,7 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
 
   SettingsValue tree = SettingsValue::object();
   tree.entries["PageSize"] = SettingsValue::string("5");
+  tree.entries["SpellEnabled"] = SettingsValue::string("True");
   tree.entries["VAsQuickphrase"] = SettingsValue::string("False");
   SettingsValue fuzzy = SettingsValue::object();
   fuzzy.entries["Correction"] = SettingsValue::string("None");
@@ -3611,7 +3612,7 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
     require(profile != nullptr, std::string("relocated-profile knows the profile ") + profileValue);
   }
 
-  const auto type = [&](const std::string &keys) {
+  const auto send_keys = [&](const std::string &keys) {
     for (char c : keys) {
       auto d = controller.begin_key(physical(c), true);
       require(d.eaten && d.backend_session_id,
@@ -3636,19 +3637,53 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
           out.push_back(e.text);
     return out;
   };
+  const auto tag = std::string("[") + label + "] ";
+  const auto print = [&](const std::string &case_name, const std::vector<std::string> &entries) {
+    std::cout << tag << case_name << ':';
+    for (const auto &entry : entries)
+      std::cout << " [" << entry << ']';
+    std::cout << '\n';
+  };
+  const auto type = [&](const std::string &keys) {
+    send_keys(keys);
+    print(keys + " page 1", texts());
+  };
+  const auto has_latin = [](const std::string &text) {
+    return std::any_of(text.begin(), text.end(), [](unsigned char c) {
+      return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    });
+  };
+  const auto fused = [&](const std::string &text) {
+    const auto wide = wide_from_utf8(text.c_str());
+    return has_latin(text) && std::any_of(wide.begin(), wide.end(), [](wchar_t c) {
+      return (c >= 0x3400 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) ||
+             (c >= 0xd840 && c <= 0xd88f);
+    });
+  };
   const auto has_fused = [&]() {
-    for (const auto &t : texts()) {
-      bool han = false, latin = false;
-      for (unsigned char c : t) {
-        if (c & 0x80)
-          han = true;
-        else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
-          latin = true;
-      }
-      if (han && latin)
-        return true;
+    const auto page = texts();
+    return std::any_of(page.begin(), page.end(), fused);
+  };
+  const auto all_candidates = [&]() {
+    auto out = texts();
+    auto page = controller.displayed_page();
+    while (page && page->has_next) {
+      const auto next = page->current_page + 1;
+      const auto decision = controller.begin_candidate_action(CandidateAction::PageNext, 0);
+      ::require(decision.eaten && decision.backend_session_id, "candidate page request failed");
+      page = controller.displayed_page();
+      ::require(page && page->current_page == next, "candidate pagination failed to advance");
+      const auto entries = texts();
+      out.insert(out.end(), entries.begin(), entries.end());
     }
-    return false;
+    return out;
+  };
+  const auto cancel = [&]() {
+    const auto esc = controller.begin_key(translate_key(0x1b, false, false, false), true);
+    for (const auto &work : esc.frontend)
+      if (work.operation.type == BackendOperation::Type::SetPreedit)
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+    ::require(texts().empty(), "Escape did not clear the candidate list");
   };
   const auto page_has = [&](const std::string &needle) {
     for (const auto &t : texts())
@@ -3670,15 +3705,6 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
       }
     }
   };
-  const auto tag = std::string("[") + label + "] ";
-  const auto has_latin = [&]() {
-    for (const auto &t : texts())
-      for (unsigned char c : t)
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
-          return true;
-    return false;
-  };
-
   const std::vector<std::pair<std::string, std::vector<std::string>>> words = {
       {"但是", {"dan", "shi"}},
       {"房地产", {"fang", "di", "chan"}},
@@ -3690,8 +3716,6 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
   for (const auto &[word, syllables] : words) {
     const auto keys = encode_syllables(syllables, profile.get());
     type(keys);
-    for (const auto &candidate : texts())
-      std::cout << tag << keys << " page: " << candidate << "\n";
     require(page_has(word), tag + word + " (" + keys + ") is on page 1");
     require(!has_fused(), tag + word + " (" + keys + ") has no fused candidate on page 1");
     commit_first();
@@ -3727,14 +3751,82 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
   type("fob");
   require(page_has("FOB"), tag + "fob -> FOB");
   commit_first();
+  type("etf");
+  require(page_has("ETF"), tag + "etf -> ETF");
+  commit_first();
 
-  type(encode_syllables({"wo", "xiang", "mai"}, profile.get()) + "iphone");
+  const auto iphone_prefix = encode_syllables({"wo", "xiang", "mai"}, profile.get());
+  type(iphone_prefix + "iphone");
   require(page_has("我想买iPhone"), tag + "我想买iPhone is on page 1");
   commit_first();
 
-  type("interesting");
-  require(!has_latin(), tag + "interesting gives no English candidate");
-  commit_first();
+  type(iphone_prefix + "ipho");
+  const auto completion = texts();
+  require(std::find(completion.begin(), completion.end(), "我想买iPhone") <
+              completion.begin() + std::min<std::size_t>(2, completion.size()),
+          tag + "ipho completes 我想买iPhone within the first two rows");
+  cancel();
+  type(iphone_prefix + "iph");
+  const auto short_completion = texts();
+  require(std::none_of(short_completion.begin(), short_completion.end(), [&](const auto &text) {
+            return fused(text) && text.find("iPhone") != std::string::npos;
+          }), tag + "iph has no fused iPhone on page 1");
+  cancel();
+
+  const auto spell = [&](bool enabled) {
+    SettingsValue delta = SettingsValue::object();
+    delta.entries["SpellEnabled"] = SettingsValue::string(enabled ? "True" : "False");
+    require(send_setting(device, "fcitx://config/inputmethod/pinyin", delta) == SettingsStatus::Ok,
+            tag + "SpellEnabled setting applied");
+  };
+  for (const std::string word : {"interesting", "umbrella", "vacation"}) {
+    type(word);
+    // Match the fork test's full-pinyin handling and use LibIME's parser
+    // initial set for Shuangpin, including custom profiles.
+    if (!profile || !profile->validInitial().contains(word.front())) {
+      const auto with_spell = all_candidates();
+      cancel();
+      spell(false);
+      type(word);
+      const auto without_spell = all_candidates();
+      cancel();
+      spell(true);
+      if (with_spell != without_spell) {
+        print(word + " SpellEnabled=True (all pages)", with_spell);
+        print(word + " SpellEnabled=False (all pages)", without_spell);
+      }
+      require(with_spell == without_spell, tag + word + " has identical full lists");
+      if (!shuangpin && word == "interesting")
+        require(std::none_of(with_spell.begin(), with_spell.end(), [](const auto &text) {
+                  return text.starts_with("Intel");
+                }), tag + "interesting has no Intel candidate in the full list");
+    } else {
+      const auto page = texts();
+      require(std::none_of(page.begin(), page.end(), [&](const auto &text) {
+                const bool ascii = std::all_of(text.begin(), text.end(),
+                                               [](unsigned char c) { return c < 0x80; });
+                return fused(text) || (ascii && has_latin(text));
+              }), tag + word + " has no fused or ASCII-only English on page 1");
+      cancel();
+    }
+  }
+
+  if (!shuangpin) {
+    type("zhishichanquan");
+    const auto page = texts();
+    require(std::none_of(page.begin(), page.end(), [](const auto &text) {
+              return text.find("Quantumult") != std::string::npos;
+            }), tag + "zhishichanquan has no Quantumult on page 1");
+    cancel();
+    for (const std::string raw : {"kalaok", "ka'laok", "ka'la'ok"}) {
+      type(raw);
+      require(page_has("卡拉OK"), tag + raw + " offers 卡拉OK");
+      cancel();
+    }
+    type("dao'an'jia");
+    require(page_has("到岸价"), tag + "dao'an'jia offers 到岸价");
+    cancel();
+  }
 
   type("t" + encode_syllables({"xu"}, profile.get()));
   require(page_has("T\u6064"), tag + "T恤 is offered");
