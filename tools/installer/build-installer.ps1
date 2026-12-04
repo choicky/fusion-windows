@@ -30,8 +30,7 @@ param(
   [string]$SettingsAppDir = '',
   [string]$RuntimeIdentity = 'runtime-wp3-20261018',
   [string]$UpstreamRoot = '',
-  [string]$VcpkgRoot = '',
-  [string]$SettingsSourceRoot = ''
+  [string]$VcpkgRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -75,7 +74,6 @@ try {
       }
       if ($UpstreamRoot) { $packageArgs.UpstreamRoot = $UpstreamRoot }
       if ($VcpkgRoot) { $packageArgs.VcpkgRoot = $VcpkgRoot }
-      if ($SettingsSourceRoot) { $packageArgs.SettingsSourceRoot = $SettingsSourceRoot }
       & (Join-Path $PSScriptRoot '..\package\build-package.ps1') @packageArgs | Out-Null
       $PackageZip = (Get-ChildItem -LiteralPath $OutDir -Filter 'fusion-*.zip' |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName

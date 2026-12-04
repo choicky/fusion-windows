@@ -220,7 +220,7 @@ void restart_host() {
 }
 
 // The WinUI settings client lives in bin\settings\ because it carries its own .NET and
-// Windows App SDK runtimes; the Qt client stays in bin\ as the rollback path.
+// Windows App SDK runtimes isolated from the Host runtime.
 std::wstring settings_executable() { return g_version_dir + L"\\bin\\settings\\FusionSettings.exe"; }
 
 // One in-flight launch at a time: a second click while the process is still starting must

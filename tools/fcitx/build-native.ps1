@@ -210,6 +210,12 @@ Copy-Item (Join-Path $taskChinese 'modules\punctuation\punc.mb.*') (Join-Path $t
 $taskNativeBin=Join-Path $taskVcpkg ('installed\x64-windows\'+$(if($Configuration -eq 'Debug') {'debug\bin'} else {'bin'}))
 Copy-Item (Join-Path $taskNativeBin '*.dll') (Join-Path $taskPrefix 'bin') -Force
 $env:PATH=(Join-Path $taskPrefix 'bin')+';'+$env:PATH
+# Stage the addon catalog alongside the core catalogs installed by Fcitx.
+# The product build copies this locale tree for both local Hosts and packages.
+$taskAddonLocale=Join-Path $taskPrefix 'share\locale\zh_CN\LC_MESSAGES'
+New-Item -ItemType Directory -Force $taskAddonLocale | Out-Null
+Invoke-Native (Join-Path $taskVcpkg 'installed\x64-windows\tools\gettext\bin\msgfmt.exe') @(
+  '-o',(Join-Path $taskAddonLocale 'fcitx5-chinese-addons.mo'),(Join-Path $taskChinese 'po\zh_CN.po'))
 Write-Output '[5/5] Dictionaries and the language model'
 $taskResources=Join-Path $WorkRoot 'resources'
 function Get-Resource([string]$Name,[string]$Hash) {

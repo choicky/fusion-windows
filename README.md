@@ -88,41 +88,16 @@ an existing build directory cannot be repaired by a later build. `VSLANG=1033` i
 but was measured not to change this installation's `cl.exe` banner, and is not what makes
 dependency tracking work.
 
-**The Chinese engine is the Android product's fork, not a Windows-only copy.**
-`tools/fcitx/build-native.ps1` pins `choicky/fcitx5-chinese-addons` beside the
-official Fcitx core (`a7f2528`) and LibIME (`171edcf`), so the MoQi auxiliary filter and the
-mixed Chinese/English pipeline have one implementation for both products.
-`cmake/pins.cmake` pins the same revision,
-`tools/package/build-package.ps1` refuses to package a runtime checkout that is not it, and both
-the packaged `SOURCE-ACCESS.txt` link and the `package.json` record are generated from it. The
-fork's `fusion` branch is the shared line. The Windows pin carries `98a8cc5` (the locale-domain fix,
-which registers the addon catalog through Fcitx core's `StandardPaths::fcitxPath("localedir")`
-instead of the compile-time prefix) and `3551b5d` (the checked save for the punctuation map),
-which contains the commit the Android **release** workflow pins
-(`0d0102b82b35debf4cf22ce192060c07f10e7b35`) and the tip of the branch its test-APK workflow
-follows (`21eecda`). R59 narrows the mixed English inventory and adds a system phrase table.
-The fork documents admission on `classifyMixedPlacement` in `im/pinyin/pinyin.cpp`, and phrase
-filtering in `data-licenses/english/AUDIT.md`.
-The two products pin their own revisions, so one fork is not one commit: Windows currently builds
-ahead of the Android pins, and a Windows pin change moves Windows only. The mixed-slot fix this
-line carries since `2145c4b`: a canonical English word is no longer buried behind the classical
-list just because the Chinese decoder can force-respell the raw (Ziranma `woxdmliphone` →
-`我想买iPhone`).
-Three resources travel with it and all are obtained at **build** time, never at install or run
-time: the MoQi reverse-lookup table, pinned by URL and SHA-256 in the addon's
-`modules/pinyinhelper/moqima-gb18030.cmake`; the production English lexicon, verified against
-`data-licenses/english/manifest.json` while configuring; and the system Chinese–English phrase
-table, verified against `data-licenses/english/cn_en.json`.
-That pin file writes its URL with `${MOQI_TABLE_COMMIT}` in it, so the script reads the commit,
-the URL and the hash from those three lines, substitutes the variable, and refuses to request
-a URL that still contains one — an earlier version passed the text through unchanged and would
-have asked for a literal `${MOQI_TABLE_COMMIT}` path on any cache miss. The download is
-cache-then-hash (the cached file is reused only while it matches, otherwise it is fetched again
-and re-checked). The script materialises the addon source from its commit (`core.autocrlf=false`,
-`core.eol=lf`) because that hash check sees whatever the checkout wrote. Its MSVC adaptation is
-`cmake/patches/chinese-addons-msvc.patch` — two fixes (the pinyin history validity guard and
-`loadDict` taking a `std::filesystem::path`); nothing else is patched, and no MoQi or mixed-input
-code lives in this repository.
+**Shared engine.** The Windows native build and packager read the revisions
+from `cmake/pins.cmake`, following the controller's
+[shared engine pin set](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#shared-engine-pin-set).
+Packaging verifies the upstream checkout and records the built revision in
+`SOURCE-ACCESS.txt` and `package.json`.
+
+The native build stages the pin-verified MoQi table, English lexicon and mixed
+phrase table, and builds the addons zh_CN catalog alongside the core catalogs.
+The product build copies that locale tree into its data folder for both local
+testing and packaging.
 
 The script runs to completion by itself: Fcitx core, LibIME, the Chinese addon, the runtime tree,
 the dictionaries and the language model, ending with `Native runtime ready` and exit code 0, with
@@ -649,7 +624,7 @@ $WorkRoot = '<absolute work root>'
 chcp 65001
 $env:VCPKG_BINARY_SOURCES = 'clear'
 powershell -ExecutionPolicy Bypass -File tools\fcitx\build-native.ps1 -Configuration Release -WorkRoot "$WorkRoot/native" -UseCurrentToolchainEnvironment
-cmake -S . -B "$WorkRoot/build-release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DFUSION_WITH_FCITX5=ON -DFUSION_WITH_SETTINGS_UI=OFF "-DFUSION_FCITX5_ROOT=$WorkRoot/native/runtime-release" "-DCMAKE_TOOLCHAIN_FILE=$WorkRoot/native/deps/vcpkg/scripts/buildsystems/vcpkg.cmake"
+cmake -S . -B "$WorkRoot/build-release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DFUSION_WITH_FCITX5=ON "-DFUSION_FCITX5_ROOT=$WorkRoot/native/runtime-release" "-DCMAKE_TOOLCHAIN_FILE=$WorkRoot/native/deps/vcpkg/scripts/buildsystems/vcpkg.cmake"
 cmake --build "$WorkRoot/build-release"
 ```
 
