@@ -15,12 +15,14 @@
 
 #include <windows.h>
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace fusion;
@@ -387,14 +389,38 @@ void section_binary_import(DictionaryList &list, const fs::path &profileRoot) {
   require(imported.name == kBinaryName, "the .dict import did not keep the file's name");
 }
 
-void section_delete(DictionaryList &list) {
+void section_delete(DictionaryList &list, const fs::path &profileRoot) {
   Driver driver(nullptr);
   std::string error;
   SettingsStatus status = SettingsStatus::Error;
 
+  const auto placed = find_placed_dictionary(profileRoot, L"mozike");
+  require(!placed.empty(), "the dictionary this check deletes is missing");
+  const auto marker = placed.parent_path() / L"mozike.dict.disable";
+  // Hold the same read sharing mode as the addon's worker. Releasing only after the
+  // marker appears makes the sharing violation reproducible regardless of disk speed.
+  const HANDLE reader = CreateFileW(placed.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  require(reader != INVALID_HANDLE_VALUE, "could not hold the dictionary open for reading");
+  bool observedMarker = false;
+  std::jthread releaseReader([&] {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    std::error_code ec;
+    while (std::chrono::steady_clock::now() < deadline) {
+      if (fs::exists(marker, ec)) {
+        observedMarker = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CloseHandle(reader);
+  });
   idle_call(driver, [&] {
     status = driver.backend->settings_delete_dictionary(kTextName, list, error);
   });
+  releaseReader.join();
+  require(observedMarker, "delete did not exclude the still-open file from the engine reload");
   std::printf("[delete %s] status=%d error=[%s] list=%s\n", kTextName, static_cast<int>(status),
               error.c_str(), describe(list).c_str());
   require(status == SettingsStatus::Ok, "deleting a user dictionary failed");
@@ -698,7 +724,7 @@ int main() {
     section_disable_enable(list);
     section_shuangpin_shares_the_source(list);
     section_binary_import(list, profileRoot);
-    section_delete(list);
+    section_delete(list, profileRoot);
     section_reload(list);
     section_staging_does_not_collide(list, profileRoot);
     section_invalid_text_does_not_replace(list, profileRoot);
