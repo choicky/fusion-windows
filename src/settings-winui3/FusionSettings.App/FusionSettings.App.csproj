@@ -64,4 +64,9 @@
     <Copy SourceFiles="@(ResourceIndexFiles)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
   </Target>
 
+  <!-- Pair this publish's restore graph with its .deps.json for the package notice check. -->
+  <Target Name="CopyPackageGraphToPublish" AfterTargets="Publish">
+    <Copy SourceFiles="$(ProjectAssetsFile)" DestinationFiles="$(PublishDir)fusion-publish.assets.json" />
+  </Target>
+
 </Project>

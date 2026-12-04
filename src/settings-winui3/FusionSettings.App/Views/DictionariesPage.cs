@@ -1,8 +1,12 @@
 using System;
-using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Fusion.Settings.Client;
+using Fusion.Settings.Dictionaries;
 using Fusion.Settings.Model;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -41,6 +45,17 @@ public sealed class DictionariesPage : SettingsPageBase
     private Button? _importButton;
     private Button? _reloadButton;
     private bool _busy;
+    private static readonly HttpClient DownloadClient = new();
+    private CatalogResult? _catalog;
+    private StackPanel _onlineRows = null!;
+    private DictionaryList? _installed;
+
+    private static string ReadReleaseTag()
+    {
+        using var manifest = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(AppContext.BaseDirectory, "..", "..", "package.json")));
+        return manifest.RootElement.GetProperty("dictionaryRelease").GetProperty("tag").GetString()!;
+    }
 
     protected override UIElement BuildContent()
     {
@@ -72,6 +87,12 @@ public sealed class DictionariesPage : SettingsPageBase
 
         PageChrome.AddSection(body, "词库", null, new FrameworkElement[] { toolbar, _status, _rows });
 
+        _onlineRows = new StackPanel { Spacing = 12 };
+        var catalogDir = Path.Combine(AppContext.BaseDirectory, "dictionary-catalog");
+        _catalog ??= DictionaryCatalog.Load(Path.Combine(catalogDir, "index.json"), Path.Combine(catalogDir, "SHA256SUMS"));
+        PageChrome.AddSection(body, "可下载的词库", null, new FrameworkElement[] { _onlineRows });
+        RefreshOnlineRows();
+
         PageChrome.AddSection(body, "说明", null, new FrameworkElement[]
         {
             PageChrome.Note(SupportedTypes + "。导入时先转换并校验，成功后才放进用户词库目录；"
@@ -94,6 +115,8 @@ public sealed class DictionariesPage : SettingsPageBase
 
     private async Task ImportAsync()
     {
+        if (_busy)
+            return;
         var window = (Application.Current as App)?.MainWindow;
         if (window is null)
         {
@@ -163,6 +186,8 @@ public sealed class DictionariesPage : SettingsPageBase
 
     private async Task RunAsync(Func<SettingsClient, Task<SettingsResult<DictionaryList>>> operation)
     {
+        if (_busy)
+            return;
         SetBusy(true);
         try
         {
@@ -185,6 +210,8 @@ public sealed class DictionariesPage : SettingsPageBase
 
     private async Task SetEnabledAsync(DictionaryEntry entry, bool enabled)
     {
+        if (_busy)
+            return;
         SetBusy(true);
         try
         {
@@ -207,6 +234,8 @@ public sealed class DictionariesPage : SettingsPageBase
 
     private async Task DeleteAsync(DictionaryEntry entry)
     {
+        if (_busy)
+            return;
         var confirmed = await ConfirmAsync(
             $"删除词库「{entry.Name}」？只会删除这个文件和它的启用标记，不会触碰学习记录或系统词库。",
             "删除", "取消");
@@ -237,6 +266,8 @@ public sealed class DictionariesPage : SettingsPageBase
 
     private void Apply(DictionaryList list)
     {
+        _installed = list;
+        RefreshOnlineRows();
         _rows.Children.Clear();
         if (list.Entries.Count == 0)
         {
@@ -252,6 +283,129 @@ public sealed class DictionariesPage : SettingsPageBase
         foreach (var entry in list.Entries)
         {
             _rows.Children.Add(BuildRow(entry));
+        }
+    }
+
+    private void RefreshOnlineRows()
+    {
+        _onlineRows.Children.Clear();
+        if (_catalog is not { Error: CatalogError.None } catalog)
+        {
+            _onlineRows.Children.Add(PageChrome.Note("无法读取随包提供的词库目录。"));
+            return;
+        }
+
+        foreach (var entry in catalog.Entries)
+        {
+            // The Host reports name and size. Matching size identifies the current version
+            // for display, but cannot distinguish different content with the same byte count.
+            var installed = _installed?.Entries.FirstOrDefault(item => item.IsUser &&
+                string.Equals(item.Name, entry.Id, StringComparison.OrdinalIgnoreCase));
+            bool current = installed?.Size == entry.Size;
+            var row = new StackPanel { Spacing = 4 };
+            row.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
+                Text = $"{entry.DisplayName} · {entry.Size:N0} 字节 · {entry.EntryCount:N0} 条 · {entry.License}" });
+            var download = new Button
+            {
+                Content = current ? "已安装" : installed is null ? "下载" : "更新（有更新）",
+                IsEnabled = !_busy && _installed is not null && !current,
+            };
+            var progress = new ProgressBar { Maximum = entry.Size, Visibility = Visibility.Collapsed };
+            var cancel = new Button { Content = "取消", Visibility = Visibility.Collapsed };
+            download.Click += async (_, _) =>
+            {
+                if (_busy)
+                    return;
+                using var cancellation = new CancellationTokenSource();
+                void Cancel(object sender, RoutedEventArgs args) => cancellation.Cancel();
+                cancel.Click += Cancel;
+                cancel.Visibility = Visibility.Visible;
+                progress.Visibility = Visibility.Visible;
+                download.IsEnabled = false;
+                _rows.IsHitTestVisible = false;
+                SetBusy(true);
+                try
+                {
+                    await DownloadAsync(entry, installed is not null,
+                        new Progress<long>(bytes => progress.Value = bytes), cancel, cancellation.Token);
+                }
+                finally
+                {
+                    cancel.Click -= Cancel;
+                    SetBusy(false);
+                    _rows.IsHitTestVisible = true;
+                }
+            };
+            row.Children.Add(download);
+            row.Children.Add(progress);
+            row.Children.Add(cancel);
+            _onlineRows.Children.Add(row);
+        }
+    }
+
+    private async Task DownloadAsync(DictionaryCatalogEntry entry, bool update,
+        IProgress<long> progress, Button cancel, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var downloader = new DictionaryDownloader(DownloadClient, ReadReleaseTag(), Path.GetTempPath());
+            var terms = await downloader.FetchTermsAsync(entry, cancellationToken);
+            if (terms.Error != DownloadError.None)
+            {
+                Report($"无法获取词库许可证和声明：{terms.Error}");
+                return;
+            }
+
+            var text = new StackPanel { Spacing = 8 };
+            text.Children.Add(new TextBlock { Text = entry.License, TextWrapping = TextWrapping.Wrap });
+            text.Children.Add(new HyperlinkButton { Content = "许可证", NavigateUri = entry.LicenseUrl });
+            text.Children.Add(new TextBlock { Text = terms.Notice, TextWrapping = TextWrapping.Wrap });
+            text.Children.Add(new Expander
+            {
+                Header = "许可证全文",
+                Content = new TextBlock { Text = terms.License, TextWrapping = TextWrapping.Wrap },
+            });
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = entry.DisplayName,
+                Content = new ScrollViewer { Content = text, MaxHeight = 320 },
+                PrimaryButtonText = update ? "下载并覆盖" : "下载",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+                return;
+
+            using var downloaded = await downloader.DownloadAsync(entry, progress, cancellationToken);
+            if (downloaded.Path is not { } path)
+            {
+                Report($"词库下载失败：{downloaded.Error}");
+                return;
+            }
+
+            cancel.Visibility = Visibility.Collapsed;
+            if (cancellationToken.IsCancellationRequested)
+            {
+                Report("词库下载已取消。");
+                return;
+            }
+
+            var result = await _client.ImportDictionaryAsync(path, overwrite: update, default);
+            if (result.Status == SettingsStatus.Ok && result.Value is { } imported)
+            {
+                Apply(imported.List);
+                Report($"已导入 {imported.Entry.Name}（{imported.Entry.SizeLabel}）。");
+            }
+            else
+            {
+                Report(Describe(result.Status, result.Error));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+            or InvalidOperationException or System.Collections.Generic.KeyNotFoundException)
+        {
+            Report("无法完成词库下载：" + ex.Message);
         }
     }
 
@@ -297,6 +451,8 @@ public sealed class DictionariesPage : SettingsPageBase
     private void SetBusy(bool busy)
     {
         _busy = busy;
+        if (!busy)
+            RefreshOnlineRows();
         if (_importButton is not null)
         {
             _importButton.IsEnabled = !busy;
