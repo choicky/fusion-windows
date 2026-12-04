@@ -227,7 +227,7 @@ if(BUILD_TESTING)
     target_include_directories(dictionary_manager PRIVATE src include)
     target_compile_features(dictionary_manager PRIVATE cxx_std_20)
     target_compile_options(dictionary_manager PRIVATE /W4 /WX /utf-8)
-    target_link_libraries(dictionary_manager PRIVATE FusionFcitxHost)
+    target_link_libraries(dictionary_manager PRIVATE FusionFcitxHost Fcitx5::Utils)
     add_test(NAME dictionary_manager COMMAND dictionary_manager)
 
     # Settings saves taken while a composition is live, and a write the filesystem refuses,

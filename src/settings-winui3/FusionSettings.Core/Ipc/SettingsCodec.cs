@@ -111,7 +111,7 @@ public static class SettingsCodec
 
     // Dictionary management (settings API 3). An import carries the local path only — the
     // Host reads the file — plus the answer to a previous "that name already exists".
-    public static byte[] EncodeImportDictionary(string path, bool overwrite)
+    public static byte[] EncodeImportDictionary(string path, bool overwrite, bool enabledAfterImport)
     {
         var writer = new ProtoWriter();
         if (!writer.Text(path))
@@ -120,6 +120,7 @@ public static class SettingsCodec
         }
 
         writer.U8(overwrite ? (byte)1 : (byte)0);
+        writer.U8(enabledAfterImport ? (byte)1 : (byte)0);
         return writer.ToArray();
     }
 

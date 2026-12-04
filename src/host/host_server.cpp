@@ -774,15 +774,17 @@ void HostServer::Connection::handle_settings_import_dictionary(
   }
   std::string path;
   bool overwrite = false;
+  bool enabled_after_import = false;
   if (!deserialize_settings_import_dictionary_request(payload.data(), payload.size(), path,
-                                                      overwrite)) {
+                                                       overwrite, enabled_after_import)) {
     pipe->disconnect_client();
     return;
   }
   DictionaryEntry imported;
   DictionaryList list;
   std::string error;
-  const auto status = backend.settings_import_dictionary(path, overwrite, imported, list, error);
+  const auto status = backend.settings_import_dictionary(path, overwrite, enabled_after_import,
+                                                         imported, list, error);
   std::vector<std::uint8_t> response_payload = serialize_settings_status(status, error);
   if (status == SettingsStatus::Ok) {
     settings_detail::write_dictionary_entry(response_payload, imported);

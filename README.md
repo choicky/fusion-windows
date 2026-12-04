@@ -585,6 +585,8 @@ and both accept `-TranscriptPath <file>` so the whole run — including the part
 log. A version directory that a process still holds is kept and reported, never force-deleted; a `.ps1` call is checked
 with `$?`/`try`/`catch`, never with `$LASTEXITCODE` (a script call does not set it unless the callee calls `exit`).
 
+Settings and the Host check the exact IPC protocol version during Hello. Windows `0.1.0` adds the required dictionary-import state field in protocol 10. If a newer Settings window meets an older running Host during an upgrade, the handshake refuses the connection before any dictionary request is sent. Relaunch components from the same build after upgrading.
+
 **Windows release versions.** [`VERSION`](VERSION) starts at `0.1.0`. Versions in the `0.x` series are for pre-1.0 testing. Increment the patch for each owner-test release and the minor version for a notable feature set. The first public release is `1.0.0`. Tag an owner-test release `v<version>`, mark it as a GitHub pre-release, and title it `Fusion for Windows <version>（测试版）`. Publish only `fusion-windows-<version>-setup.exe` and keep `fusion-windows-<version>.zip` locally as evidence. The package manifest, versioned install directory, installer display version and Settings diagnostics use `<version>+<short commit>` as the build identity. Earlier `owner-test-0.0.0-winui3+…` tags retain their original names.
 
 **The single EXE installer.** `fusion-windows-<version>-setup.exe` is the distribution entry point: the user downloads it and

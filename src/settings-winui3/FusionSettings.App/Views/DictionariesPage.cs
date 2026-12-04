@@ -156,7 +156,7 @@ public sealed class DictionariesPage : SettingsPageBase
         SetBusy(true);
         try
         {
-            var result = await _client.ImportDictionaryAsync(path, overwrite: false, default);
+            var result = await _client.ImportDictionaryAsync(path, overwrite: false, enabledAfterImport: true, default);
             if (result.Status == SettingsStatus.Exists)
             {
                 var name = System.IO.Path.GetFileNameWithoutExtension(fileName);
@@ -169,7 +169,7 @@ public sealed class DictionariesPage : SettingsPageBase
                     return;
                 }
 
-                result = await _client.ImportDictionaryAsync(path, overwrite: true, default);
+                result = await _client.ImportDictionaryAsync(path, overwrite: true, enabledAfterImport: true, default);
             }
 
             if (result.Status == SettingsStatus.Ok && result.Value is { } imported)
@@ -404,7 +404,7 @@ public sealed class DictionariesPage : SettingsPageBase
                 return;
             }
 
-            var result = await _client.ImportDictionaryAsync(path, overwrite: update, default);
+            var result = await _client.ImportDictionaryAsync(path, overwrite: update, enabledAfterImport: false, default);
             if (result.Status == SettingsStatus.Ok && result.Value is { } imported)
             {
                 Apply(imported.List);

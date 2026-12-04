@@ -320,6 +320,13 @@ internal static class WireTests
         Harness.Check(listReader.TryU32(out var listCount) && listCount == 2, "a list request counts its items");
         Harness.Check(listReader.TryString(out var first) && first == "pinyin", "in order");
 
+        foreach (bool enabledAfterImport in new[] { false, true })
+        {
+            var import = SettingsCodec.EncodeImportDictionary("a", overwrite: false, enabledAfterImport);
+            byte[] expected = [1, 0, 0, 0, (byte)'a', 0, enabledAfterImport ? (byte)1 : (byte)0];
+            Harness.Check(import.AsSpan().SequenceEqual(expected), "import carries the required initial-state byte");
+        }
+
         var select = SettingsCodec.EncodeSelectInputMethod("shuangpin");
         var selectReader = new ProtoReader(select);
         Harness.Check(selectReader.TryString(out var method) && method == "shuangpin",

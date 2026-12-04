@@ -46,15 +46,19 @@ internal static class OnlineDictionaryTests
         using (var stream = File.OpenRead(file))
             Console.WriteLine($"Verified {Path.GetFileName(file)} bytes={stream.Length} sha256={Convert.ToHexString(SHA256.HashData(stream))}");
 
-        var imported = await host.ImportDictionaryAsync(file, overwrite: false, default);
+        var imported = await host.ImportDictionaryAsync(file, overwrite: false, enabledAfterImport: false, default);
         Harness.CheckEqual(SettingsStatus.Ok, imported.Status, imported.Error);
         if (imported.Value == null)
             return;
         var importedItem = imported.Value.List.Entries.SingleOrDefault(item => item.IsUser && item.Name == entry.Id);
-        Harness.Check(importedItem != null && importedItem.Enabled && importedItem.Size == entry.Size,
-            "import reply lists the enabled dictionary with its exact size");
+        Harness.Check(importedItem is { Enabled: false } && importedItem.Size == entry.Size,
+            "import reply lists the disabled dictionary with its exact size");
         Console.WriteLine($"Imported name={importedItem?.Name} enabled={importedItem?.Enabled} bytes={importedItem?.Size}");
 
+        var enabled = await host.SetDictionaryEnabledAsync(entry.Id, true, default);
+        Harness.CheckEqual(SettingsStatus.Ok, enabled.Status, enabled.Error);
+        Harness.Check(enabled.Value?.Entries.Any(item => item.IsUser && item.Name == entry.Id && item.Enabled) == true,
+            "the downloaded dictionary enables successfully");
         var disabled = await host.SetDictionaryEnabledAsync(entry.Id, false, default);
         Harness.CheckEqual(SettingsStatus.Ok, disabled.Status, disabled.Error);
         var disabledItem = disabled.Value?.Entries.SingleOrDefault(item => item.IsUser && item.Name == entry.Id);

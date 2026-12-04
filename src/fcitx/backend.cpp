@@ -1185,6 +1185,7 @@ public:
   }
 
   SettingsStatus settings_import_dictionary(const std::string &path, bool overwrite,
+                                             bool enabled_after_import,
                                             DictionaryEntry &imported, DictionaryList &list,
                                             std::string &error) override {
     namespace fs = std::filesystem;
@@ -1303,10 +1304,37 @@ public:
     // replacement of the installed file, and the engine's reload. A key that starts a
     // composition cannot land between them, and a live composition stops the replacement
     // instead of having the candidate source swapped underneath it.
+    const fs::path marker = dictionary_file(directory, name, ".dict.disable");
     const auto applied = dictionaries_apply_on_loop(
-        [staging, target](std::string &taskError) {
-          if (!MoveFileExW(staging->path().c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        [staging, target, marker, overwrite, enabled_after_import](std::string &taskError) {
+          std::error_code queryError;
+          const bool replacing = fs::exists(target, queryError);
+          if (queryError) {
+            taskError = "The installed dictionary could not be checked: " + queryError.message();
+            return SettingsStatus::Error;
+          }
+          if (replacing && !overwrite) {
+            taskError = "A dictionary with that name already exists. Confirm whether to replace it.";
+            return SettingsStatus::Exists;
+          }
+          // An overwrite leaves the engine's existing marker alone.
+          bool markerCreated = false;
+          if (!replacing && !enabled_after_import &&
+              !ensure_dictionary_marker(marker, markerCreated, taskError)) {
+            return SettingsStatus::Error;
+          }
+          if (!MoveFileExW(staging->path().c_str(), target.c_str(),
+                           replacing ? MOVEFILE_REPLACE_EXISTING : 0)) {
             taskError = "The dictionary file could not be replaced.";
+            std::error_code rollbackError;
+            if (markerCreated) {
+              fs::remove(marker, rollbackError);
+            }
+            if (rollbackError) {
+              taskError += " The temporary disable marker could not be removed: " +
+                           rollbackError.message();
+              return SettingsStatus::Indeterminate;
+            }
             return SettingsStatus::Error;
           }
           staging->keep();
