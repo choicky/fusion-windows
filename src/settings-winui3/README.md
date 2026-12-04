@@ -135,7 +135,7 @@ edit kept, and read/apply/read-back with incarnation stability). Until 2026-10-2
 against that runtime the mixed-option section stopped at that assertion and the same suite printed
 **814** with exactly that one check failing — the option was not in the engine there, which is not a
 client defect. That 814 is what `b8a81aa` printed on this machine. `tools/fcitx/build-native.ps1` has since
-rebuilt the same pinned generation from the sources `cmake/settings-ui/versions.cmake` names — the addon
+rebuilt the same pinned generation from the sources `cmake/pins.cmake` names — the addon
 at `2145c4bf1cff8c62112b9c38db4e6032a190b280` at that round, since moved (the current pin is `98a8cc5`,
 which adds the locale-domain fix) for the checked save below — and against that runtime the suite
 prints **856 checks with nothing failing** at `e43ccad`; the no-Host half was not run
@@ -156,7 +156,7 @@ full-width `＃` row survived the new Host process, then the shipped rows were r
 candidates came back. `--no-integration` skips the real-Host section.
 
 On this branch, against the runtime `tools/fcitx/build-native.ps1` builds from the pins in
-`cmake/settings-ui/versions.cmake`, the no-Host half prints **610 checks**, the real-Host half
+`cmake/pins.cmake`, the no-Host half prints **610 checks**, the real-Host half
 prints **926 checks**, and the restart run prints **5 checks** — nothing failing in any of them.
 Those five are the punctuation section alone, because this round's restart set only
 `PUNCTUATION_EXPECT=empty`; the global and candidate-presentation restart sections above run only

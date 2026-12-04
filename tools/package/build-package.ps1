@@ -28,9 +28,8 @@ param(
   [string]$UpstreamRoot = '',
   # The published WinUI settings client (dotnet publish output). It ships in its own
   # folder because it carries the .NET and Windows App SDK runtimes, which must not be
-  # merged into bin\ beside the Host's and the Qt client's DLLs.
+  # merged into bin\ beside the Host's DLLs.
   [string]$SettingsAppDir = '',
-  [string]$SettingsSourceRoot = '',
   [string]$VcpkgRoot = '',
   [string]$OutDir = '',
   [string]$RepoRoot = ''
@@ -47,11 +46,11 @@ if (-not $RepoRoot) { $RepoRoot = Join-Path $PSScriptRoot '..\..' }
 $RepoRoot = ConvertTo-FusionPackageRoot $RepoRoot
 $BuildDir = ConvertTo-FusionPackageRoot $BuildDir
 $SettingsAppDir = ConvertTo-FusionPackageRoot $SettingsAppDir
-$SettingsSourceRoot = ConvertTo-FusionPackageRoot $SettingsSourceRoot
 $VcpkgRoot = ConvertTo-FusionPackageRoot $VcpkgRoot
 $UpstreamRoot = ConvertTo-FusionPackageRoot $UpstreamRoot
 if (-not $OutDir) { $OutDir = Join-Path $RepoRoot 'build-packages' }
 $OutDir = ConvertTo-FusionPackageRoot $OutDir
+if (-not $VcpkgRoot) { throw 'Pass the pinned vcpkg root as -VcpkgRoot for the package path guard' }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 
 $binDir = Join-Path $BuildDir 'bin'
@@ -89,32 +88,15 @@ try {
   foreach ($file in Get-ChildItem -LiteralPath $binDir -File -Filter '*.dll') {
     Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $stage 'bin') -Force
   }
-  # The Qt settings client is the rollback path. It is included when the Release build has
-  # it; a build configured with FUSION_WITH_SETTINGS_UI=OFF ships only the WinUI client,
-  # which is the default entry point either way.
-  $qtSettingsExe = Join-Path $binDir 'FusionSettings.exe'
-  $includeQtSettings = Test-Path -LiteralPath $qtSettingsExe
   foreach ($name in @('FusionHost.exe', 'FusionTray.exe')) {
     Copy-Item -LiteralPath (Join-Path $binDir $name) -Destination (Join-Path $stage 'bin') -Force
-  }
-  if ($includeQtSettings) {
-    Copy-Item -LiteralPath $qtSettingsExe -Destination (Join-Path $stage 'bin') -Force
   }
   foreach ($name in @('FusionHost.exe', 'FusionTray.exe', 'FusionTsf.dll', 'FusionFcitxHost.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $stage "bin\$name"))) {
       throw "Release build did not produce bin\$name"
     }
   }
-  if ($includeQtSettings) {
-    # Its Qt runtime is only staged when the client is actually shipped.
-    $qtPluginsCheck = Join-Path $binDir 'plugins\platforms\qwindows.dll'
-    if (-not (Test-Path -LiteralPath $qtPluginsCheck)) {
-      throw "the Release build has FusionSettings.exe but not Qt's platform plugin: $qtPluginsCheck"
-    }
-  }
-  # bin\settings: the WinUI client, and the default settings entry point for the tray and
-  # the Start Menu shortcut. The Qt client stays at bin\FusionSettings.exe as the rollback
-  # path; nothing links to it, so there is only one "Settings" entry.
+  # bin\settings provides the WinUI entry point for the tray and Start Menu.
   if (-not $SettingsAppDir) {
     throw 'SettingsAppDir is required: pass the published WinUI settings client folder'
   }
@@ -139,30 +121,8 @@ try {
     Write-Host 'Excluded the settings client run log from the published folder: fusion-settings\trace.log'
   }
 
-  if ($includeQtSettings) {
-    $qtPlugins = Join-Path $binDir 'plugins'
-    Copy-Item -LiteralPath $qtPlugins -Destination (Join-Path $stage 'bin\plugins') -Recurse -Force
-    $qtConf = Join-Path $binDir 'qt.conf'
-    if (-not (Test-Path -LiteralPath $qtConf)) { throw 'Release build did not stage bin\qt.conf' }
-    Copy-Item -LiteralPath $qtConf -Destination (Join-Path $stage 'bin\qt.conf') -Force
-  }
-
   # data/ and lib/libime: the Fcitx data root the runtime resolves from ..\data.
   Copy-Item -LiteralPath $dataDir -Destination (Join-Path $stage 'data') -Recurse -Force
-  # The build stages the Host's catalogs under bin\data\locale, while the package
-  # keeps Fcitx data at data\locale. Copy file by file so the existing language
-  # directories are merged: copying the directory itself would nest
-  # data\locale\locale, and a wildcard under -LiteralPath would copy nothing.
-  $builtLocale = Join-Path $binDir 'data\locale'
-  if (Test-Path -LiteralPath $builtLocale) {
-    $packagedLocale = Join-Path $stage 'data\locale'
-    foreach ($file in Get-ChildItem -LiteralPath $builtLocale -Recurse -File) {
-      $relative = $file.FullName.Substring($builtLocale.Length).TrimStart('\')
-      $target = Join-Path $packagedLocale $relative
-      New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
-      Copy-Item -LiteralPath $file.FullName -Destination $target -Force
-    }
-  }
   New-Item -ItemType Directory -Force (Join-Path $stage 'lib') | Out-Null
   Copy-Item -LiteralPath (Join-Path $libDir 'libime') -Destination (Join-Path $stage 'lib\libime') -Recurse -Force
   $runtime = [ordered]@{
@@ -203,53 +163,34 @@ try {
       if (-not (Test-Path -LiteralPath $from)) { throw "Required data notice is missing: $from" }
       Copy-Item -LiteralPath $from -Destination (Join-Path $stage "licenses\runtime\$($notice[1])") -Force
     }
-    $runtime.sourceAccess = 'source/runtime/*-source.zip (pinned source)'
-    $runtime.buildInstructions = 'licenses/settings-ui/SOURCE-ACCESS.txt'
+    $runtime.sourceArchives = 'source/runtime/*-source.zip (pinned source)'
+    $runtime.sourceAccess = 'licenses/runtime-distribution/SOURCE-ACCESS.txt'
+    $runtime.buildInstructions = $runtime.sourceAccess
   }
 
-  # Package the exact upstream Chinese translation catalogs used by the Host and
-  # build the settings catalog from its pinned upstream .po file.
-  # The Host and engine catalogs always ship. The settings catalog belongs to the Qt
-  # client, so it is only built when that client is included and its source tree is given.
-  if ($includeQtSettings -and (-not $SettingsSourceRoot -or
-      -not (Test-Path -LiteralPath (Join-Path $SettingsSourceRoot 'fcitx5-configtool\po\fcitx5-configtool\zh_CN.po')))) {
-    throw 'Pass the patch-applied pinned settings source tree as -SettingsSourceRoot'
-  }
-  if (-not $VcpkgRoot) { throw 'Pass the pinned vcpkg root as -VcpkgRoot to locate msgfmt.exe' }
-  if (-not $UpstreamRoot) { throw 'Pass the pinned Fcitx upstream source root as -UpstreamRoot for the translation catalog' }
-  $msgfmt = Join-Path $VcpkgRoot 'installed\x64-windows\tools\gettext\bin\msgfmt.exe'
-  if (-not (Test-Path -LiteralPath $msgfmt)) { throw "Pinned gettext msgfmt.exe not found: $msgfmt" }
-  $localeDir = Join-Path $stage 'data\locale\zh_CN\LC_MESSAGES'
-  New-Item -ItemType Directory -Force $localeDir | Out-Null
-  # The unary comma keeps each entry as a pair; without it @() unrolls a single pair into
-  # two strings and the loop below would index the first character of the path.
-  $catalogs = @()
-  $catalogs += , @((Join-Path $UpstreamRoot 'fcitx5-chinese-addons\po\zh_CN.po'), 'fcitx5-chinese-addons.mo')
-  if ($includeQtSettings -and $SettingsSourceRoot) {
-    $catalogs += , @((Join-Path $SettingsSourceRoot 'fcitx5-configtool\po\fcitx5-configtool\zh_CN.po'), 'fcitx5-configtool.mo')
-  }
-  foreach ($translation in $catalogs) {
-    if (-not (Test-Path -LiteralPath $translation[0])) { throw "Pinned translation source missing: $($translation[0])" }
-    $oldPreference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try { & $msgfmt -o (Join-Path $localeDir $translation[1]) $translation[0] }
-    finally { $ErrorActionPreference = $oldPreference }
-    if ($LASTEXITCODE -ne 0) { throw "msgfmt failed for $($translation[0]) with exit $LASTEXITCODE" }
+  # These vcpkg ports provide the native dependency DLLs staged beside the Host.
+  $vcpkgNotices = Join-Path $stage 'licenses\runtime\vcpkg'
+  New-Item -ItemType Directory -Force $vcpkgNotices | Out-Null
+  foreach ($port in @('boost-container', 'boost-iostreams', 'boost-random', 'libiconv',
+      'getopt-win32', 'gettext-libintl', 'pkgconf', 'pthreads', 'libuv', 'zstd')) {
+    $copyright = Join-Path $VcpkgRoot "installed\x64-windows\share\$port\copyright"
+    if (-not (Test-Path -LiteralPath $copyright -PathType Leaf)) {
+      throw "Required vcpkg copyright notice is missing: $copyright"
+    }
+    Copy-Item -LiteralPath $copyright -Destination (Join-Path $vcpkgNotices "$port.txt")
   }
 
-  # Ship scoped notices and the reproducible source patch inputs, not build binaries
-  # or the full upstream repositories. SOURCE-ACCESS.txt names exact upstream revisions; the
-  # addon revision is written into the staged copy below from the pin the runtime was built at.
-  $noticeRoot = Join-Path $RepoRoot 'third_party\settings-ui'
+  # The native build supplies the catalog through the product's data tree.
+  if (-not (Test-Path -LiteralPath (Join-Path $stage 'data\locale\zh_CN\LC_MESSAGES\fcitx5-chinese-addons.mo'))) {
+    throw 'Release build is missing the pinned addons zh_CN catalog. Rebuild the native runtime.'
+  }
+
+  # Ship the runtime source-access instructions and license notices.
+  $noticeRoot = Join-Path $RepoRoot 'third_party\runtime-distribution'
   if (-not (Test-Path -LiteralPath (Join-Path $noticeRoot 'SOURCE-ACCESS.txt'))) {
     throw "Settings source-access and license notices are missing: $noticeRoot"
   }
-  Copy-Item -LiteralPath $noticeRoot -Destination (Join-Path $stage 'licenses\settings-ui') -Recurse -Force
-  New-Item -ItemType Directory -Force (Join-Path $stage 'source\settings-patches') | Out-Null
-  foreach ($patch in @('fcitx5-qt.patch')) {
-    Copy-Item -LiteralPath (Join-Path $RepoRoot "cmake\patches\settings\$patch") `
-      -Destination (Join-Path $stage "source\settings-patches\$patch") -Force
-  }
+  Copy-Item -LiteralPath $noticeRoot -Destination (Join-Path $stage 'licenses\runtime-distribution') -Recurse -Force
 
   # Reuse the existing registration scripts instead of duplicating their logic.
   foreach ($script in @('register.ps1', 'unregister.ps1', 'check-state.ps1')) {
@@ -269,36 +210,16 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
   if ($dirty) { throw 'Owner-test package must be built from a clean committed fusion-windows worktree' }
 
-  $settingsPins = Get-Content -LiteralPath (Join-Path $RepoRoot 'cmake\settings-ui\versions.cmake') -Raw
-  # `[ \t\r]*$` keeps the anchors working on a CRLF checkout, which is what a normal
-  # fresh Windows clone produces with `core.autocrlf=true`.
-  $vcpkgMatch = [Regex]::Match($settingsPins, '(?m)^set\(FUSION_SETTINGS_VCPKG_COMMIT "([0-9a-f]{40})"\)[ \t\r]*$')
-  if (-not $vcpkgMatch.Success) { throw 'Missing exact vcpkg commit pin' }
-  $runtime.vcpkg = $vcpkgMatch.Groups[1].Value
+  $pinText = Get-Content -LiteralPath (Join-Path $RepoRoot 'cmake\pins.cmake') -Raw
+  . (Join-Path $PSScriptRoot '..\source-pins.ps1')
+  $runtime.vcpkg = Get-FusionCommitPin -Text $pinText -Name FUSION_VCPKG_COMMIT
   $runtime.msvc = '14.51.36231'
   $runtime.windowsSdk = '10.0.26100.0'
-  foreach ($pair in @(@('fcitx5-configtool','FUSION_SETTINGS_CONFIGTOOL_COMMIT'),
-      @('fcitx5-qt','FUSION_SETTINGS_FCITXQT_COMMIT'),
-      @('fcitx5','FUSION_SETTINGS_FCITX5_COMMIT'),
-      @('fcitx5-chinese-addons','FUSION_SETTINGS_CHINESE_ADDONS_COMMIT'),
-      @('libime','FUSION_SETTINGS_LIBIME_COMMIT'))) {
-    $match = [Regex]::Match($settingsPins, '(?m)^set\(' + [Regex]::Escape($pair[1]) + ' "([0-9a-f]{40})"\)[ \t\r]*$')
-    if (-not $match.Success) { throw "Missing settings source pin $($pair[1])" }
-    $runtime[$pair[0]] = $match.Groups[1].Value
+  foreach ($pair in @(@('fcitx5','FUSION_FCITX5_COMMIT'),
+      @('fcitx5-chinese-addons','FUSION_CHINESE_ADDONS_COMMIT'),
+      @('libime','FUSION_LIBIME_COMMIT'))) {
+    $runtime[$pair[0]] = Get-FusionCommitPin -Text $pinText -Name $pair[1]
   }
-  # Qt is only a runtime dependency when the configtool-derived client is actually shipped.
-  if ($includeQtSettings) {
-    $runtime.qt = '6.8.3 win64_msvc2022_64'
-  }
-
-  $runtime.ecm = '6.30.0 build-time only'
-  # The settings manifest below records the fork revision the settings executable was
-  # actually built from. Read it from the same pin file the build reads, so the manifest
-  # cannot drift from versions.cmake the way a literal did.
-  $configtoolRepository = [Regex]::Match($settingsPins, '(?m)^set\(FUSION_SETTINGS_CONFIGTOOL_REPOSITORY "([^"]+)"\)[ \t\r]*$')
-  if (-not $configtoolRepository.Success) { throw 'Missing maintained configtool fork repository pin' }
-  $configtoolBranch = [Regex]::Match($settingsPins, '(?m)^set\(FUSION_SETTINGS_CONFIGTOOL_BRANCH "([^"]+)"\)[ \t\r]*$')
-  $configtoolBranchName = if ($configtoolBranch.Success) { $configtoolBranch.Groups[1].Value } else { 'windows/fusion-settings' }
   if (-not $UpstreamRoot) { throw 'The pinned native source root is required to provide corresponding runtime source' }
   foreach ($pair in @(@('fcitx5', 'fcitx5'), @('fcitx5-chinese-addons', 'chineseAddons'), @('libime', 'libime'))) {
     $path = Join-Path $UpstreamRoot $pair[0]
@@ -315,15 +236,16 @@ try {
   $files = @()
   # The shipped source-access text has to name the addon revision this package built, and it
   # must not keep a second copy of that value: the checked-in file carries a token, the value
-  # comes from cmake/settings-ui/versions.cmake, and the loop above has already required the
+  # comes from cmake/pins.cmake, and the loop above has already required the
   # built checkout to be exactly that revision. The staged copy is rewritten here, before it is
   # hashed, so the manifest covers the text that actually ships.
   $addonRevision = $runtime['fcitx5-chinese-addons']
-  $stagedSourceAccess = Join-Path $stage 'licenses\settings-ui\SOURCE-ACCESS.txt'
+  $stagedSourceAccess = Join-Path $stage 'licenses\runtime-distribution\SOURCE-ACCESS.txt'
   if (-not (Test-Path -LiteralPath $stagedSourceAccess)) {
     throw "The staged source-access text is missing: $stagedSourceAccess"
   }
-  & (Join-Path $PSScriptRoot 'source-access.ps1') -Template $stagedSourceAccess -AddonRevision $addonRevision
+  & (Join-Path $PSScriptRoot 'source-access.ps1') -Template $stagedSourceAccess `
+    -CoreRevision $runtime.fcitx5 -AddonRevision $addonRevision -LibimeRevision $runtime.libime
 
   foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName) {
     $relative = $file.FullName.Substring($stage.Length + 1) -replace '\\', '/'
@@ -354,29 +276,8 @@ try {
       defaultClientSource     = 'covered by package sourceCommit'
       selectionUi          = 'official InputMethodManager group APIs; Items/0 selected, DefaultIM preserved as fallback'
       applySemantics       = 'official inputmethod/<name> schema and setConfigForInputMethod; only changed fields are submitted, split across the URIs whose schemas describe them'
-      qtClient             = if ($includeQtSettings) {
-        [ordered]@{
-          included  = $true
-          path      = 'bin/FusionSettings.exe'
-          role      = 'rollback path only; no shortcut or tray action targets it'
-          repository = $configtoolRepository.Groups[1].Value
-          branch     = $configtoolBranchName
-          commit     = $runtime['fcitx5-configtool']
-          sourceAccess = 'licenses/settings-ui/SOURCE-ACCESS.txt'
-        }
-      } else {
-        [ordered]@{
-          included = $false
-          reason   = 'this build has FUSION_WITH_SETTINGS_UI=OFF, so no configtool-derived executable was produced'
-          rollback = 'use the previous package (fusion-0.0.0-wp7+d095a44.zip), which ships the Qt client as its settings entry'
-        }
-      }
     }
-    layout        = if ($includeQtSettings) {
-      'bin\ (Host + Tray + TSF DLL + runtime + Qt client and plugins), bin\settings\ (WinUI settings client with its own runtimes), Fcitx data under bin\data\, lib\libime\, licenses\, source\'
-    } else {
-      'bin\ (Host + Tray + TSF DLL + runtime; no Qt client in this package), bin\settings\ (WinUI settings client with its own runtimes), Fcitx data under bin\data\, lib\libime\, licenses\, source\'
-    }
+    layout        = 'bin\ (Host + Tray + TSF DLL + runtime), bin\settings\ (WinUI settings client with its own runtimes), data\, lib\libime\, licenses\, source\'
     files         = $files
   }
   $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $stage 'package.json') -Encoding UTF8

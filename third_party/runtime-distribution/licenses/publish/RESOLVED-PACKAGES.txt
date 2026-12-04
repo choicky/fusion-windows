@@ -1,0 +1,16 @@
+Microsoft.Web.WebView2 1.0.3719.77 - LICENSE.txt, NOTICE.txt
+Microsoft.Windows.AI.MachineLearning 2.1.74 - license.txt
+Microsoft.WindowsAppSDK.AI 2.5.5 - license.txt
+Microsoft.WindowsAppSDK.Foundation 2.3.12 - license.txt
+Microsoft.WindowsAppSDK.InteractiveExperiences 2.1.9 - license.txt
+Microsoft.WindowsAppSDK.ML 2.1.94 - license.txt
+Microsoft.WindowsAppSDK.Search 2.5.5 - license.txt
+Microsoft.WindowsAppSDK.Widgets 2.0.5 - license.txt
+Microsoft.WindowsAppSDK.WinUI 2.3.9 - license.txt, NOTICE.txt
+Microsoft.WindowsAppSDK 2.5.1 - license.txt, NOTICE.txt
+Microsoft.NETCore.App.Runtime.win-x64 8.0.32 - LICENSE.TXT, THIRD-PARTY-NOTICES.TXT
+Microsoft.Windows.SDK.NET.Ref 10.0.19041.57 - https://aka.ms/WinSDKLicenseURL
+System.Numerics.Tensors 9.0.0 - LICENSE.TXT, THIRD-PARTY-NOTICES.TXT
+Microsoft.WindowsAppSDK.Base 2.0.4 - license.txt, NOTICE.txt
+Microsoft.WindowsAppSDK.DWrite 2.1.0 - license.txt
+Microsoft.WindowsAppSDK.Runtime 2.5.1 - license.txt, NOTICE.txt

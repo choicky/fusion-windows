@@ -1,0 +1,33 @@
+Fusion Windows owner-test package: component notices
+
+The WinUI settings client is Fusion-owned source at the commit recorded in
+package.json.sourceCommit. Its self-contained publish under bin/settings
+includes the .NET 8 runtime and Windows App SDK components, including WebView2
+loader and projections, ONNX Runtime and DirectML. The vendor texts under
+licenses/publish are copied from the resolved NuGet packages and .NET runtime
+pack. The SDK BuildTools/MSIX packages are build-time inputs.
+
+The Fcitx runtime consists of fcitx5, LibIME and the owner-maintained
+fcitx5-chinese-addons fork, under their component-specific terms
+(LGPL-2.1-or-later). The matching source snapshots, exact revisions and
+applied product patches are described in SOURCE-ACCESS.txt and package.json.
+
+The runtime also ships these separable data files:
+- MoQi reverse-lookup data (gaboolic/moqima-tables, MIT), obtained at build time
+  from the revision and SHA-256 in the addon's
+  modules/pinyinhelper/moqima-gb18030.cmake.
+- The English lexicon and Chinese-English phrase table. Their GPL-3.0-only
+  data terms, exact sources, hashes and regeneration instructions are recorded
+  in the pinned addon's data-licenses/english/NOTICE. The notice and English
+  lexicon integrity manifest are included under licenses/runtime/.
+
+The native package also includes the vcpkg-built Boost container, iostreams
+and random DLLs, GNU libiconv/charset, gettext libintl, getopt-win32, pkgconf,
+pthreads, libuv and zstd. Their port copyright files are included under
+licenses/runtime/vcpkg and their build recipes are identified by the vcpkg
+revision in package.json. ECM, MSVC, Windows SDK, vcpkg and the gettext
+utilities are build tools. The gettext libintl DLL is a shipped runtime
+dependency and is covered by its port notice.
+
+The product source and runtime components retain their respective licensing
+terms. This package selects no repository-wide license.

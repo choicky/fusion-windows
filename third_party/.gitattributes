@@ -1,0 +1,2 @@
+# Preserve the line endings and whitespace of the bundled vendor notice texts.
+runtime-distribution/licenses/publish/** -text whitespace=-blank-at-eol,-blank-at-eof

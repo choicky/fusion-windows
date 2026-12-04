@@ -1,0 +1,29 @@
+Fusion Windows owner-test package: corresponding source and build access
+
+The product source (including the WinUI settings client, Host settings API,
+tests, build scripts, and patches) is identified by package.json.sourceCommit:
+  https://github.com/choicky/fusion-windows/tree/<sourceCommit>
+Use that commit's README "Stage 6 WP4 ? packaging and lifecycle" section for
+the native Release build, WinUI publish, ZIP assembly, and NSIS installer.
+
+The package includes the pinned upstream source snapshots under source/runtime/.
+The Windows build applies the patches in the product checkout listed in
+package.json.runtime.patches. The exact upstream source revisions are:
+  fcitx5: https://github.com/fcitx/fcitx5/tree/@FUSION_FCITX5_COMMIT@
+  fcitx5-chinese-addons: https://github.com/choicky/fcitx5-chinese-addons/tree/@FUSION_CHINESE_ADDONS_COMMIT@
+  LibIME: https://github.com/fcitx/libime/tree/@FUSION_LIBIME_COMMIT@
+The runtime revisions and the vcpkg revision are read from cmake/pins.cmake
+and recorded in package.json.runtime.
+
+The build obtains the MoQi reverse-lookup table from the URL and SHA-256 in
+the pinned addon's modules/pinyinhelper/moqima-gb18030.cmake. The addon source
+includes the English lexicon and mixed phrase table, their regeneration inputs
+and the pinned upstream references under data-licenses/english/. The runtime
+script names and hash-checks the dictionary and model inputs it downloads.
+
+The vcpkg revision in package.json identifies the native dependency recipes
+and their upstream source references in https://github.com/microsoft/vcpkg.
+The WinUI project records its Windows App SDK and SDK BuildTools dependencies
+and restores the .NET runtime and Windows App SDK components needed for its
+self-contained deployment. Vendor license and notice files are listed in
+NOTICES.txt and included with the package.
