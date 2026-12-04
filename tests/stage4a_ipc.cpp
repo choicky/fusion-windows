@@ -3584,6 +3584,7 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
     throw std::runtime_error("relocated-profile: invalid endpoint");
   const std::wstring device = std::wstring(pipe_device_path_prefix) + isolated;
   const bool shuangpin = im == "shuangpin";
+  const auto settings_uri = "fcitx://config/inputmethod/" + im;
 
   SettingsValue tree = SettingsValue::object();
   tree.entries["PageSize"] = SettingsValue::string("5");
@@ -3594,7 +3595,7 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
   tree.entries["Fuzzy"] = fuzzy;
   if (shuangpin)
     tree.entries["ShuangpinProfile"] = SettingsValue::string(profileValue);
-  require(send_setting(device, "fcitx://config/inputmethod/pinyin", tree) == SettingsStatus::Ok,
+  require(send_setting(device, settings_uri, tree) == SettingsStatus::Ok,
           std::string("relocated-profile settings accepted for ") + label);
   require(send_im_list(device, shuangpin ? std::vector<std::string>{"shuangpin", "pinyin"}
                                          : std::vector<std::string>{"pinyin", "shuangpin"}) ==
@@ -3668,12 +3669,13 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
     auto out = texts();
     auto page = controller.displayed_page();
     while (page && page->has_next) {
-      const auto next = page->current_page + 1;
+      const auto previous = texts();
       const auto decision = controller.begin_candidate_action(CandidateAction::PageNext, 0);
       ::require(decision.eaten && decision.backend_session_id, "candidate page request failed");
       page = controller.displayed_page();
-      ::require(page && page->current_page == next, "candidate pagination failed to advance");
       const auto entries = texts();
+      ::require(page && page->has_prev && entries != previous,
+                "candidate pagination failed to advance");
       out.insert(out.end(), entries.begin(), entries.end());
     }
     return out;
@@ -3684,6 +3686,27 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
       if (work.operation.type == BackendOperation::Type::SetPreedit)
         controller.settle_state(work.key, EditResult::AppliedReadback);
     ::require(texts().empty(), "Escape did not clear the candidate list");
+  };
+  const auto spell = [&](bool enabled) {
+    SettingsValue delta = SettingsValue::object();
+    delta.entries["SpellEnabled"] = SettingsValue::string(enabled ? "True" : "False");
+    require(send_setting(device, settings_uri, delta) == SettingsStatus::Ok,
+            tag + "SpellEnabled setting applied");
+  };
+  const auto compare_spell_lists = [&](const std::string &raw) {
+    const auto with_spell = all_candidates();
+    cancel();
+    spell(false);
+    type(raw);
+    const auto without_spell = all_candidates();
+    cancel();
+    spell(true);
+    if (with_spell != without_spell) {
+      print(raw + " SpellEnabled=True (all pages)", with_spell);
+      print(raw + " SpellEnabled=False (all pages)", without_spell);
+    }
+    require(with_spell == without_spell, tag + raw + " has identical full lists");
+    return with_spell;
   };
   const auto page_has = [&](const std::string &needle) {
     for (const auto &t : texts())
@@ -3733,17 +3756,22 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
             return false;
           }(),
       tag + "uppercase UI is offered");
-  commit_first();
-  type(dong + "ui" + zhang);
-  require(
-      [&]() {
-        for (const auto &t : texts())
-          if (t.find("UI") != std::string::npos)
-            return false;
-        return true;
-      }(),
-      tag + "lowercase ui does not offer uppercase UI");
-  commit_first();
+  // The paired case probes admission. Do not teach the Host the uppercase
+  // candidate before asking it to evaluate the lowercase spelling.
+  cancel();
+  const auto lower_ui = dong + "ui" + zhang;
+  type(lower_ui);
+  if (profile && !profile->table().contains("ui")) {
+    // Invalid Shuangpin syllables can render ASCII through the classical
+    // decoder. Verify that enabling mixed input adds nothing to this spelling.
+    compare_spell_lists(lower_ui);
+  } else {
+    const auto page = texts();
+    require(std::none_of(page.begin(), page.end(), [](const auto &text) {
+              return text.find("UI") != std::string::npos;
+            }), tag + "lowercase ui does not offer uppercase UI");
+    cancel();
+  }
 
   type("mac");
   require(page_has("Mac"), tag + "mac -> Mac");
@@ -3773,29 +3801,12 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
           }), tag + "iph has no fused iPhone on page 1");
   cancel();
 
-  const auto spell = [&](bool enabled) {
-    SettingsValue delta = SettingsValue::object();
-    delta.entries["SpellEnabled"] = SettingsValue::string(enabled ? "True" : "False");
-    require(send_setting(device, "fcitx://config/inputmethod/pinyin", delta) == SettingsStatus::Ok,
-            tag + "SpellEnabled setting applied");
-  };
   for (const std::string word : {"interesting", "umbrella", "vacation"}) {
     type(word);
     // Match the fork test's full-pinyin handling and use LibIME's parser
     // initial set for Shuangpin, including custom profiles.
     if (!profile || !profile->validInitial().contains(word.front())) {
-      const auto with_spell = all_candidates();
-      cancel();
-      spell(false);
-      type(word);
-      const auto without_spell = all_candidates();
-      cancel();
-      spell(true);
-      if (with_spell != without_spell) {
-        print(word + " SpellEnabled=True (all pages)", with_spell);
-        print(word + " SpellEnabled=False (all pages)", without_spell);
-      }
-      require(with_spell == without_spell, tag + word + " has identical full lists");
+      const auto with_spell = compare_spell_lists(word);
       if (!shuangpin && word == "interesting")
         require(std::none_of(with_spell.begin(), with_spell.end(), [](const auto &text) {
                   return text.starts_with("Intel");
@@ -3846,18 +3857,67 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
     }
   }
 
-  type(".");
-  std::string comment;
-  if (const auto page = controller.displayed_page()) {
-    for (const auto &e : page->entries) {
-      if (!e.placeholder && e.text == ".") {
-        comment = e.comment;
-        break;
+  const auto punctuation = [&](char key) {
+    const auto decision = controller.begin_key(physical(key), true);
+    require(decision.eaten && decision.backend_session_id, tag + "punctuation reaches Fcitx");
+    std::string committed;
+    for (const auto &work : decision.frontend) {
+      if (work.operation.type == BackendOperation::Type::CommitText) {
+        const auto ticket = controller.open_effect(work.key);
+        ::require(ticket.has_value(), "punctuation commit ticket");
+        controller.settle_effect(*ticket, EditResult::AppliedReadback);
+        committed += work.operation.text;
+      } else if (work.operation.type == BackendOperation::Type::SetPreedit) {
+        controller.settle_state(work.key, EditResult::AppliedReadback);
       }
     }
+    const auto page = controller.displayed_page();
+    std::cout << tag << key << " committed=[" << committed << "] page="
+              << (page ? "present" : "absent");
+    if (page)
+      for (const auto &entry : page->entries)
+        if (!entry.placeholder)
+          std::cout << " [" << entry.text << "] comment=[" << entry.comment << ']';
+    std::cout << '\n';
+    return committed;
+  };
+  require(punctuation('[').empty(), tag + "[ opens choices without committing");
+  require(texts() == std::vector<std::string>{"【", "「", "『", "❲", "［"},
+          tag + "[ shows the five expected first-page choices");
+  // The stock table has six results. With five rows per page the half-width
+  // entry can be on page 2, so check the whole punctuation list.
+  bool half_width = false;
+  auto bracket_page = controller.displayed_page();
+  while (bracket_page) {
+    for (const auto &entry : bracket_page->entries)
+      if (!entry.placeholder && entry.text == "[") {
+        std::cout << tag << "[ half-width entry comment=[" << entry.comment << "]\n";
+        half_width = entry.comment == "（半角）";
+      }
+    if (half_width || !bracket_page->has_next)
+      break;
+    const bool had_previous = bracket_page->has_prev;
+    const auto before = texts();
+    const auto turn = controller.begin_candidate_action(CandidateAction::PageNext, 0);
+    ::require(turn.eaten && turn.backend_session_id && turn.frontend.empty(),
+              "punctuation page request must not write text");
+    bracket_page = controller.displayed_page();
+    ::require(bracket_page && bracket_page->has_prev &&
+                  (!had_previous || texts() != before),
+              "punctuation page did not advance");
   }
-  require(comment == "\uFF08\u534A\u89D2\uFF09", tag + ". shows （半角）");
-  commit_first();
+  require(half_width, tag + "[ offers the translated half-width entry");
+  // Backspace is the punctuation mode's explicit cancel key.
+  const auto backspace = controller.begin_key(translate_key(0x08, false, false, false), true);
+  for (const auto &work : backspace.frontend) {
+    ::require(work.operation.type != BackendOperation::Type::CommitText,
+              "canceling punctuation must not commit");
+    if (work.operation.type == BackendOperation::Type::SetPreedit)
+      controller.settle_state(work.key, EditResult::AppliedReadback);
+  }
+  require(backspace.eaten && !controller.displayed_page(), tag + "Backspace cancels [");
+  require(punctuation('.') == "。" && !controller.displayed_page(),
+          tag + ". commits 。 directly without a candidate page");
 
   controller.destroy();
   std::cout << "PASS relocated profile " << label << "\n";
