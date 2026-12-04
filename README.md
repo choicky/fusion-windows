@@ -637,8 +637,9 @@ exactly there, with `SOURCE_CODE_ERROR` and "not a valid assembly", before `inst
 
 **Build the WinUI owner-test package.** From a clean checkout in an x64 Visual
 Studio Developer PowerShell with MSVC, the Windows SDK, CMake and Ninja on
-PATH, choose a fresh build work root and run these commands from the repository
-root. The work root may be under the Windows user profile. Use Windows
+PATH, choose a fresh, short build work root and run these commands from the
+repository root. The work root may be under the Windows user profile. A short
+root helps keep vcpkg's nested build and install paths within toolchain limits. Use Windows
 PowerShell 5.1 for the packaging scripts. Set the vcpkg binary source to
 `clear` in this shell so restored binaries cannot carry another work root into
 the exact package guard.
