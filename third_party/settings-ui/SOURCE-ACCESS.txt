@@ -4,7 +4,7 @@ The owner-test package's package.json identifies the exact fusion-windows source
   https://github.com/choicky/fusion-windows/tree/<sourceCommit>
 Replace <sourceCommit> with package.json.sourceCommit. The source includes src/settings/main.cpp and dbusprovider.cpp, the Host settings API, tests, build scripts, and pinned-source manifest. The package supplies the separate fcitx5-qt patch in source/settings-patches/.
 
-The settings build uses these exact upstream/fork revisions (also recorded in cmake/settings-ui/versions.cmake):
+The settings build uses these exact upstream/fork revisions (also recorded in cmake/pins.cmake):
   configtool upstream base: https://github.com/fcitx/fcitx5-configtool/tree/9bd6022c6f5f768d32b6dbe2012358e4cdb1116b
   maintained configtool adaptation PR: https://github.com/choicky/fcitx5-configtool/pull/2, branch windows/fusion-settings, commit abc2c6644b030d761d3d5e7c27c888af019e63f0
   pinned configtool fork commit: https://github.com/choicky/fcitx5-configtool/tree/abc2c6644b030d761d3d5e7c27c888af019e63f0
@@ -14,7 +14,7 @@ The settings build uses these exact upstream/fork revisions (also recorded in cm
     (The addon revision is not written twice. The repository copy of this file carries the
     token above, and tools/package/source-access.ps1 — called by build-package.ps1 while the
     package is staged — replaces it with the value of FUSION_SETTINGS_CHINESE_ADDONS_COMMIT
-    from cmake/settings-ui/versions.cmake, which is also
+    from cmake/pins.cmake, which is also
     the revision tools/fcitx/build-native.ps1 checks out and package.json records as
     runtime["fcitx5-chinese-addons"]; packaging refuses a staged copy that still holds the
     token or that does not link that revision. It carries the MoQi auxiliary filter and the

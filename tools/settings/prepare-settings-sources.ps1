@@ -9,7 +9,7 @@ if (-not $RepoRoot) { $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..'
 $BuildRoot = [IO.Path]::GetFullPath($BuildRoot)
 $sourceRoot = Join-Path $BuildRoot 'settings-upstream'
 New-Item -ItemType Directory -Force $sourceRoot | Out-Null
-$pinsPath = Join-Path $RepoRoot 'cmake\settings-ui\versions.cmake'
+$pinsPath = Join-Path $RepoRoot 'cmake\pins.cmake'
 $pinText = Get-Content -LiteralPath $pinsPath -Raw
 function Get-Pin([string]$Name) {
   # Tolerate a CRLF checkout: with `core.autocrlf=true` the line ends in `\r\n`, and

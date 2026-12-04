@@ -2,7 +2,7 @@
 #
 # The shipped document names the exact fcitx5-chinese-addons revision the runtime was built
 # from. That value already has one authoritative home — FUSION_SETTINGS_CHINESE_ADDONS_COMMIT in
-# cmake/settings-ui/versions.cmake, which tools/fcitx/build-native.ps1 also checks out and
+# cmake/pins.cmake, which tools/fcitx/build-native.ps1 also checks out and
 # package.json records — so the checked-in document carries a token instead of a third copy of
 # the sha, and this script is the single place that fills it in. build-package.ps1 calls it on
 # the staged copy and refuses the package if the result does not link the revision it built.

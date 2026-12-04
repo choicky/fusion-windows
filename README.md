@@ -92,7 +92,7 @@ dependency tracking work.
 `tools/fcitx/build-native.ps1` pins `choicky/fcitx5-chinese-addons` beside the
 official Fcitx core (`a7f2528`) and LibIME (`171edcf`), so the MoQi auxiliary filter and the
 mixed Chinese/English pipeline have one implementation for both products.
-`cmake/settings-ui/versions.cmake` pins the same revision,
+`cmake/pins.cmake` pins the same revision,
 `tools/package/build-package.ps1` refuses to package a runtime checkout that is not it, and both
 the packaged `SOURCE-ACCESS.txt` link and the `package.json` record are generated from it. The
 fork's `fusion` branch is the shared line. The Windows pin carries `98a8cc5` (the locale-domain fix,

@@ -86,7 +86,7 @@ $taskSourceRoot=Join-Path $WorkRoot 'upstream'
 New-Item -ItemType Directory -Force $taskSourceRoot | Out-Null
 $taskCore=Get-PinnedSource 'fcitx5' 'https://github.com/fcitx/fcitx5.git' 'a7f2528773ebfec98a20c49b6eea2333110b1c88' $taskSourceRoot
 # The Chinese engine is the owner-maintained fork, from the same `fusion` line the Android
-# product builds. This revision and the one in cmake/settings-ui/versions.cmake are the same
+# product builds. This revision and the one in cmake/pins.cmake are the same
 # pin — build-package.ps1 refuses to package a runtime checkout that disagrees, and the
 # packaged source-access link and manifest record are generated from that value — so the two
 # declarations cannot silently diverge. The products still pin their own revisions: sharing a

@@ -269,7 +269,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
   if ($dirty) { throw 'Owner-test package must be built from a clean committed fusion-windows worktree' }
 
-  $settingsPins = Get-Content -LiteralPath (Join-Path $RepoRoot 'cmake\settings-ui\versions.cmake') -Raw
+  $settingsPins = Get-Content -LiteralPath (Join-Path $RepoRoot 'cmake\pins.cmake') -Raw
   # `[ \t\r]*$` keeps the anchors working on a CRLF checkout, which is what a normal
   # fresh Windows clone produces with `core.autocrlf=true`.
   $vcpkgMatch = [Regex]::Match($settingsPins, '(?m)^set\(FUSION_SETTINGS_VCPKG_COMMIT "([0-9a-f]{40})"\)[ \t\r]*$')
@@ -294,7 +294,7 @@ try {
   $runtime.ecm = '6.30.0 build-time only'
   # The settings manifest below records the fork revision the settings executable was
   # actually built from. Read it from the same pin file the build reads, so the manifest
-  # cannot drift from versions.cmake the way a literal did.
+  # cannot drift from pins.cmake the way a literal did.
   $configtoolRepository = [Regex]::Match($settingsPins, '(?m)^set\(FUSION_SETTINGS_CONFIGTOOL_REPOSITORY "([^"]+)"\)[ \t\r]*$')
   if (-not $configtoolRepository.Success) { throw 'Missing maintained configtool fork repository pin' }
   $configtoolBranch = [Regex]::Match($settingsPins, '(?m)^set\(FUSION_SETTINGS_CONFIGTOOL_BRANCH "([^"]+)"\)[ \t\r]*$')
@@ -315,7 +315,7 @@ try {
   $files = @()
   # The shipped source-access text has to name the addon revision this package built, and it
   # must not keep a second copy of that value: the checked-in file carries a token, the value
-  # comes from cmake/settings-ui/versions.cmake, and the loop above has already required the
+  # comes from cmake/pins.cmake, and the loop above has already required the
   # built checkout to be exactly that revision. The staged copy is rewritten here, before it is
   # hashed, so the manifest covers the text that actually ships.
   $addonRevision = $runtime['fcitx5-chinese-addons']
