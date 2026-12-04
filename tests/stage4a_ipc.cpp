@@ -3783,17 +3783,87 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
   require(page_has("ETF"), tag + "etf -> ETF");
   commit_first();
 
+  // Use the active LibIME mapping for the short readings, including sp.dat.
+  for (const std::string raw : {"ip", "ih", "ai", "if", "pb"}) {
+    type(raw);
+    const auto syllables = profile
+                               ? libime::PinyinEncoder::shuangpinToSyllablesWithFuzzyFlags(
+                                     raw, *profile, libime::PinyinFuzzyFlag::None)
+                               : libime::PinyinEncoder::stringToSyllablesWithFuzzyFlags(
+                                     raw, nullptr, libime::PinyinFuzzyFlag::None);
+    const bool complete = std::any_of(syllables.begin(), syllables.end(), [](const auto &entry) {
+      const auto &finals = entry.second;
+      return std::any_of(finals.begin(), finals.end(), [](const auto &final) {
+        return final.first != libime::PinyinFinal::Invalid &&
+               final.second == libime::PinyinFuzzyFlag::None;
+      });
+    });
+    if (complete) {
+      const auto page = texts();
+      require(std::none_of(page.begin(), page.end(), has_latin),
+              tag + raw + " has no English candidate on page 1");
+    }
+    cancel();
+    if (raw == "ip" || (complete && raw == "ai")) {
+      std::string upper = raw;
+      for (auto &letter : upper)
+        letter = static_cast<char>(letter - 'a' + 'A');
+      type(upper);
+      require(page_has(upper), tag + upper + " is offered on page 1");
+      cancel();
+    }
+  }
+
+  const auto require_leading = [&](const std::string &raw, const std::string &canonical,
+                                   const std::string &literal) {
+    const auto page = texts();
+    const auto end = page.begin() + std::min<std::size_t>(2, page.size());
+    require(std::find(page.begin(), end, canonical) != end,
+            tag + raw + " offers " + canonical + " within the first two rows");
+    require(!page_has(literal), tag + raw + " has no " + literal + " on page 1");
+    cancel();
+  };
+
+  type("ipho");
+  require_leading("ipho", "iPhone", "iphone");
+  type("iph");
+  require(!page_has("iphone"), tag + "iph has no lowercase iphone on page 1");
+  if (!shuangpin || profileValue == "ABC") {
+    const auto page = texts();
+    const auto candidates = all_candidates();
+    require(candidates == page && !candidates.empty() && candidates.back() == "iPhone" &&
+                std::count(candidates.begin(), candidates.end(), "iPhone") == 1,
+            tag + "iph shows iPhone after the classical candidates on a single page");
+  } else {
+    require(!page_has("iPhone"), tag + "iph has no iPhone on page 1");
+  }
+  cancel();
+
+  for (const std::string raw : {"chat", "chatg", "chatgp"}) {
+    type(raw);
+    require_leading(raw, "ChatGPT", "chatgpt");
+  }
+  type("chatgpt");
+  require(page_has("ChatGPT") && page_has("chatgpt"),
+          tag + "chatgpt offers both ChatGPT and chatgpt on page 1");
+  cancel();
+
+  type("goog");
+  const auto goog = texts();
+  require(std::count_if(goog.begin(), goog.end(), [](const std::string &text) {
+            return text.size() > 4 && (text.starts_with("goog") || text.starts_with("Goog")) &&
+                   std::all_of(text.begin(), text.end(), [](unsigned char c) { return c < 0x80; });
+          }) <= 1,
+          tag + "goog has at most one completion on page 1");
+  cancel();
+
   const auto iphone_prefix = encode_syllables({"wo", "xiang", "mai"}, profile.get());
   type(iphone_prefix + "iphone");
   require(page_has("我想买iPhone"), tag + "我想买iPhone is on page 1");
   commit_first();
 
   type(iphone_prefix + "ipho");
-  const auto completion = texts();
-  require(std::find(completion.begin(), completion.end(), "我想买iPhone") <
-              completion.begin() + std::min<std::size_t>(2, completion.size()),
-          tag + "ipho completes 我想买iPhone within the first two rows");
-  cancel();
+  require_leading(iphone_prefix + "ipho", "我想买iPhone", "我想买iphone");
   type(iphone_prefix + "iph");
   const auto short_completion = texts();
   require(std::none_of(short_completion.begin(), short_completion.end(), [&](const auto &text) {
