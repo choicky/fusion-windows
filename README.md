@@ -639,11 +639,14 @@ exactly there, with `SOURCE_CODE_ERROR` and "not a valid assembly", before `inst
 Studio Developer PowerShell with MSVC, the Windows SDK, CMake and Ninja on
 PATH, choose a fresh build work root and run these commands from the repository
 root. The work root may be under the Windows user profile. Use Windows
-PowerShell 5.1 for the packaging scripts.
+PowerShell 5.1 for the packaging scripts. Set the vcpkg binary source to
+`clear` in this shell so restored binaries cannot carry another work root into
+the exact package guard.
 
 ```powershell
 $WorkRoot = '<absolute work root>'
 chcp 65001
+$env:VCPKG_BINARY_SOURCES = 'clear'
 powershell -ExecutionPolicy Bypass -File tools\fcitx\build-native.ps1 -Configuration Release -WorkRoot "$WorkRoot/native"
 cmake -S . -B "$WorkRoot/build-release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DFUSION_WITH_FCITX5=ON -DFUSION_WITH_SETTINGS_UI=OFF "-DFUSION_FCITX5_ROOT=$WorkRoot/native/runtime-release" "-DCMAKE_TOOLCHAIN_FILE=$WorkRoot/native/deps/vcpkg/scripts/buildsystems/vcpkg.cmake"
 cmake --build "$WorkRoot/build-release"
