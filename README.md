@@ -648,7 +648,7 @@ the exact package guard.
 $WorkRoot = '<absolute work root>'
 chcp 65001
 $env:VCPKG_BINARY_SOURCES = 'clear'
-powershell -ExecutionPolicy Bypass -File tools\fcitx\build-native.ps1 -Configuration Release -WorkRoot "$WorkRoot/native"
+powershell -ExecutionPolicy Bypass -File tools\fcitx\build-native.ps1 -Configuration Release -WorkRoot "$WorkRoot/native" -UseCurrentToolchainEnvironment
 cmake -S . -B "$WorkRoot/build-release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DFUSION_WITH_FCITX5=ON -DFUSION_WITH_SETTINGS_UI=OFF "-DFUSION_FCITX5_ROOT=$WorkRoot/native/runtime-release" "-DCMAKE_TOOLCHAIN_FILE=$WorkRoot/native/deps/vcpkg/scripts/buildsystems/vcpkg.cmake"
 cmake --build "$WorkRoot/build-release"
 ```
