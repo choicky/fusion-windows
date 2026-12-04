@@ -3548,6 +3548,8 @@ SettingsStatus send_setting(const std::wstring &device, const std::string &uri,
     return SettingsStatus::Timeout;
   detail::Reader reader{reply->payload.data(), reply->payload.size()};
   auto status = deserialize_settings_status(reader);
+  if (status && status->status != SettingsStatus::Ok)
+    std::cerr << "relocated-profile settings: " << status->error << "\n";
   return status ? status->status : SettingsStatus::Error;
 }
 
@@ -3585,7 +3587,7 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
 
   SettingsValue tree = SettingsValue::object();
   tree.entries["PageSize"] = SettingsValue::string("5");
-  tree.entries["VASQuickphrase"] = SettingsValue::string("False");
+  tree.entries["VAsQuickphrase"] = SettingsValue::string("False");
   SettingsValue fuzzy = SettingsValue::object();
   fuzzy.entries["Correction"] = SettingsValue::string("None");
   tree.entries["Fuzzy"] = fuzzy;
