@@ -12,6 +12,17 @@ internal static class Program
         Console.WriteLine("Fusion settings client core — focused checks");
         Console.WriteLine();
 
+        if (args is ["--online-dictionary", var catalogDir, var tag, var tempRoot])
+        {
+            if (!TryIsolatedEndpoint(out var endpoint))
+            {
+                Console.Error.WriteLine("Set FUSION_SETTINGS_TEST_PIPE to the writable isolated Host.");
+                return 2;
+            }
+            await OnlineDictionaryTests.RunAsync(endpoint, catalogDir, tag, tempRoot).ConfigureAwait(false);
+            return Harness.Report();
+        }
+
         // A post-restart check is a different run on purpose: the Host has been stopped and
         // started again against the same profile, and all this run does is read what the
         // previous one wrote. Nothing is edited, so nothing is overwritten.
@@ -27,6 +38,7 @@ internal static class Program
                                               punctuationExpectation).ConfigureAwait(false);
         }
 
+        await DictionaryCatalogTests.RunAsync().ConfigureAwait(false);
         WireTests.Run();
         ModelTests.Run();
         KeyTests.Run();

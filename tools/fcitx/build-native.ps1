@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference='Stop'
 $taskRepoRoot=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $PSScriptRoot '..\source-pins.ps1')
+. (Join-Path $PSScriptRoot '..\pinned-resource.ps1')
 $taskPinText=Get-Content -LiteralPath (Join-Path $taskRepoRoot 'cmake\pins.cmake') -Raw
 $taskCoreCommit=Get-FusionCommitPin -Text $taskPinText -Name FUSION_FCITX5_COMMIT
 $taskChineseCommit=Get-FusionCommitPin -Text $taskPinText -Name FUSION_CHINESE_ADDONS_COMMIT
@@ -68,26 +69,6 @@ function Get-PinnedSource([string]$Name,[string]$Url,[string]$Commit,[string]$Pa
   $taskHead=(& git -C $taskPath rev-parse HEAD).Trim()
   if($LASTEXITCODE -ne 0 -or $taskHead -ne $Commit) {throw "Preserve and inspect unexpected source HEAD at $taskPath"}
   return $taskPath
-}
-function Get-PinnedDownload([string]$Name,[string]$Url,[string]$Sha256) {
-  # One rule for every build-time resource: keep it in the task's resource cache and reuse
-  # it only while its SHA-256 is the pinned one; a mismatch re-downloads rather than
-  # silently building against bytes nobody pinned. Everything here is fetched at build
-  # time, so a built and packaged product never needs the network for its own data.
-  $taskCache=Join-Path $WorkRoot 'resources'
-  New-Item -ItemType Directory -Force $taskCache | Out-Null
-  $taskFile=Join-Path $taskCache $Name
-  if((Test-Path -LiteralPath $taskFile) -and
-     (Get-FileHash -LiteralPath $taskFile -Algorithm SHA256).Hash -eq $Sha256) {return $taskFile}
-  # -UseBasicParsing: Windows PowerShell 5.1 otherwise routes the response through the IE
-  # engine, which is unavailable in this non-interactive session ("Windows PowerShell 处于
-  # 非交互模式"), so the pinned resource could not be fetched at all.
-  Invoke-WebRequest -Uri $Url -OutFile $taskFile -UseBasicParsing
-  if((Get-FileHash -LiteralPath $taskFile -Algorithm SHA256).Hash -ne $Sha256) {
-    Remove-Item -LiteralPath $taskFile -Force
-    throw "Resource hash mismatch: $Name"
-  }
-  return $taskFile
 }
 $taskSourceRoot=Join-Path $WorkRoot 'upstream'
 New-Item -ItemType Directory -Force $taskSourceRoot | Out-Null
@@ -166,7 +147,7 @@ if(-not $taskMoqiCommit -or -not $taskMoqiUrl -or -not $taskMoqiHash) {throw "Ca
 $taskMoqiUrl=$taskMoqiUrl.Replace('${MOQI_TABLE_COMMIT}',$taskMoqiCommit)
 if($taskMoqiUrl -match '\$\{') {throw "Unresolved CMake variable in the MoQi table URL: $taskMoqiUrl"}
 Write-Output ('MoQi table URL: '+$taskMoqiUrl)
-$taskMoqiTable=Get-PinnedDownload 'moqima_gb18030.txt' $taskMoqiUrl $taskMoqiHash
+$taskMoqiTable=Get-PinnedDownload $WorkRoot 'moqima_gb18030.txt' $taskMoqiUrl $taskMoqiHash
 $taskMoqiTargetDir=Join-Path $taskChineseBuild 'chinese\modules\pinyinhelper'
 New-Item -ItemType Directory -Force $taskMoqiTargetDir | Out-Null
 Copy-Item -LiteralPath $taskMoqiTable -Destination (Join-Path $taskMoqiTargetDir 'moqima_gb18030.txt') -Force
@@ -219,7 +200,7 @@ Invoke-Native (Join-Path $taskVcpkg 'installed\x64-windows\tools\gettext\bin\msg
 Write-Output '[5/5] Dictionaries and the language model'
 $taskResources=Join-Path $WorkRoot 'resources'
 function Get-Resource([string]$Name,[string]$Hash) {
-  $taskArchive=Get-PinnedDownload $Name ('https://download.fcitx-im.org/data/'+$Name) $Hash
+  $taskArchive=Get-PinnedDownload $WorkRoot $Name ('https://download.fcitx-im.org/data/'+$Name) $Hash
   Push-Location $taskResources
   try {Invoke-Native 'cmake' @('-E','tar','xf',$taskArchive)} finally {Pop-Location}
 }

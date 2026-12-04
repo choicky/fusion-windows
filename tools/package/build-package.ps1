@@ -105,7 +105,11 @@ try {
       throw "the published settings client is missing $requiredAppFile ($SettingsAppDir)"
     }
   }
+  . (Join-Path $PSScriptRoot 'runtime-notices.ps1')
+  $noticeInventory = Join-Path $RepoRoot 'third_party/runtime-distribution/licenses/publish/RESOLVED-PACKAGES.txt'
+  Assert-FusionRuntimeNotices $SettingsAppDir $noticeInventory
   Copy-Item -LiteralPath $SettingsAppDir -Destination (Join-Path $stage 'bin\settings') -Recurse -Force
+  Remove-Item -LiteralPath (Join-Path $stage 'bin/settings/fusion-publish.assets.json')
   # Portable PDBs are debug artifacts and carry the builder's source paths; they are
   # not product files. Drop them so the shipped folder is relocatable.
   Get-ChildItem -LiteralPath (Join-Path $stage 'bin\settings') -Recurse -File -Filter '*.pdb' -ErrorAction SilentlyContinue |
@@ -188,7 +192,7 @@ try {
   # Ship the runtime source-access instructions and license notices.
   $noticeRoot = Join-Path $RepoRoot 'third_party\runtime-distribution'
   if (-not (Test-Path -LiteralPath (Join-Path $noticeRoot 'SOURCE-ACCESS.txt'))) {
-    throw "Settings source-access and license notices are missing: $noticeRoot"
+    throw "Runtime source-access and license notices are missing: $noticeRoot"
   }
   Copy-Item -LiteralPath $noticeRoot -Destination (Join-Path $stage 'licenses\runtime-distribution') -Recurse -Force
 
@@ -212,6 +216,20 @@ try {
 
   $pinText = Get-Content -LiteralPath (Join-Path $RepoRoot 'cmake\pins.cmake') -Raw
   . (Join-Path $PSScriptRoot '..\source-pins.ps1')
+  . (Join-Path $PSScriptRoot '..\pinned-resource.ps1')
+  . (Join-Path $PSScriptRoot 'dictionary-catalog.ps1')
+  $dictionaryTag = Get-FusionSourcePin $pinText FUSION_DICTIONARY_RELEASE 'dictionary-v[0-9]+\.[0-9]+\.[0-9]+'
+  $dictionaryIndexHash = Get-FusionSourcePin $pinText FUSION_DICTIONARY_INDEX_SHA256 '[0-9a-f]{64}'
+  $dictionarySumsHash = Get-FusionSourcePin $pinText FUSION_DICTIONARY_SUMS_SHA256 '[0-9a-f]{64}'
+  $catalogDir = Join-Path $stage 'bin/settings/dictionary-catalog'
+  New-Item -ItemType Directory -Path $catalogDir | Out-Null
+  $dictionaryBase = "https://github.com/choicky/fcitx5-fusion/releases/download/$dictionaryTag"
+  foreach ($asset in @(@('index.json', $dictionaryIndexHash), @('SHA256SUMS', $dictionarySumsHash))) {
+    $fetched = Get-PinnedDownload $OutDir "$dictionaryTag-$($asset[0])" "$dictionaryBase/$($asset[0])" $asset[1]
+    Copy-Item -LiteralPath $fetched -Destination (Join-Path $catalogDir $asset[0])
+  }
+  Assert-FusionDictionaryCatalog $catalogDir $PSScriptRoot
+  $dictionaryRelease = [ordered]@{ tag = $dictionaryTag; indexSha256 = $dictionaryIndexHash; sumsSha256 = $dictionarySumsHash }
   $runtime.vcpkg = Get-FusionCommitPin -Text $pinText -Name FUSION_VCPKG_COMMIT
   $runtime.msvc = '14.51.36231'
   $runtime.windowsSdk = '10.0.26100.0'
@@ -266,6 +284,7 @@ try {
     builtOn       = $env:COMPUTERNAME
     configuration = 'Release'
     runtime       = $runtime
+    dictionaryRelease = $dictionaryRelease
     settings      = [ordered]@{
       implementationStatus = 'implemented, compiled and tested against an isolated Host; the window was launched and its pages captured'
       experimentalResult   = 'not owner-installed, not owner-accepted, not registered; owner-test package only'
