@@ -25,7 +25,10 @@ param(
   # punctuation comment. Set (for example zh_CN): pass LANGUAGE to the Host and
   # require the translated comment as well.
   [string]$Language = '',
-  [string]$RequirePunctuationComment = ''
+  [string]$RequirePunctuationComment = '',
+  [string]$InputMethod = '',
+  [string]$ShuangpinProfile = '',
+  [string]$CustomProfile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -68,6 +71,12 @@ try {
   }
   if (-not (Test-Path -LiteralPath (Join-Path $packageRoot 'lib\libime\zh_CN.lm'))) {
     throw "the package has no lib\libime\zh_CN.lm: $packageRoot"
+  }
+
+  if ($CustomProfile) {
+    $customDir = Join-Path $packageRoot 'config\fcitx5\pinyin'
+    New-Item -ItemType Directory -Force $customDir | Out-Null
+    Copy-Item -LiteralPath $CustomProfile -Destination (Join-Path $customDir 'sp.dat')
   }
 
   $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -132,6 +141,8 @@ try {
   }
 
   $oldPipe = $env:FUSION_STAGE4A_INTEGRATION_PIPE
+  $oldCustomProfile = $env:FUSION_STAGE4A_CUSTOM_PROFILE
+  $oldPunctuationComment = $env:FUSION_STAGE4A_PUNCTUATION_COMMENT
   # Windows PowerShell 5.1 turns a native program's stderr into a terminating error
   # while ErrorActionPreference is Stop; the exit code and the captured text are the
   # contract here, so relax it around the driver call only.
@@ -139,11 +150,21 @@ try {
   try {
     $ErrorActionPreference = 'Continue'
     $env:FUSION_STAGE4A_INTEGRATION_PIPE = $pipeName
-    $stage4aOutput = & $Stage4a relocated 2>&1
+    if ($CustomProfile) {
+      $env:FUSION_STAGE4A_CUSTOM_PROFILE = (Resolve-Path -LiteralPath $CustomProfile).Path
+    }
+    if ($InputMethod) {
+      $env:FUSION_STAGE4A_PUNCTUATION_COMMENT = $RequirePunctuationComment
+      $stage4aOutput = & $Stage4a relocated-profile $InputMethod $ShuangpinProfile $ShuangpinProfile 2>&1
+    } else {
+      $stage4aOutput = & $Stage4a relocated 2>&1
+    }
     $stage4aCode = $LASTEXITCODE
   } finally {
     $ErrorActionPreference = $previousPreference
     $env:FUSION_STAGE4A_INTEGRATION_PIPE = $oldPipe
+    $env:FUSION_STAGE4A_CUSTOM_PROFILE = $oldCustomProfile
+    $env:FUSION_STAGE4A_PUNCTUATION_COMMENT = $oldPunctuationComment
   }
   $stage4aText = ($stage4aOutput | Out-String)
   Write-Host $stage4aText
@@ -158,7 +179,7 @@ try {
   if ($stage4aCode -ne 0) {
     throw "stage4a relocated failed with exit $stage4aCode"
   }
-  if ($stage4aText -notmatch 'PASS relocated package language model ranking') {
+  if (-not $InputMethod -and $stage4aText -notmatch 'PASS relocated package language model ranking') {
     throw "stage4a relocated did not report its final PASS line"
   }
   if ($languageModelLine -notmatch 'loaded=1') {
@@ -172,6 +193,11 @@ try {
   # The half-width punctuation candidate's comment is translated through the
   # chinese-addons gettext domain. Report what this run's environment selected;
   # a caller that states -RequirePunctuationComment makes it an assertion.
+  if ($InputMethod) {
+    if ($stage4aText -notmatch 'PASS relocated profile') { throw 'profile driver did not pass' }
+    Write-Host ("PASS relocated profile package: " + $languageModelLine.Trim())
+    exit 0
+  }
   $commentMatch = [regex]::Match($stage4aText, 'relocated punctuation comment: (.*)')
   if (-not $commentMatch.Success) {
     throw 'stage4a relocated did not report the punctuation comment'

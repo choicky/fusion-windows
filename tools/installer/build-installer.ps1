@@ -1,3 +1,4 @@
+#Requires -PSEdition Desktop
 # Build the single-EXE installer from an owner-test package.
 #
 # The EXE is a thin distribution wrapper: it carries the package that

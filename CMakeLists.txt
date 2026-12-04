@@ -384,7 +384,11 @@ if(BUILD_TESTING)
     add_test(NAME stage4a_ipc_hostdiag COMMAND stage4a hostdiag)
     if(FUSION_WITH_FCITX5)
       target_compile_definitions(stage4a PRIVATE FUSION_WITH_FCITX5)
-      target_link_libraries(stage4a PRIVATE FusionFcitxHost)
+      target_link_libraries(stage4a PRIVATE FusionFcitxHost LibIME::Pinyin)
+      # LibIME headers pull fcitx-utils, which needs the MSVC unistd shim the
+      # Fcitx modules already force-include.
+      target_include_directories(stage4a PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/fcitx-native/compat)
+      target_compile_options(stage4a PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/cmake/fcitx-native/compat/unistd.h")
       add_test(NAME stage4a_ipc_integration COMMAND stage4a integration)
       # Without an explicit isolated endpoint the mode prints SKIP and connects to
       # nothing, so CTest has to report it as skipped rather than as a successful

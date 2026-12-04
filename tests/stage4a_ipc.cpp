@@ -58,6 +58,9 @@
 #include "ipc/pipe_security.hpp"
 #include "ipc/pipe_server.hpp"
 #include "tsf/semantic.hpp"
+#ifdef FUSION_WITH_FCITX5
+#include "stage4a_libime_prefix.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -3327,6 +3330,37 @@ void test_relocated() {
       }
     }
   };
+  const auto page_texts = [&]() {
+    std::vector<std::string> texts;
+    if (const auto page = controller.displayed_page()) {
+      for (const auto &entry : page->entries) {
+        if (!entry.placeholder && !entry.text.empty())
+          texts.push_back(entry.text);
+      }
+    }
+    return texts;
+  };
+  const auto text_has_latin_letter = [](const std::string &text) {
+    for (const unsigned char c : text) {
+      if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+        return true;
+    }
+    return false;
+  };
+  const auto page_has = [&](const std::string &needle) {
+    for (const auto &text : page_texts()) {
+      if (text.find(needle) != std::string::npos)
+        return true;
+    }
+    return false;
+  };
+  const auto page_has_latin_letter = [&]() {
+    for (const auto &text : page_texts()) {
+      if (text_has_latin_letter(text))
+        return true;
+    }
+    return false;
+  };
   const auto first_candidate = [&]() {
     const auto page = controller.displayed_page();
     if (!page)
@@ -3364,6 +3398,9 @@ void test_relocated() {
   const std::string djui = first_candidate();
   std::cout << "relocated djui first candidate: " << djui << "\n";
   require(djui == "\u4F46\u662F", "relocated djui first candidate is 但是");
+  // R59: a lowercase two-letter English segment inside a longer input never
+  // forms a fused candidate, curated or not.
+  require(!page_has_latin_letter(), "R59 no fused candidate for djui");
   require(commit_first() == djui, "relocated djui commit is the first candidate");
 
   // A half-width punctuation candidate carries the engine's comment for the
@@ -3389,9 +3426,511 @@ void test_relocated() {
   std::cout << "relocated punctuation first: " << punctuation_first << "\n";
   std::cout << "relocated punctuation comment: " << punctuation_comment << "\n";
 
+
+  // R59 admission and inventory cases through the packaged Host.
+  for (const char *raw : {"fhdiij", "dsuivh", "pjjtfhxd", "viuiijqr", "fzihhk"}) {
+    type(raw);
+    const std::string message =
+        std::string("R59 no fused candidate for ") + raw;
+    require(!page_has_latin_letter(), message.c_str());
+    commit_first();
+  }
+  // Uppercase is authoritative: UI typed uppercase leads.
+  type("dsUIvh");
+  require(page_has("UI"), "R59 uppercase UI in dsUIvh offers a fused candidate");
+  commit_first();
+  // Whole-raw English words: offered, first when the raw is not pinyin.
+  type("mac");
+  for (const auto &text : page_texts())
+    std::cout << "  mac page: " << text << std::endl;
+  require(page_has("Mac"), "R59 mac offers Mac");
+  commit_first();
+  type("fob");
+  require(page_has("FOB"), "R59 fob offers FOB");
+  commit_first();
+  type("etf");
+  require(page_has("ETF"), "R59 curated finance acronym ETF is offered");
+  commit_first();
+  // A lowercase four-letter lexicon word behind the Chinese head.
+  type("woxdmliphone");
+  require(page_has("iPhone"), "R59 woxdmliphone keeps iPhone on the first page");
+  commit_first();
+  // A general English word outside the narrowed inventory is not offered.
+  type("interesting");
+  require(!page_has_latin_letter(),
+          "R59 interesting offers no English candidate");
+  commit_first();
+  // A kept system phrase from the cn_en table.
+  type("txu");
+  require(page_has("T\u6064"), "R59 system phrase T恤 is offered");
+  commit_first();
+
   controller.destroy();
   std::cout << "PASS relocated package language model ranking\n";
 }
+// R59 round 2: the packaged Host per input method and Shuangpin profile.
+// The profile and the page size go through the settings protocol; the keys
+// for a word are derived from LibIME's profile (never hand-written tables).
+namespace {
+
+void require(bool ok, const std::string &message) {
+  ::require(ok, message.c_str());
+  std::cout << "PASS " << message << "\n";
+}
+
+std::unique_ptr<libime::ShuangpinProfile> profile_for(const std::string &value) {
+  using libime::ShuangpinBuiltinProfile;
+  if (value == "Ziranma")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::Ziranma);
+  if (value == "MS")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::MS);
+  if (value == "Ziguang")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::Ziguang);
+  if (value == "ABC")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::ABC);
+  if (value == "Zhongwenzhixing")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::Zhongwenzhixing);
+  if (value == "PinyinJiajia")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::PinyinJiajia);
+  if (value == "Xiaohe")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::Xiaohe);
+  if (value == "GB Standard")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::GB);
+  if (value == "Custom") {
+    const char *path = std::getenv("FUSION_STAGE4A_CUSTOM_PROFILE");
+    require(path != nullptr, "custom profile path is set");
+    std::ifstream input(path);
+    require(input.good(), "custom profile opens");
+    return std::make_unique<libime::ShuangpinProfile>(input);
+  }
+  return nullptr;
+}
+
+std::string encode_syllables(const std::vector<std::string> &syllables,
+                             const libime::ShuangpinProfile *sp) {
+  if (sp == nullptr) {
+    std::string out;
+    for (const auto &s : syllables)
+      out += s;
+    return out;
+  }
+  std::map<std::string, std::string> bySyllable;
+  for (const auto &[code, mmap] : sp->table()) {
+    for (const auto &[syl, flags] : mmap) {
+      if (flags == libime::PinyinFuzzyFlag::None)
+        bySyllable.emplace(syl.toString(), code);
+    }
+  }
+  std::string out;
+  for (const auto &s : syllables) {
+    auto it = bySyllable.find(s);
+    require(it != bySyllable.end(), "the LibIME profile has no code for a syllable");
+    out += it->second;
+  }
+  return out;
+}
+
+SettingsStatus send_setting(const std::wstring &device, const std::string &uri,
+                            const SettingsValue &value) {
+  PipeClient client(device);
+  std::uint64_t incarnation = 0;
+  SettingsStatus handshake = SettingsStatus::Error;
+  if (!connect_settings_client(client, protocol_version, settings_api_version, incarnation,
+                               handshake) ||
+      handshake != SettingsStatus::Ok)
+    return SettingsStatus::Error;
+  std::vector<std::uint8_t> payload;
+  if (!serialize_settings_set_request(payload, uri, value))
+    return SettingsStatus::Invalid;
+  auto reply =
+      settings_request(client, MessageType::SettingsSetConfigRequest, payload, incarnation);
+  if (!reply)
+    return SettingsStatus::Timeout;
+  detail::Reader reader{reply->payload.data(), reply->payload.size()};
+  auto status = deserialize_settings_status(reader);
+  if (status && status->status != SettingsStatus::Ok)
+    std::cerr << "relocated-profile settings: " << status->error << "\n";
+  return status ? status->status : SettingsStatus::Error;
+}
+
+SettingsStatus send_im_list(const std::wstring &device, const std::vector<std::string> &enabled) {
+  PipeClient client(device);
+  std::uint64_t incarnation = 0;
+  SettingsStatus handshake = SettingsStatus::Error;
+  if (!connect_settings_client(client, protocol_version, settings_api_version, incarnation,
+                               handshake) ||
+      handshake != SettingsStatus::Ok)
+    return SettingsStatus::Error;
+  auto payload = serialize_settings_set_im_list_request(enabled);
+  if (payload.empty())
+    return SettingsStatus::Invalid;
+  auto reply =
+      settings_request(client, MessageType::SettingsSetImListRequest, payload, incarnation);
+  if (!reply)
+    return SettingsStatus::Timeout;
+  detail::Reader reader{reply->payload.data(), reply->payload.size()};
+  auto status = deserialize_settings_status(reader);
+  return status ? status->status : SettingsStatus::Error;
+}
+
+void test_relocated_profile(const std::string &im, const std::string &profileValue,
+                            const std::string &label) {
+  const char *configured = std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+  if (configured == nullptr || *configured == '\0')
+    throw std::runtime_error("relocated-profile: pipe not set");
+  const std::wstring endpoint = wide_from_utf8(configured);
+  const std::wstring isolated = logical_pipe_name(endpoint);
+  if (isolated.empty() || is_production_endpoint(endpoint))
+    throw std::runtime_error("relocated-profile: invalid endpoint");
+  const std::wstring device = std::wstring(pipe_device_path_prefix) + isolated;
+  const bool shuangpin = im == "shuangpin";
+  const auto settings_uri = "fcitx://config/inputmethod/" + im;
+
+  SettingsValue tree = SettingsValue::object();
+  tree.entries["PageSize"] = SettingsValue::string("5");
+  tree.entries["SpellEnabled"] = SettingsValue::string("True");
+  tree.entries["VAsQuickphrase"] = SettingsValue::string("False");
+  SettingsValue fuzzy = SettingsValue::object();
+  fuzzy.entries["Correction"] = SettingsValue::string("None");
+  tree.entries["Fuzzy"] = fuzzy;
+  if (shuangpin)
+    tree.entries["ShuangpinProfile"] = SettingsValue::string(profileValue);
+  require(send_setting(device, settings_uri, tree) == SettingsStatus::Ok,
+          std::string("relocated-profile settings accepted for ") + label);
+  require(send_im_list(device, shuangpin ? std::vector<std::string>{"shuangpin", "pinyin"}
+                                         : std::vector<std::string>{"pinyin", "shuangpin"}) ==
+              SettingsStatus::Ok,
+          std::string("relocated-profile IM selected for ") + label);
+
+  auto backend = make_ipc_backend(device, std::chrono::milliseconds(2000));
+  require(backend != nullptr && backend->healthy(),
+          std::string("relocated-profile semantic link for ") + label);
+  SemanticController controller(910, 64, *backend);
+
+  std::unique_ptr<libime::ShuangpinProfile> profile;
+  if (shuangpin) {
+    profile = profile_for(profileValue);
+    require(profile != nullptr, std::string("relocated-profile knows the profile ") + profileValue);
+  }
+
+  const auto send_keys = [&](const std::string &keys) {
+    for (char c : keys) {
+      auto d = controller.begin_key(physical(c), true);
+      require(d.eaten && d.backend_session_id,
+              std::string("relocated-profile key did not reach Fcitx ([") + label + "] " + keys +
+                  ")");
+      for (const auto &work : d.frontend) {
+        if (work.operation.type == BackendOperation::Type::SetPreedit)
+          controller.settle_state(work.key, EditResult::AppliedReadback);
+        else if (work.operation.type == BackendOperation::Type::CommitText) {
+          auto ticket = controller.open_effect(work.key);
+          if (ticket)
+            controller.settle_effect(*ticket, EditResult::AppliedReadback);
+        }
+      }
+    }
+  };
+  const auto texts = [&]() {
+    std::vector<std::string> out;
+    if (const auto page = controller.displayed_page())
+      for (const auto &e : page->entries)
+        if (!e.placeholder && !e.text.empty())
+          out.push_back(e.text);
+    return out;
+  };
+  const auto tag = std::string("[") + label + "] ";
+  const auto print = [&](const std::string &case_name, const std::vector<std::string> &entries) {
+    std::cout << tag << case_name << ':';
+    for (const auto &entry : entries)
+      std::cout << " [" << entry << ']';
+    std::cout << '\n';
+  };
+  const auto type = [&](const std::string &keys) {
+    send_keys(keys);
+    print(keys + " page 1", texts());
+  };
+  const auto has_latin = [](const std::string &text) {
+    return std::any_of(text.begin(), text.end(), [](unsigned char c) {
+      return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    });
+  };
+  const auto fused = [&](const std::string &text) {
+    const auto wide = wide_from_utf8(text.c_str());
+    return has_latin(text) && std::any_of(wide.begin(), wide.end(), [](wchar_t c) {
+      return (c >= 0x3400 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) ||
+             (c >= 0xd840 && c <= 0xd88f);
+    });
+  };
+  const auto has_fused = [&]() {
+    const auto page = texts();
+    return std::any_of(page.begin(), page.end(), fused);
+  };
+  const auto all_candidates = [&]() {
+    auto out = texts();
+    auto page = controller.displayed_page();
+    while (page && page->has_next) {
+      const auto previous = texts();
+      const auto decision = controller.begin_candidate_action(CandidateAction::PageNext, 0);
+      ::require(decision.eaten && decision.backend_session_id, "candidate page request failed");
+      page = controller.displayed_page();
+      const auto entries = texts();
+      ::require(page && page->has_prev && entries != previous,
+                "candidate pagination failed to advance");
+      out.insert(out.end(), entries.begin(), entries.end());
+    }
+    return out;
+  };
+  const auto cancel = [&]() {
+    const auto esc = controller.begin_key(translate_key(0x1b, false, false, false), true);
+    for (const auto &work : esc.frontend)
+      if (work.operation.type == BackendOperation::Type::SetPreedit)
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+    ::require(texts().empty(), "Escape did not clear the candidate list");
+  };
+  const auto spell = [&](bool enabled) {
+    SettingsValue delta = SettingsValue::object();
+    delta.entries["SpellEnabled"] = SettingsValue::string(enabled ? "True" : "False");
+    require(send_setting(device, settings_uri, delta) == SettingsStatus::Ok,
+            tag + "SpellEnabled setting applied");
+  };
+  const auto compare_spell_lists = [&](const std::string &raw) {
+    const auto with_spell = all_candidates();
+    cancel();
+    spell(false);
+    type(raw);
+    const auto without_spell = all_candidates();
+    cancel();
+    spell(true);
+    if (with_spell != without_spell) {
+      print(raw + " SpellEnabled=True (all pages)", with_spell);
+      print(raw + " SpellEnabled=False (all pages)", without_spell);
+    }
+    require(with_spell == without_spell, tag + raw + " has identical full lists");
+    return with_spell;
+  };
+  const auto page_has = [&](const std::string &needle) {
+    for (const auto &t : texts())
+      if (t == needle)
+        return true;
+    return false;
+  };
+  const auto commit_first = [&]() {
+    auto space = controller.begin_key(translate_key(0x20, false, false, false), true);
+    require(space.eaten && space.backend_session_id,
+            std::string("relocated-profile Space ([") + label + "])");
+    for (const auto &work : space.frontend) {
+      if (work.operation.type == BackendOperation::Type::CommitText) {
+        auto ticket = controller.open_effect(work.key);
+        if (ticket)
+          controller.settle_effect(*ticket, EditResult::AppliedReadback);
+      } else if (work.operation.type == BackendOperation::Type::SetPreedit) {
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+      }
+    }
+  };
+  const std::vector<std::pair<std::string, std::vector<std::string>>> words = {
+      {"但是", {"dan", "shi"}},
+      {"房地产", {"fang", "di", "chan"}},
+      {"董事长", {"dong", "shi", "zhang"}},
+      {"判决方向", {"pan", "jue", "fang", "xiang"}},
+      {"知识产权", {"zhi", "shi", "chan", "quan"}},
+      {"非常好", {"fei", "chang", "hao"}},
+  };
+  for (const auto &[word, syllables] : words) {
+    const auto keys = encode_syllables(syllables, profile.get());
+    type(keys);
+    require(page_has(word), tag + word + " (" + keys + ") is on page 1");
+    require(!has_fused(), tag + word + " (" + keys + ") has no fused candidate on page 1");
+    commit_first();
+  }
+
+  const auto dong = encode_syllables({"dong"}, profile.get());
+  const auto zhang = encode_syllables({"zhang"}, profile.get());
+  type(dong + "UI" + zhang);
+  require(
+      has_fused() &&
+          [&]() {
+            for (const auto &t : texts())
+              if (t.find("UI") != std::string::npos)
+                return true;
+            return false;
+          }(),
+      tag + "uppercase UI is offered");
+  // The paired case probes admission. Do not teach the Host the uppercase
+  // candidate before asking it to evaluate the lowercase spelling.
+  cancel();
+  const auto lower_ui = dong + "ui" + zhang;
+  type(lower_ui);
+  if (profile && !profile->table().contains("ui")) {
+    // Invalid Shuangpin syllables can render ASCII through the classical
+    // decoder. Verify that enabling mixed input adds nothing to this spelling.
+    compare_spell_lists(lower_ui);
+  } else {
+    const auto page = texts();
+    require(std::none_of(page.begin(), page.end(), [](const auto &text) {
+              return text.find("UI") != std::string::npos;
+            }), tag + "lowercase ui does not offer uppercase UI");
+    cancel();
+  }
+
+  type("mac");
+  require(page_has("Mac"), tag + "mac -> Mac");
+  commit_first();
+  type("fob");
+  require(page_has("FOB"), tag + "fob -> FOB");
+  commit_first();
+  type("etf");
+  require(page_has("ETF"), tag + "etf -> ETF");
+  commit_first();
+
+  const auto iphone_prefix = encode_syllables({"wo", "xiang", "mai"}, profile.get());
+  type(iphone_prefix + "iphone");
+  require(page_has("我想买iPhone"), tag + "我想买iPhone is on page 1");
+  commit_first();
+
+  type(iphone_prefix + "ipho");
+  const auto completion = texts();
+  require(std::find(completion.begin(), completion.end(), "我想买iPhone") <
+              completion.begin() + std::min<std::size_t>(2, completion.size()),
+          tag + "ipho completes 我想买iPhone within the first two rows");
+  cancel();
+  type(iphone_prefix + "iph");
+  const auto short_completion = texts();
+  require(std::none_of(short_completion.begin(), short_completion.end(), [&](const auto &text) {
+            return fused(text) && text.find("iPhone") != std::string::npos;
+          }), tag + "iph has no fused iPhone on page 1");
+  cancel();
+
+  for (const std::string word : {"interesting", "umbrella", "vacation"}) {
+    type(word);
+    // Match the fork test's full-pinyin handling and use LibIME's parser
+    // initial set for Shuangpin, including custom profiles.
+    if (!profile || !profile->validInitial().contains(word.front())) {
+      const auto with_spell = compare_spell_lists(word);
+      if (!shuangpin && word == "interesting")
+        require(std::none_of(with_spell.begin(), with_spell.end(), [](const auto &text) {
+                  return text.starts_with("Intel");
+                }), tag + "interesting has no Intel candidate in the full list");
+    } else {
+      const auto page = texts();
+      require(std::none_of(page.begin(), page.end(), [&](const auto &text) {
+                const bool ascii = std::all_of(text.begin(), text.end(),
+                                               [](unsigned char c) { return c < 0x80; });
+                return fused(text) || (ascii && has_latin(text));
+              }), tag + word + " has no fused or ASCII-only English on page 1");
+      cancel();
+    }
+  }
+
+  if (!shuangpin) {
+    type("zhishichanquan");
+    const auto page = texts();
+    require(std::none_of(page.begin(), page.end(), [](const auto &text) {
+              return text.find("Quantumult") != std::string::npos;
+            }), tag + "zhishichanquan has no Quantumult on page 1");
+    cancel();
+    for (const std::string raw : {"kalaok", "ka'laok", "ka'la'ok"}) {
+      type(raw);
+      require(page_has("卡拉OK"), tag + raw + " offers 卡拉OK");
+      cancel();
+    }
+    type("dao'an'jia");
+    require(page_has("到岸价"), tag + "dao'an'jia offers 到岸价");
+    cancel();
+  }
+
+  type("t" + encode_syllables({"xu"}, profile.get()));
+  require(page_has("T\u6064"), tag + "T恤 is offered");
+  commit_first();
+
+  type(encode_syllables({"hong"}, profile.get()) + "Buff");
+  require(!page_has("\u7ea2Buff"), tag + "removed 红Buff is not offered");
+  commit_first();
+
+  if (profileValue == "Ziranma") {
+    for (const auto &[keys, expected] :
+         std::vector<std::pair<std::string, std::string>>{{"le", "了"}, {"djui", "但是"}}) {
+      type(keys);
+      const auto page = texts();
+      require(!page.empty() && page.front() == expected, tag + keys + " first = " + expected);
+      commit_first();
+    }
+  }
+
+  const auto punctuation = [&](char key) {
+    const auto decision = controller.begin_key(physical(key), true);
+    require(decision.eaten && decision.backend_session_id, tag + "punctuation reaches Fcitx");
+    std::string committed;
+    for (const auto &work : decision.frontend) {
+      if (work.operation.type == BackendOperation::Type::CommitText) {
+        const auto ticket = controller.open_effect(work.key);
+        ::require(ticket.has_value(), "punctuation commit ticket");
+        controller.settle_effect(*ticket, EditResult::AppliedReadback);
+        committed += work.operation.text;
+      } else if (work.operation.type == BackendOperation::Type::SetPreedit) {
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+      }
+    }
+    const auto page = controller.displayed_page();
+    std::cout << tag << key << " committed=[" << committed << "] page="
+              << (page ? "present" : "absent");
+    if (page)
+      for (const auto &entry : page->entries)
+        if (!entry.placeholder)
+          std::cout << " [" << entry.text << "] comment=[" << entry.comment << ']';
+    std::cout << '\n';
+    return committed;
+  };
+  require(punctuation('[').empty(), tag + "[ opens choices without committing");
+  require(texts() == std::vector<std::string>{"【", "「", "『", "❲", "［"},
+          tag + "[ shows the five expected first-page choices");
+  // The stock table has six results. With five rows per page the half-width
+  // entry can be on page 2, so check the whole punctuation list.
+  bool half_width = false;
+  std::string actual_comment;
+  auto bracket_page = controller.displayed_page();
+  while (bracket_page) {
+    for (const auto &entry : bracket_page->entries)
+      if (!entry.placeholder && entry.text == "[") {
+        std::cout << tag << "[ half-width entry comment=[" << entry.comment << "]\n";
+        half_width = true;
+        actual_comment = entry.comment;
+      }
+    if (half_width || !bracket_page->has_next)
+      break;
+    const bool had_previous = bracket_page->has_prev;
+    const auto before = texts();
+    const auto turn = controller.begin_candidate_action(CandidateAction::PageNext, 0);
+    ::require(turn.eaten && turn.backend_session_id && turn.frontend.empty(),
+              "punctuation page request must not write text");
+    bracket_page = controller.displayed_page();
+    ::require(bracket_page && bracket_page->has_prev &&
+                  (!had_previous || texts() != before),
+              "punctuation page did not advance");
+  }
+  require(half_width, tag + "[ offers the half-width entry");
+  const auto *expected_comment = _wgetenv(L"FUSION_STAGE4A_PUNCTUATION_COMMENT");
+  if (expected_comment && *expected_comment)
+    require(wide_from_utf8(actual_comment.c_str()) == expected_comment,
+            tag + "[ has the requested comment");
+  // Backspace is the punctuation mode's explicit cancel key.
+  const auto backspace = controller.begin_key(translate_key(0x08, false, false, false), true);
+  for (const auto &work : backspace.frontend) {
+    ::require(work.operation.type != BackendOperation::Type::CommitText,
+              "canceling punctuation must not commit");
+    if (work.operation.type == BackendOperation::Type::SetPreedit)
+      controller.settle_state(work.key, EditResult::AppliedReadback);
+  }
+  require(backspace.eaten && !controller.displayed_page(), tag + "Backspace cancels [");
+  require(punctuation('.') == "。" && !controller.displayed_page(),
+          tag + ". commits 。 directly without a candidate page");
+
+  controller.destroy();
+  std::cout << "PASS relocated profile " << label << "\n";
+}
+
+} // namespace
+
 #endif // FUSION_WITH_FCITX5
 
 // ---------------------------------------------------------------------------
@@ -3411,7 +3950,7 @@ int main(int argc, char *argv[]) {
   const char *usage = "Usage: stage4a "
                       "<protocol|pipeendpoint|connectfailure|pipesecurity|loopback|hostserver|"
                       "wp3singleton|wp3shutdown|wp4stopevent|wp4sessionend|hostdiag|integration|"
-                      "relocated>\n";
+                      "relocated|relocated-profile>\n";
 #else
   const char *usage = "Usage: stage4a "
                       "<protocol|pipeendpoint|connectfailure|pipesecurity|loopback|hostserver|"
@@ -3457,6 +3996,18 @@ int main(int argc, char *argv[]) {
       test_relocated();
 #else
       std::fprintf(stderr, "relocated mode requires the FUSION_WITH_FCITX5 build\n");
+      return 1;
+#endif
+    } else if (mode == "relocated-profile") {
+#ifdef FUSION_WITH_FCITX5
+      if (argc < 5) {
+        std::fprintf(stderr,
+                     "Usage: stage4a relocated-profile <pinyin|shuangpin> <profile> <label>\n");
+        return 2;
+      }
+      test_relocated_profile(argv[2], argv[3], argv[4]);
+#else
+      std::fprintf(stderr, "relocated-profile mode requires the FUSION_WITH_FCITX5 build\n");
       return 1;
 #endif
     } else {
