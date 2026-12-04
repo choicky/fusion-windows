@@ -89,29 +89,25 @@ but was measured not to change this installation's `cl.exe` banner, and is not w
 dependency tracking work.
 
 **The Chinese engine is the Android product's fork, not a Windows-only copy.**
-`tools/fcitx/build-native.ps1` pins `choicky/fcitx5-chinese-addons` at `42ccf2c` beside the
+`tools/fcitx/build-native.ps1` pins `choicky/fcitx5-chinese-addons` beside the
 official Fcitx core (`a7f2528`) and LibIME (`171edcf`), so the MoQi auxiliary filter and the
-mixed Chinese/English pipeline have one implementation for both products. That revision is not a
-second declaration of its own: `cmake/settings-ui/versions.cmake` pins the same value,
+mixed Chinese/English pipeline have one implementation for both products.
+`cmake/settings-ui/versions.cmake` pins the same revision,
 `tools/package/build-package.ps1` refuses to package a runtime checkout that is not it, and both
 the packaged `SOURCE-ACCESS.txt` link and the `package.json` record are generated from it. The
-fork's `fusion` branch is the shared line: `42ccf2c` carries `98a8cc5` (the locale-domain fix,
+fork's `fusion` branch is the shared line. The Windows pin carries `98a8cc5` (the locale-domain fix,
 which registers the addon catalog through Fcitx core's `StandardPaths::fcitxPath("localedir")`
 instead of the compile-time prefix) and `3551b5d` (the checked save for the punctuation map),
 which contains the commit the Android **release** workflow pins
 (`0d0102b82b35debf4cf22ce192060c07f10e7b35`) and the tip of the branch its test-APK workflow
-follows (`21eecda`). R59 narrows the mixed English inventory and admits fused candidates by one
-rule; that rule and the phrase filtering are documented in the fork's
-`data-licenses/english/AUDIT.md`.
+follows (`21eecda`). R59 narrows the mixed English inventory and adds a system phrase table.
+The fork documents admission on `classifyMixedPlacement` in `im/pinyin/pinyin.cpp`, and phrase
+filtering in `data-licenses/english/AUDIT.md`.
 The two products pin their own revisions, so one fork is not one commit: Windows currently builds
 ahead of the Android pins, and a Windows pin change moves Windows only. The mixed-slot fix this
 line carries since `2145c4b`: a canonical English word is no longer buried behind the classical
 list just because the Chinese decoder can force-respell the raw (Ziranma `woxdmliphone` →
-`我想买iPhone`). Since R59 there is no reserved front-row slot for fused candidates: a candidate
-leads only when its English letters were typed uppercase, or when its lowercase English segment
-is at least four letters, a lexicon word, and starts on a syllable boundary; a lowercase
-two- or three-letter segment inside a longer input is dropped. Admitted candidates are placed in
-the ranker's order behind the Chinese head.
+`我想买iPhone`).
 Three resources travel with it and all are obtained at **build** time, never at install or run
 time: the MoQi reverse-lookup table, pinned by URL and SHA-256 in the addon's
 `modules/pinyinhelper/moqima-gb18030.cmake`; the production English lexicon, verified against
