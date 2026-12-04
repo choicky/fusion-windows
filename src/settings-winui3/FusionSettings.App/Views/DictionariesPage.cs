@@ -57,6 +57,9 @@ public sealed class DictionariesPage : SettingsPageBase
         return manifest.RootElement.GetProperty("dictionaryRelease").GetProperty("tag").GetString()!;
     }
 
+    // The active row owns the progress and cancellation controls until the operation ends.
+    protected override bool CanRefresh => !_busy;
+
     protected override UIElement BuildContent()
     {
         _status = new TextBlock
@@ -319,6 +322,7 @@ public sealed class DictionariesPage : SettingsPageBase
                 using var cancellation = new CancellationTokenSource();
                 void Cancel(object sender, RoutedEventArgs args) => cancellation.Cancel();
                 cancel.Click += Cancel;
+                Unloaded += Cancel;
                 cancel.Visibility = Visibility.Visible;
                 progress.Visibility = Visibility.Visible;
                 download.IsEnabled = false;
@@ -332,6 +336,7 @@ public sealed class DictionariesPage : SettingsPageBase
                 finally
                 {
                     cancel.Click -= Cancel;
+                    Unloaded -= Cancel;
                     SetBusy(false);
                     _rows.IsHitTestVisible = true;
                 }
@@ -350,6 +355,12 @@ public sealed class DictionariesPage : SettingsPageBase
         {
             var downloader = new DictionaryDownloader(DownloadClient, ReadReleaseTag(), Path.GetTempPath());
             var terms = await downloader.FetchTermsAsync(entry, cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                Report("词库下载已取消。");
+                return;
+            }
+
             if (terms.Error != DownloadError.None)
             {
                 Report($"无法获取词库许可证和声明：{terms.Error}");

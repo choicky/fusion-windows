@@ -34,9 +34,15 @@ public abstract class SettingsPageBase : Page
     /// </summary>
     public Action<string>? NavigateRequested { get; set; }
 
-    /// <summary>Rebuilds after a save, discard or method switch.</summary>
+    // An operation tied to this page's controls can defer a window-level refresh.
+    protected virtual bool CanRefresh => true;
+
+    /// <summary>Rebuilds after a save, discard or method switch when the page is idle.</summary>
     public void Refresh()
     {
+        if (!CanRefresh)
+            return;
+
         Services.Trace.Write("page refresh " + GetType().Name);
         Content = BuildContent();
         Services.Trace.Write("page refreshed " + GetType().Name);
