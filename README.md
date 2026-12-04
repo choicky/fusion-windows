@@ -632,7 +632,7 @@ cmake --build "$WorkRoot/build-release"
 
 Publish the Release client using the [WinUI build instructions](src/settings-winui3/README.md#build-and-test),
 with `"$WorkRoot/publish"` as the publish directory. Then assemble the ZIP and EXE
-with the same native roots used for the build. Packaging checks the resolved WinUI package versions against the runtime notice inventory. The dictionary catalog is staged at `bin/settings/dictionary-catalog/` and its two pinned hashes and release tag are recorded in `package.json`:
+with the same native roots used for the build. Packaging checks the resolved WinUI package versions against the runtime notice inventory. The dictionary catalog is staged at `bin/settings/dictionary-catalog/` and its pinned index hash, repository and release tag are recorded in `package.json`:
 
 ```powershell
 $Version = (Get-Content -LiteralPath VERSION -Raw).Trim()

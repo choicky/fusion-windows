@@ -23,31 +23,30 @@ internal static class DictionaryCatalogTests
             string hash = Convert.ToHexString(SHA256.HashData(payload));
             var index = JsonNode.Parse("""
                 {
-                  "schema":"fcitx5-moqi-dictionary-index-v2",
+                  "schema":"fcitx5-moqi-dictionary-index-v3",
+                  "min_client_versions":{"windows":"1.2.3"},
                   "build":{"converter":"convert","rule_version":"v1","fcitx5_commit":"a",
                     "kenlm_commit":"b","libime_commit":"c","pinyindict_sha256":"TEST_HASH",
                     "official":{"url":"https://example.com","file":"official","revision":"r",
                       "normalization":"example","sha256":"TEST_HASH","sha256_unpacked":"TEST_HASH"}},
                   "dictionaries":[{
                     "id":"sample","artifact":"sample.dict","display_name":"Sample","size":100000,
+                    "display_name_zh":"测试","canonical_name":"Sample Dictionary","category":"general",
                     "entry_count":1,"sha256":"TEST_HASH","source_input_sha256":"TEST_HASH",
                     "license_sha256":"TEST_HASH","license":"License","license_file":"sample.LICENSE",
-                    "notice_file":"sample.NOTICE","license_url":"https://example.com/license",
-                    "version":"r","source_repository":"https://example.com","source_revision":"r",
-                    "attribution":"authors","modification_statement":"converted",
+                    "notice_file":"sample.NOTICE","notice_sha256":"TEST_HASH","license_url":"https://example.com/license",
+                    "version":"r","source_repository":"https://example.com","source_revision":"1234567890123456789012345678901234567890",
+                    "attribution":"authors","limitations":"sample only","modification_statement":"converted",
                     "technical_approved":true,"distribution_approved":true,
                     "compatibility":{"format":"LibIME pinyindict","official_dictionary":"official","converter_rule":"v1"}
                   }]
                 }
                 """.Replace("TEST_HASH", hash, StringComparison.Ordinal))!;
-            string[] sums = [$"{hash}  sample.dict", $"{hash}  sample.LICENSE", $"{hash}  sample.NOTICE"];
             string indexPath = Path.Combine(root.FullName, "index.json");
-            string sumsPath = Path.Combine(root.FullName, "SHA256SUMS");
-            CatalogResult Load(JsonNode value, string[]? lines = null)
+            CatalogResult Load(JsonNode value, Version? productVersion = null)
             {
                 File.WriteAllText(indexPath, value.ToJsonString());
-                File.WriteAllLines(sumsPath, lines ?? sums);
-                return DictionaryCatalog.Load(indexPath, sumsPath);
+                return DictionaryCatalog.Load(indexPath, productVersion ?? new Version(1, 2, 3));
             }
             void CheckInvalid(CatalogResult result, string description)
             {
@@ -55,7 +54,7 @@ internal static class DictionaryCatalogTests
                 Harness.CheckEqual(0, result.Entries.Count, "invalid catalog exposes no entries");
             }
             var valid = Load(index);
-            Harness.CheckEqual(CatalogError.None, valid.Error, "valid staged pair");
+            Harness.CheckEqual(CatalogError.None, valid.Error, "valid v3 index");
             Harness.CheckEqual(1, valid.Entries.Count, "approved entry");
             if (valid.Entries.Count != 1)
                 return;
@@ -66,12 +65,17 @@ internal static class DictionaryCatalogTests
                 CheckInvalid(Load(missing), "missing " + field);
             }
             var badSchema = index.DeepClone();
-            badSchema["schema"] = "unknown";
+            badSchema["schema"] = "fcitx5-moqi-dictionary-index-v2";
             CheckInvalid(Load(badSchema), "bad schema");
             foreach ((string field, JsonNode value) in new (string, JsonNode)[]
                 { ("sha256", JsonValue.Create("123")!), ("license_sha256", JsonValue.Create(new string('g',64))!),
                   ("source_input_sha256", JsonValue.Create("bad")!), ("size", JsonValue.Create(0)!),
-                  ("entry_count", JsonValue.Create(-1)!), ("artifact", JsonValue.Create("../sample.dict")!) })
+                  ("entry_count", JsonValue.Create(-1)!), ("artifact", JsonValue.Create("../sample.dict")!),
+                  ("notice_sha256", JsonValue.Create("invalid")!), ("category", JsonValue.Create("other")!),
+                  ("source_revision", JsonValue.Create("short")!), ("source_repository", JsonValue.Create("http://example.com")!),
+                  ("license_url", JsonValue.Create("http://example.com")!), ("license_file", JsonValue.Create("other.LICENSE")!),
+                  ("notice_file", JsonValue.Create("other.NOTICE")!), ("technical_approved", JsonValue.Create("true")!),
+                  ("id", JsonValue.Create("../sample")!) })
             {
                 var invalid = index.DeepClone();
                 invalid["dictionaries"]![0]![field] = value;
@@ -87,26 +91,24 @@ internal static class DictionaryCatalogTests
                 var result = Load(excluded);
                 Harness.CheckEqual(CatalogError.None, result.Error, "unapproved catalog is valid");
                 Harness.CheckEqual(0, result.Entries.Count, flag + " false hides the entry");
-                CheckInvalid(Load(excluded, [sums[0], sums[1]]), "unapproved entries also require notice checksums");
+                excluded["dictionaries"]![0]!.AsObject().Remove("notice_sha256");
+                CheckInvalid(Load(excluded), "unapproved entries also require notice checksums");
             }
-            for (int i = 0; i < sums.Length; ++i)
-            {
-                string[] missing = Array.FindAll(sums, row => row != sums[i]);
-                CheckInvalid(Load(index, missing), "missing asset checksum " + i);
-                if (i < 2)
-                {
-                    string[] mismatch = (string[])sums.Clone();
-                    mismatch[i] = new string('f', 64) + sums[i][64..];
-                    CheckInvalid(Load(index, mismatch), "hash disagreement " + i);
-                }
-            }
-            CheckInvalid(Load(index, [.. sums, sums[0]]), "duplicate checksum");
-            CheckInvalid(Load(index, [sums[0], sums[1], "x  sample.NOTICE"]), "malformed notice checksum");
+            CheckInvalid(Load(index, new Version(1, 2, 2)), "Windows client below minimum");
+            var badMinimum = index.DeepClone();
+            badMinimum["min_client_versions"]!["windows"] = "1.x";
+            CheckInvalid(Load(badMinimum), "malformed Windows minimum");
+            badMinimum["min_client_versions"]!.AsObject().Remove("windows");
+            CheckInvalid(Load(badMinimum), "missing Windows minimum");
+            var properNoun = index.DeepClone();
+            properNoun["dictionaries"]![0]!["category"] = "proper_noun";
+            Harness.CheckEqual(DictionaryCategory.ProperNoun, Load(properNoun).Entries.Single().Category,
+                "proper noun category is supported");
 
             var entry = valid.Entries[0];
             using var handler = new FakeHttp(payload);
             using var http = new HttpClient(handler);
-            var downloader = new DictionaryDownloader(http, "dictionary-v1.1.1", root.FullName);
+            var downloader = new DictionaryDownloader(http, "choicky/fusion-dictionaries", "dictionary-v1.2.0", root.FullName);
             using (var result = await downloader.DownloadAsync(entry, null, default))
             {
                 Harness.CheckEqual(DownloadError.None, result.Error, "download success");

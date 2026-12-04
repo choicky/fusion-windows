@@ -12,10 +12,10 @@ namespace Fusion.Settings.Tests;
 
 internal static class OnlineDictionaryTests
 {
-    internal static async Task RunAsync(string endpoint, string catalogDir, string tag, string tempRoot)
+    internal static async Task RunAsync(string endpoint, string catalogDir, string repository, string tag, Version version, string tempRoot)
     {
         Harness.Section("isolated Host with the released dictionary");
-        var catalog = DictionaryCatalog.Load(Path.Combine(catalogDir, "index.json"), Path.Combine(catalogDir, "SHA256SUMS"));
+        var catalog = DictionaryCatalog.Load(Path.Combine(catalogDir, "index.json"), version);
         Harness.CheckEqual(CatalogError.None, catalog.Error, catalog.Detail ?? "release catalog");
         var entry = catalog.Entries.SingleOrDefault(item => item.Id == "rime-wanxiang");
         if (entry == null)
@@ -34,7 +34,7 @@ internal static class OnlineDictionaryTests
         }
 
         using var http = new HttpClient();
-        var downloader = new DictionaryDownloader(http, tag, tempRoot);
+        var downloader = new DictionaryDownloader(http, repository, tag, tempRoot);
         var terms = await downloader.FetchTermsAsync(entry, default);
         Harness.CheckEqual(DownloadError.None, terms.Error, "released license and notice verified");
         if (terms.Error != DownloadError.None)

@@ -9,22 +9,24 @@ $tools = Split-Path -Parent $PSScriptRoot
 . (Join-Path $tools 'runtime-notices.ps1')
 $inventory = Join-Path $tools '../../third_party/runtime-distribution/licenses/publish/RESOLVED-PACKAGES.txt'
 
-Assert-FusionDictionaryCatalog $CatalogDir $tools
+$productVersion = (Get-Content -LiteralPath (Join-Path $tools '../../VERSION') -Raw).Trim()
+Assert-FusionDictionaryCatalog $CatalogDir $tools $productVersion
 Assert-FusionRuntimeNotices $PublishDir $inventory
 
 $caseDir = Join-Path $WorkRoot ('package-check-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $caseDir | Out-Null
 try {
   Copy-Item -LiteralPath (Join-Path $CatalogDir 'index.json') -Destination $caseDir
-  $lines = @(Get-Content -LiteralPath (Join-Path $CatalogDir 'SHA256SUMS'))
-  $lines[0] = ('0' * 64) + $lines[0].Substring(64)
-  $lines | Set-Content -Encoding Ascii -LiteralPath (Join-Path $caseDir 'SHA256SUMS')
-  try { Assert-FusionDictionaryCatalog $caseDir $tools }
+  $changedIndex = Join-Path $caseDir 'index.json'
+  $index = Get-Content -LiteralPath $changedIndex -Raw -Encoding UTF8 | ConvertFrom-Json
+  $index.dictionaries[0].notice_sha256 = 'invalid'
+  $index | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $changedIndex -Encoding UTF8
+  try { Assert-FusionDictionaryCatalog $caseDir $tools $productVersion }
   catch {
     if ($_.Exception.Message -ne 'Staged dictionary catalog failed validation') { throw }
     $catalogRejected = $true
   }
-  if (!$catalogRejected) { throw 'The package step accepted an inconsistent staged pair' }
+  if (!$catalogRejected) { throw 'The package step accepted a malformed staged index' }
 
   $changed = Join-Path $caseDir 'RESOLVED-PACKAGES.txt'
   (Get-Content -LiteralPath $inventory) -replace '^Microsoft.Web.WebView2 \S+', 'Microsoft.Web.WebView2 0.0.0' |

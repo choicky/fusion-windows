@@ -1,8 +1,8 @@
 function Assert-FusionDictionaryCatalog {
-  param([string]$CatalogDir, [string]$ToolsRoot)
+  param([string]$CatalogDir, [string]$ToolsRoot, [string]$ProductVersion)
 
   $project = Join-Path $ToolsRoot 'catalog-check/CatalogCheck.csproj'
-  & dotnet run --project $project --configuration Release --  (Join-Path $CatalogDir 'index.json') (Join-Path $CatalogDir 'SHA256SUMS')
+  & dotnet run --project $project --configuration Release --  (Join-Path $CatalogDir 'index.json') $ProductVersion
   if ($LASTEXITCODE -ne 0) {
     throw 'Staged dictionary catalog failed validation'
   }

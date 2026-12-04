@@ -42,12 +42,12 @@ public sealed class DictionaryDownloader
     private readonly Uri release;
     private readonly string tempRoot;
 
-    /// <summary>Uses the caller-owned HTTP client, a pinned release tag and a writable temporary root.</summary>
-    public DictionaryDownloader(HttpClient client, string tag, string tempRoot)
+    /// <summary>Uses the caller-owned HTTP client, a pinned repository and release tag and a writable temporary root.</summary>
+    public DictionaryDownloader(HttpClient client, string repository, string tag, string tempRoot)
     {
         this.client = client;
         this.tempRoot = tempRoot;
-        release = new Uri("https://github.com/choicky/fcitx5-fusion/releases/download/" +
+        release = new Uri($"https://github.com/{repository}/releases/download/" +
             Uri.EscapeDataString(tag) + "/");
     }
 

@@ -12,14 +12,14 @@ internal static class Program
         Console.WriteLine("Fusion settings client core — focused checks");
         Console.WriteLine();
 
-        if (args is ["--online-dictionary", var catalogDir, var tag, var tempRoot])
+        if (args is ["--online-dictionary", var catalogDir, var repository, var tag, var productVersion, var tempRoot] && Version.TryParse(productVersion, out var version))
         {
             if (!TryIsolatedEndpoint(out var endpoint))
             {
                 Console.Error.WriteLine("Set FUSION_SETTINGS_TEST_PIPE to the writable isolated Host.");
                 return 2;
             }
-            await OnlineDictionaryTests.RunAsync(endpoint, catalogDir, tag, tempRoot).ConfigureAwait(false);
+            await OnlineDictionaryTests.RunAsync(endpoint, catalogDir, repository, tag, version, tempRoot).ConfigureAwait(false);
             return Harness.Report();
         }
 

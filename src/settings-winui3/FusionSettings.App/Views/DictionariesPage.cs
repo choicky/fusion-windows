@@ -50,11 +50,12 @@ public sealed class DictionariesPage : SettingsPageBase
     private StackPanel _onlineRows = null!;
     private DictionaryList? _installed;
 
-    private static string ReadReleaseTag()
+    private static (string Repository, string Tag) ReadRelease()
     {
         using var manifest = JsonDocument.Parse(File.ReadAllText(
             Path.Combine(AppContext.BaseDirectory, "..", "..", "package.json")));
-        return manifest.RootElement.GetProperty("dictionaryRelease").GetProperty("tag").GetString()!;
+        var release = manifest.RootElement.GetProperty("dictionaryRelease");
+        return (release.GetProperty("repository").GetString()!, release.GetProperty("tag").GetString()!);
     }
 
     // The active row owns the progress and cancellation controls until the operation ends.
@@ -92,7 +93,7 @@ public sealed class DictionariesPage : SettingsPageBase
 
         _onlineRows = new StackPanel { Spacing = 12 };
         var catalogDir = Path.Combine(AppContext.BaseDirectory, "dictionary-catalog");
-        _catalog ??= DictionaryCatalog.Load(Path.Combine(catalogDir, "index.json"), Path.Combine(catalogDir, "SHA256SUMS"));
+        _catalog ??= DictionaryCatalog.Load(Path.Combine(catalogDir, "index.json"), typeof(DictionariesPage).Assembly.GetName().Version!);
         PageChrome.AddSection(body, "可下载的词库", null, new FrameworkElement[] { _onlineRows });
         RefreshOnlineRows();
 
@@ -353,7 +354,8 @@ public sealed class DictionariesPage : SettingsPageBase
     {
         try
         {
-            var downloader = new DictionaryDownloader(DownloadClient, ReadReleaseTag(), Path.GetTempPath());
+            var release = ReadRelease();
+            var downloader = new DictionaryDownloader(DownloadClient, release.Repository, release.Tag, Path.GetTempPath());
             var terms = await downloader.FetchTermsAsync(entry, cancellationToken);
             if (cancellationToken.IsCancellationRequested)
             {

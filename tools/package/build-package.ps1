@@ -217,16 +217,14 @@ try {
   . (Join-Path $PSScriptRoot 'dictionary-catalog.ps1')
   $dictionaryTag = Get-FusionSourcePin $pinText FUSION_DICTIONARY_RELEASE 'dictionary-v[0-9]+\.[0-9]+\.[0-9]+'
   $dictionaryIndexHash = Get-FusionSourcePin $pinText FUSION_DICTIONARY_INDEX_SHA256 '[0-9a-f]{64}'
-  $dictionarySumsHash = Get-FusionSourcePin $pinText FUSION_DICTIONARY_SUMS_SHA256 '[0-9a-f]{64}'
+  $dictionaryRepository = Get-FusionSourcePin $pinText FUSION_DICTIONARY_REPOSITORY '[a-zA-Z0-9-]+/[a-zA-Z0-9-]+'
   $catalogDir = Join-Path $stage 'bin/settings/dictionary-catalog'
   New-Item -ItemType Directory -Path $catalogDir | Out-Null
-  $dictionaryBase = "https://github.com/choicky/fcitx5-fusion/releases/download/$dictionaryTag"
-  foreach ($asset in @(@('index.json', $dictionaryIndexHash), @('SHA256SUMS', $dictionarySumsHash))) {
-    $fetched = Get-PinnedDownload $OutDir "$dictionaryTag-$($asset[0])" "$dictionaryBase/$($asset[0])" $asset[1]
-    Copy-Item -LiteralPath $fetched -Destination (Join-Path $catalogDir $asset[0])
-  }
-  Assert-FusionDictionaryCatalog $catalogDir $PSScriptRoot
-  $dictionaryRelease = [ordered]@{ tag = $dictionaryTag; indexSha256 = $dictionaryIndexHash; sumsSha256 = $dictionarySumsHash }
+  $dictionaryBase = "https://github.com/$dictionaryRepository/releases/download/$dictionaryTag"
+  $fetched = Get-PinnedDownload $OutDir "$dictionaryTag-index.json" "$dictionaryBase/index.json" $dictionaryIndexHash
+  Copy-Item -LiteralPath $fetched -Destination (Join-Path $catalogDir 'index.json')
+  Assert-FusionDictionaryCatalog $catalogDir $PSScriptRoot $productVersion
+  $dictionaryRelease = [ordered]@{ repository = $dictionaryRepository; tag = $dictionaryTag; indexSha256 = $dictionaryIndexHash }
   $runtime.vcpkg = Get-FusionCommitPin -Text $pinText -Name FUSION_VCPKG_COMMIT
   $runtime.msvc = '14.51.36231'
   $runtime.windowsSdk = '10.0.26100.0'
