@@ -163,8 +163,21 @@ try {
       if (-not (Test-Path -LiteralPath $from)) { throw "Required data notice is missing: $from" }
       Copy-Item -LiteralPath $from -Destination (Join-Path $stage "licenses\runtime\$($notice[1])") -Force
     }
-    $runtime.sourceAccess = 'source/runtime/*-source.zip (pinned source)'
-    $runtime.buildInstructions = 'licenses/settings-ui/SOURCE-ACCESS.txt'
+    $runtime.sourceArchives = 'source/runtime/*-source.zip (pinned source)'
+    $runtime.sourceAccess = 'licenses/settings-ui/SOURCE-ACCESS.txt'
+    $runtime.buildInstructions = $runtime.sourceAccess
+  }
+
+  # These vcpkg ports provide the native dependency DLLs staged beside the Host.
+  $vcpkgNotices = Join-Path $stage 'licenses\runtime\vcpkg'
+  New-Item -ItemType Directory -Force $vcpkgNotices | Out-Null
+  foreach ($port in @('boost-container', 'boost-iostreams', 'boost-random', 'libiconv',
+      'getopt-win32', 'gettext-libintl', 'pkgconf', 'pthreads', 'libuv', 'zstd')) {
+    $copyright = Join-Path $VcpkgRoot "installed\x64-windows\share\$port\copyright"
+    if (-not (Test-Path -LiteralPath $copyright -PathType Leaf)) {
+      throw "Required vcpkg copyright notice is missing: $copyright"
+    }
+    Copy-Item -LiteralPath $copyright -Destination (Join-Path $vcpkgNotices "$port.txt")
   }
 
   # The native build supplies the catalog through the product's data tree.
@@ -231,7 +244,8 @@ try {
   if (-not (Test-Path -LiteralPath $stagedSourceAccess)) {
     throw "The staged source-access text is missing: $stagedSourceAccess"
   }
-  & (Join-Path $PSScriptRoot 'source-access.ps1') -Template $stagedSourceAccess -AddonRevision $addonRevision
+  & (Join-Path $PSScriptRoot 'source-access.ps1') -Template $stagedSourceAccess `
+    -CoreRevision $runtime.fcitx5 -AddonRevision $addonRevision -LibimeRevision $runtime.libime
 
   foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName) {
     $relative = $file.FullName.Substring($stage.Length + 1) -replace '\\', '/'

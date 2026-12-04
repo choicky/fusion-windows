@@ -1,40 +1,29 @@
-Fusion Settings corresponding source and build access
+Fusion Windows owner-test package: corresponding source and build access
 
-The owner-test package's package.json identifies the exact fusion-windows source commit used to build it. The corresponding product source is available from:
+The product source (including the WinUI settings client, Host settings API,
+tests, build scripts, and patches) is identified by package.json.sourceCommit:
   https://github.com/choicky/fusion-windows/tree/<sourceCommit>
-Replace <sourceCommit> with package.json.sourceCommit. The source includes src/settings/main.cpp and dbusprovider.cpp, the Host settings API, tests, build scripts, and pinned-source manifest. The package supplies the separate fcitx5-qt patch in source/settings-patches/.
+Use that commit's README "Stage 6 WP4 ? packaging and lifecycle" section for
+the native Release build, WinUI publish, ZIP assembly, and NSIS installer.
 
-The settings build uses these exact upstream/fork revisions (also recorded in cmake/pins.cmake):
-  configtool upstream base: https://github.com/fcitx/fcitx5-configtool/tree/9bd6022c6f5f768d32b6dbe2012358e4cdb1116b
-  maintained configtool adaptation PR: https://github.com/choicky/fcitx5-configtool/pull/2, branch windows/fusion-settings, commit abc2c6644b030d761d3d5e7c27c888af019e63f0
-  pinned configtool fork commit: https://github.com/choicky/fcitx5-configtool/tree/abc2c6644b030d761d3d5e7c27c888af019e63f0
-  fcitx5-qt source base: https://github.com/fcitx/fcitx5-qt/tree/0285a5d18367d8f3af80dab7e4819d5555982340
-  fcitx5: https://github.com/fcitx/fcitx5/tree/a7f2528773ebfec98a20c49b6eea2333110b1c88
+The package includes the pinned upstream source snapshots under source/runtime/.
+The Windows build applies the patches in the product checkout listed in
+package.json.runtime.patches. The exact upstream source revisions are:
+  fcitx5: https://github.com/fcitx/fcitx5/tree/@FUSION_FCITX5_COMMIT@
   fcitx5-chinese-addons: https://github.com/choicky/fcitx5-chinese-addons/tree/@FUSION_CHINESE_ADDONS_COMMIT@
-    (The addon revision is not written twice. The repository copy of this file carries the
-    token above, and tools/package/source-access.ps1 — called by build-package.ps1 while the
-    package is staged — replaces it with the value of FUSION_CHINESE_ADDONS_COMMIT
-    from cmake/pins.cmake, which is also
-    the revision tools/fcitx/build-native.ps1 checks out and package.json records as
-    runtime["fcitx5-chinese-addons"]; packaging refuses a staged copy that still holds the
-    token or that does not link that revision. It carries the MoQi auxiliary filter and the
-    mixed Chinese/English pipeline. Its MSVC adaptation is
-    cmake/patches/chinese-addons-msvc.patch.
-    Two data sources ship with it and are fetched or committed at build time, never at install
-    time: the MoQi reverse-lookup table, hash-pinned in modules/pinyinhelper/moqima-gb18030.cmake
-    and fetched by tools/fcitx/build-native.ps1 through the same pinned-download rule as the
-    language model, and the production English lexicon, committed as im/pinyin/english_lexicon.tsv
-    and verified against data-licenses/english/manifest.json at configure time. Their notices are
-    in licenses/runtime/: moqima-tables.LICENSE (MIT) and english-lexicon.NOTICE.)
-  libime: https://github.com/fcitx/libime/tree/171edcf137001e8eb8274f53ec010058cda70b09
-  Qt: 6.8.3, win64_msvc2022_64, qtbase archive (open-source LGPL-3.0-only license path)
-  ECM: 6.30.0, build time only; vcpkg commit and native dependency pins follow tools/fcitx/build-native.ps1.
+  LibIME: https://github.com/fcitx/libime/tree/@FUSION_LIBIME_COMMIT@
+The runtime revisions and the vcpkg revision are read from cmake/pins.cmake
+and recorded in package.json.runtime.
 
-Build from a clean source checkout on Windows x64/MSVC:
-  1. Install the Visual Studio C++ workload and Windows SDK 10.0.26100.0. Make CMake/Ninja, MSVC, SDK, and UCRT paths available only to the build process; do not change machine/user PATH.
-  2. Prepare the owner-test build-tool cache using the WP4-pinned vcpkg tree and Visual Studio C++ workload/Windows SDK paths documented with the product build prerequisites. Qt 6.8.3 / `win64_msvc2022_64` is retrieved using the task's managed `aqtinstall` environment.
-  3. Run tools/fcitx/build-native.ps1 -Configuration Release -WorkRoot <task-local runtime root> (with its process-only Visual Studio environment switch) or use the integrated owner-package script.
-  4. Run tools/settings/build-settings.ps1 with the resulting runtime root, Qt root, ECM/vcpkg root, and a fresh task-local BuildRoot. It checks out exact pinned commits from the owner-maintained configtool fork and upstream fcitx5-qt, applies only the separate fcitx5-qt portability patch, then compiles FusionSettings.exe.
-  5. Run ctest for the product build and use tools/package/build-package.ps1 to assemble the owner-test ZIP. The package manifest hashes every file. Scripts do not write system/user PATH, install/register an IME, or install the package.
+The build obtains the MoQi reverse-lookup table from the URL and SHA-256 in
+the pinned addon's modules/pinyinhelper/moqima-gb18030.cmake. The addon source
+includes the English lexicon and mixed phrase table, their regeneration inputs
+and the pinned upstream references under data-licenses/english/. The runtime
+script names and hash-checks the dictionary and model inputs it downloads.
 
-The package includes the fcitx5-qt patch, the three LGPL runtime source directories/corresponding-source links from the existing Stage 6 WP4 source-access arrangement, and these build instructions. It does not bundle vcpkg, Qt SDK build tools, full upstream Git histories, or build intermediates. The pinned configtool fork commit itself contains the configtool adaptations; its GitHub URL plus the Fusion product commit provide the complete source inputs. License notices are in licenses/settings-ui/ and licenses/runtime/.
+The vcpkg revision in package.json identifies the native dependency recipes
+and their upstream source references in https://github.com/microsoft/vcpkg.
+The WinUI project records its Windows App SDK and SDK BuildTools dependencies
+and restores the .NET runtime and Windows App SDK components needed for its
+self-contained deployment. Vendor license and notice files are listed in
+NOTICES.txt and included with the package.

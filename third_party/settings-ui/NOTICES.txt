@@ -1,34 +1,33 @@
-Fusion Settings dependency notice — scoped to FusionSettings.exe
+Fusion Windows owner-test package: component notices
 
-Owner authorization, recorded 2026-10-20: the upstream-derived settings executable and its derivative code are distributed under GPL-2.0-or-later, with all upstream copyright, license notices and corresponding source preserved. This scope does not apply GPL to FusionHost.exe, FusionTray.exe, FusionTsf.dll, or the fusion-windows repository as a whole. Those components retain their existing component licenses.
+The WinUI settings client is Fusion-owned source at the commit recorded in
+package.json.sourceCommit. Its self-contained publish under bin/settings
+includes the .NET 8 runtime and Windows App SDK components, including WebView2
+loader and projections, ONNX Runtime and DirectML. The vendor texts under
+licenses/publish are copied from the resolved NuGet packages and .NET runtime
+pack. The SDK BuildTools/MSIX packages are build-time inputs.
 
-1. fcitx5-configtool 5.1.16 — GPL-2.0-or-later
-   Pinned source: commit 9bd6022c6f5f768d32b6dbe2012358e4cdb1116b. The retained schema renderer and the local transport/application derivative are part of the GPL-2.0-or-later settings executable. Upstream SPDX/copyright headers remain in source. The unmodified upstream LICENSES/GPL-2.0-or-later.txt is included here.
+The Fcitx runtime consists of fcitx5, LibIME and the owner-maintained
+fcitx5-chinese-addons fork, under their component-specific terms
+(LGPL-2.1-or-later). The matching source snapshots, exact revisions and
+applied product patches are described in SOURCE-ACCESS.txt and package.json.
 
-2. fcitx5-qt 5.1.16 — per-file licenses
-   Pinned source: commit 0285a5d18367d8f3af80dab7e4819d5555982340. qt6/dbusaddons is BSD-3-Clause; qt6/widgetsaddons is LGPL-2.1-or-later. The Windows path-conversion fix is tracked as a separate one-file patch. Upstream file headers remain intact; both upstream license texts are included here.
+The runtime also ships these separable data files:
+- MoQi reverse-lookup data (gaboolic/moqima-tables, MIT), obtained at build time
+  from the revision and SHA-256 in the addon's
+  modules/pinyinhelper/moqima-gb18030.cmake.
+- The English lexicon and Chinese-English phrase table. Their GPL-3.0-only
+  data terms, exact sources, hashes and regeneration instructions are recorded
+  in the pinned addon's data-licenses/english/NOTICE. The notice and English
+  lexicon integrity manifest are included under licenses/runtime/.
 
-3. Qt 6.8.3 — dynamically linked open-source Qt components
-   Linked modules: Qt6Core, Qt6Gui, Qt6Widgets, Qt6Network and Qt6DBus. The package contains their shared DLLs and the Qt Windows platform plugin, so Qt remains out of FusionHost.exe and FusionTsf.dll. The Qt open-source license options and requirements are component-specific; the package provides the upstream LGPL-3.0-only, GPL-2.0-only and GPL-3.0-only texts obtained from qtbase tag v6.8.3. The Qt installation and the upstream source-access route are listed in SOURCE-ACCESS.txt. This inventory does not assert that every Qt module is dual-licensed under all three options; the packaged build uses the LGPL shared-library route for the linked runtime libraries.
+The native package also includes the vcpkg-built Boost container, iostreams
+and random DLLs, GNU libiconv/charset, gettext libintl, getopt-win32, pkgconf,
+pthreads, libuv and zstd. Their port copyright files are included under
+licenses/runtime/vcpkg and their build recipes are identified by the vcpkg
+revision in package.json. ECM, MSVC, Windows SDK, vcpkg and the gettext
+utilities are build tools. The gettext libintl DLL is a shipped runtime
+dependency and is covered by its port notice.
 
-4. Pinned Fcitx runtime — component licenses retained, data sources named
-   Pinned fcitx5 core and LibIME remain LGPL-2.1-or-later, and fcitx5-chinese-addons is the
-   owner-maintained fork (choicky/fcitx5-chinese-addons), still LGPL-2.1-or-later per its file
-   headers; its MSVC adaptation is a separate patch. The revision this package built is the one
-   package.json records as runtime["fcitx5-chinese-addons"] and the one SOURCE-ACCESS.txt links;
-   it is not duplicated here, so this notice cannot name a commit the package did not build.
-   That addon redistributes two data sources, both shipped in this package and named here:
-     - MoQi reverse-lookup table (gaboolic/moqima-tables, MIT): pinned by commit and SHA-256 in
-       modules/pinyinhelper/moqima-gb18030.cmake, fetched at build time, installed as
-       data/fcitx5/pinyinhelper/moqima_gb18030.txt.
-     - Production English lexicon: committed in the addon source as
-       im/pinyin/english_lexicon.tsv, verified against data-licenses/english/manifest.json at
-       configure time, installed as data/fcitx5/pinyin/english_lexicon.tsv; its own notice and
-       manifest are in the addon source tree and in licenses/runtime/.
-   All runtime license texts and those two notices are included under licenses/runtime/. This
-   settings task does not relicense the runtime, other Host modules, TSF or tray components.
-
-5. ECM, MSVC, Windows SDK, vcpkg and gettext
-   These are build-time tools/dependencies and are not linked into or shipped as part of FusionSettings.exe. Their source, version or package provenance is listed in SOURCE-ACCESS.txt and the package manifest; they retain their respective licenses.
-
-This component-specific notice is not legal advice. The package includes the corresponding product source-access/build procedure and exact upstream pins plus patch files. No repository-wide license was selected or changed.
+The product source and runtime components retain their respective licensing
+terms. This package selects no repository-wide license.
