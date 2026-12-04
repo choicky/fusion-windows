@@ -39,6 +39,7 @@ internal static class Program
         }
 
         await DictionaryCatalogTests.RunAsync().ConfigureAwait(false);
+        DictionaryRowStateTests.Run();
         WireTests.Run();
         ModelTests.Run();
         KeyTests.Run();

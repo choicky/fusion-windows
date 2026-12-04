@@ -29,6 +29,7 @@ public static class PresentationMap
     public const string PageKeys = "keys";
     public const string PageCandidates = "candidates";
     public const string PageAbout = "about";
+    public const string PageDictionaries = "dictionaries";
 
     /// <summary>Pinyin/Shuangpin options, keyed by the name the Host uses.</summary>
     public static readonly IReadOnlyDictionary<string, Placement> Pinyin =
@@ -53,13 +54,13 @@ public static class PresentationMap
             ["SymbolsEnabled"] = new(PageCandidates, "候选", 31, "显示符号候选"),
             ["ChaiziEnabled"] = new(PageCandidates, "候选", 32, "显示拆字候选"),
             ["StrokeCandidateEnabled"] = new(PageCandidates, "候选", 33, "输入 h 时显示笔画候选"),
-            ["ExtBEnabled"] = new(PageCandidates, "候选", 34, "启用扩展 B 区及之后的汉字"),
+            ["ExtBEnabled"] = new(PageDictionaries, "基础词库", 10, "CJK 扩展 B 词库"),
             ["UseKeypadAsSelection"] = new(PageCandidates, "候选", 40, "使用小键盘选择候选"),
 
             // English candidates and mixed input. Two rows, deliberately: the engine has one
             // gate for English participation (`SpellEnabled`) and one separator switch
             // (`MixedAutoSpacing`), and no "enable mixed input" master switch to present.
-            ["SpellEnabled"] = new(PageCandidates, "英文候选与混输", 10, "显示英文候选",
+            ["SpellEnabled"] = new(PageDictionaries, "中英混合输入", 10, "英文词汇 / Fusion 英文基础词库",
                 "英文候选的唯一开关。打开时，英文词可以作为一个候选和中文候选一起出现，"
                 + "也可以和拼音拼成一条中英混输的候选；关闭后拼音与双拼只给中文候选。"
                 + "没有另外的「启用混输」开关。"),

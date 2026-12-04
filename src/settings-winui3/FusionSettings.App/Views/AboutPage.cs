@@ -37,6 +37,8 @@ public sealed class AboutPage : SettingsPageBase
             Field("Host 端点", Workspace.Endpoint),
             Field("端点类型", Workspace.IsProductionEndpoint ? "当前用户的正式端点" : "隔离端点（--pipe-name）"),
             Field("状态", Workspace.StatusText),
+            Field("Host incarnation", Workspace.IsConnected ?
+                Workspace.HostIncarnation.ToString(System.Globalization.CultureInfo.InvariantCulture) : "—"),
         };
 
         PageChrome.AddSection(body, "连接", null, rows);

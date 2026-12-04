@@ -38,6 +38,7 @@ public sealed class CandidatesPage : SettingsPageBase
         // The global behaviour options belong to this page; the global hotkeys belong to Keys.
         AddGroupedSections(body, GlobalRows(Workspace, PresentationMap.PageCandidates),
             PresentationMap.CandidateSections);
+        body.Children.Add(PageChrome.Note("英文词库开关位于「词库管理 → 中英混合输入」。"));
         AddFuzzySection(body);
         AddExternalTools(body);
 

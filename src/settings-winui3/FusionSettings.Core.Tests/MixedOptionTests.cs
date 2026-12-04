@@ -86,7 +86,8 @@ internal static class MixedOptionTests
         {
             Harness.CheckEqual("混输候选自动加空格", spacing.Label, "with the suggested title");
             Harness.CheckEqual("英文候选与混输", spacing.Section,
-                "next to the English-candidate switch");
+                "spacing still belongs to the mixed-input group");
+            Harness.CheckEqual(PresentationMap.PageCandidates, spacing.Page, "spacing stays on 候选与输入");
             Harness.Check(spacing.EnumLabels is null, "it is a switch, so it has no value labels");
         }
 
@@ -94,15 +95,17 @@ internal static class MixedOptionTests
         Harness.Check(english is not null, "显示英文候选 keeps its entry");
         if (english is not null && spacing is not null)
         {
-            Harness.CheckEqual("显示英文候选", english.Label, "under its existing Chinese name");
-            Harness.CheckEqual("英文候选与混输", english.Section,
-                "in the same group as the spacing switch");
-            Harness.Check(english.Order < spacing.Order,
-                "listed before the spacing switch");
+            Harness.CheckEqual("英文词汇 / Fusion 英文基础词库", english.Label, "under its dictionary name");
+            Harness.CheckEqual("中英混合输入", english.Section, "in the dictionary page's mixed-input section");
+            Harness.CheckEqual(PresentationMap.PageDictionaries, english.Page, "English has one dictionary switch");
             Harness.Check(PresentationMap.Pinyin.Values.Count(placement =>
                     string.Equals(placement.Label, english.Label, StringComparison.Ordinal)) == 1,
                 "and it is the only row with that label — no second switch for the same setting");
         }
+
+        var extension = PresentationMap.FindPinyin("ExtBEnabled");
+        Harness.CheckEqual(PresentationMap.PageDictionaries, extension?.Page, "CJK Ext B has one dictionary switch");
+        Harness.CheckEqual("基础词库", extension?.Section, "CJK Ext B is a base dictionary option");
 
         Harness.Check(PresentationMap.CandidateSections.Contains("英文候选与混输", StringComparer.Ordinal),
             "候选与输入 declares the 英文候选与混输 group");

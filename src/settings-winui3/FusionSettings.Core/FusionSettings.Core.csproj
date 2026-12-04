@@ -27,4 +27,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="FusionSettings.Core.Tests" />
+  </ItemGroup>
 </Project>

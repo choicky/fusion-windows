@@ -1,0 +1,56 @@
+using System;
+using Fusion.Settings.Dictionaries;
+using Fusion.Settings.Model;
+
+namespace Fusion.Settings.Tests;
+
+internal static class DictionaryRowStateTests
+{
+    internal static void Run()
+    {
+        Harness.Section("dictionary row state, actions, and category warning");
+        var entry = Entry("a", DictionaryCategory.General);
+        var disabled = new DictionaryEntry("a", "user", false, 10);
+        var enabled = disabled with { Enabled = true };
+        void Check(DictionaryState state, DictionaryActions actions, DictionaryEntry? installed = null,
+            DictionaryTransfer transfer = DictionaryTransfer.Idle, bool connected = true, string? hash = null)
+        {
+            var actual = DictionaryRowState.Resolve(entry, installed, hash, transfer, connected);
+            Harness.CheckEqual(state, actual.State, "catalog state");
+            Harness.CheckEqual(actions, actual.Actions, "allowed actions for " + state);
+        }
+
+        const DictionaryActions installedActions = DictionaryActions.Toggle | DictionaryActions.Delete;
+        Check(DictionaryState.NotInstalled, DictionaryActions.Download);
+        Check(DictionaryState.NotInstalled, DictionaryActions.None, connected: false);
+        Check(DictionaryState.Downloading, DictionaryActions.Pause | DictionaryActions.Cancel,
+            transfer: DictionaryTransfer.Active);
+        Check(DictionaryState.Paused, DictionaryActions.Resume | DictionaryActions.Cancel,
+            disabled, DictionaryTransfer.Paused);
+        Check(DictionaryState.Paused, DictionaryActions.Cancel, transfer: DictionaryTransfer.Paused, connected: false);
+        Check(DictionaryState.InstalledDisabled, installedActions, disabled);
+        Check(DictionaryState.Enabled, installedActions, enabled);
+        Check(DictionaryState.Enabled, DictionaryActions.None, enabled, connected: false);
+        Check(DictionaryState.UpdateAvailable, installedActions | DictionaryActions.Update, enabled with { Size = 9 });
+        Check(DictionaryState.UpdateAvailable, installedActions | DictionaryActions.Update, enabled, hash: "old-hash");
+        Check(DictionaryState.Enabled, installedActions, enabled, hash: entry.ArtifactHash);
+
+        var another = Entry("b", DictionaryCategory.General);
+        var proper = Entry("z", DictionaryCategory.ProperNoun);
+        var second = enabled with { Name = "b" };
+        var wiki = enabled with { Name = "z" };
+        Harness.CheckEqual(0, DictionaryRowState.EnabledGeneralWarning([entry, another, proper], [enabled, wiki]).Count,
+            "proper nouns do not count towards the general warning");
+        Harness.CheckEqual(0, DictionaryRowState.EnabledGeneralWarning([entry, another], [enabled, second with { Enabled = false }]).Count,
+            "disabled general dictionaries do not count");
+        var warning = DictionaryRowState.EnabledGeneralWarning([entry, another, proper], [enabled, second, wiki]);
+        Harness.CheckEqual("a,b", string.Join(',', warning), "warning names only enabled general catalog entries");
+    }
+
+    private static DictionaryCatalogEntry Entry(string id, DictionaryCategory category)
+    {
+        var url = new Uri("https://example.com");
+        return new(id, id, 10, 1, "License", url, id + ".dict", "hash", id + ".LICENSE", "hash",
+            id + ".NOTICE", "hash", id, id, category, url, "revision", "attribution", "limitations");
+    }
+}

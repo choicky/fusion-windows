@@ -52,9 +52,9 @@ public sealed class DictionaryCatalogEntry
     public string License { get; }
     public Uri LicenseUrl { get; }
     internal string Artifact { get; }
-    internal string ArtifactHash { get; }
+    public string ArtifactHash { get; }
     internal string LicenseFile { get; }
-    internal string LicenseHash { get; }
+    public string LicenseHash { get; }
     internal string NoticeFile { get; }
     internal string NoticeHash { get; }
 }

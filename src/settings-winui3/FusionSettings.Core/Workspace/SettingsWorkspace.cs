@@ -172,6 +172,8 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
 
     public string Endpoint { get; }
 
+    public ulong HostIncarnation { get; private set; }
+
     public bool IsProductionEndpoint => _client.IsProductionEndpoint;
 
     public SettingsStatus Status
@@ -539,7 +541,8 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
             }
 
             Status = SettingsStatus.Ok;
-            StatusText = $"已连接 Host（incarnation {incarnation}）。";
+            HostIncarnation = incarnation;
+            StatusText = "输入法后台：已连接";
             IsConnected = true;
             IsLoaded = true;
             Log($"loaded: pinyin={pinyin.Value!.Types.Count} types, global={global.Value!.Types.Count} types");

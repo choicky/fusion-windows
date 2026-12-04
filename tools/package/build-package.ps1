@@ -246,6 +246,9 @@ try {
     $runtime[$pair[1]] = ([string]$head).Trim()
   }
 
+  Assert-FusionEnglishLexicon (Join-Path $stage 'data/fcitx5/pinyin/english_lexicon.tsv') `
+    (Join-Path $UpstreamRoot 'fcitx5-chinese-addons/data-licenses/english/manifest.json') $PSScriptRoot
+
   $files = @()
   # The shipped source-access text has to name the addon revision this package built, and it
   # must not keep a second copy of that value: the checked-in file carries a token, the value

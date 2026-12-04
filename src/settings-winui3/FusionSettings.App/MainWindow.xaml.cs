@@ -195,9 +195,8 @@ public sealed partial class MainWindow : Window
     private void UpdateStatus()
     {
         var waiting = _workspace.IsWaitingForHost;
-        StatusLine.Text = waiting ? "等待 Host 空闲…"
-            : _workspace.IsBusy ? "正在与 Host 通信…"
-            : _workspace.StatusText;
+        var connection = _workspace.IsConnected ? "输入法后台：已连接" : "输入法后台：未连接";
+        StatusLine.Text = _workspace.IsBusy ? connection + " · 正在通信…" : connection;
 
         var summary = _workspace.SaveSummary;
         SaveLine.Text = summary;
@@ -230,12 +229,12 @@ public sealed partial class MainWindow : Window
 
         if (_workspace.HasChanges && idle)
         {
-            StatusLine.Text = _workspace.StatusText + " 有未保存的修改。";
+            StatusLine.Text = connection + " · 有未保存的修改";
         }
 
         if (waiting)
         {
-            StatusLine.Text = "等待 Host 空闲…（修改尚未保存）";
+            StatusLine.Text = connection + " · 等待空闲（修改尚未保存）";
         }
     }
 
@@ -303,6 +302,8 @@ public sealed partial class MainWindow : Window
         }
 
         await _workspace.ReloadAsync(preserveEdits: false).ConfigureAwait(true);
+        if (PageHost.Content is DictionariesPage dictionaries && _workspace.IsConnected)
+            await dictionaries.ReloadDictionariesAsync();
         UpdateStatus();
         RefreshCurrentPage();
     }
