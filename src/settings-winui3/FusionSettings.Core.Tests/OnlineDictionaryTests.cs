@@ -61,7 +61,17 @@ internal static class OnlineDictionaryTests
         Harness.Check(disabledItem is { Enabled: false }, "disabled dictionary stays listed");
         Console.WriteLine($"Disabled name={disabledItem?.Name} enabled={disabledItem?.Enabled}");
 
+        // Disabling cancels the addon's pending dictionary load. A load already reading
+        // the file can finish after the disable reply and briefly prevent deletion.
         var deleted = await host.DeleteDictionaryAsync(entry.Id, default);
+        for (int attempt = 0; attempt < 50 && deleted.Status == SettingsStatus.Error
+            && deleted.Error.StartsWith("The dictionary file could not be deleted:", StringComparison.Ordinal); ++attempt)
+        {
+            if (attempt == 0)
+                Console.WriteLine($"Delete initially refused: {deleted.Error}");
+            await Task.Delay(100);
+            deleted = await host.DeleteDictionaryAsync(entry.Id, default);
+        }
         Harness.CheckEqual(SettingsStatus.Ok, deleted.Status, deleted.Error);
         bool absent = deleted.Value != null && deleted.Value.Entries.All(item => !item.IsUser || item.Name != entry.Id);
         Harness.Check(absent, "deleted dictionary absent");
