@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -139,6 +140,7 @@ internal static class DictionaryCatalogTests
             Harness.Check(cancel.Bytes > 0 && cancel.Bytes < entry.Size, "cancelled mid-stream");
             var large = index.DeepClone();
             large["dictionaries"]![0]!["size"] = long.MaxValue;
+            await CheckResumeAsync(entry, handler, http, downloader, root.FullName);
             var oversized = Load(large).Entries.Single();
             int before = handler.Requests;
             await Failure(DownloadError.NotEnoughSpace, offered: oversized);
@@ -152,13 +154,74 @@ internal static class DictionaryCatalogTests
         }
     }
 
+    private static async Task CheckResumeAsync(DictionaryCatalogEntry entry, FakeHttp handler,
+        HttpClient http, DictionaryDownloader original, string cache)
+    {
+        const string repository = "choicky/fusion-dictionaries";
+        const string tag = "dictionary-v1.2.0";
+        var restarted = new DictionaryDownloader(http, repository, tag, cache);
+        async Task<long> PauseAsync()
+        {
+            using var pause = new CancellationTokenSource();
+            var progress = new CancelProgress(pause);
+            using var result = await original.DownloadAsync(entry, progress, default, pause.Token);
+            Harness.CheckEqual(DownloadError.Paused, result.Error, "pause returns typed status");
+            Harness.Check(result.Path == null, "pause exposes no unverified file");
+            long saved = restarted.GetPausedBytes(entry);
+            Harness.Check(saved > 0 && saved < entry.Size, "another downloader finds the partial in the cache");
+            return saved;
+        }
+
+        long offset = await PauseAsync();
+        using (var result = await restarted.DownloadAsync(entry, null, default))
+        {
+            Harness.CheckEqual(DownloadError.None, result.Error, "resumed bytes verified");
+            Harness.CheckEqual<long?>(offset, handler.LastRange, "resume starts at the saved offset");
+        }
+
+        offset = await PauseAsync();
+        handler.IgnoreRange = true;
+        using (var result = await restarted.DownloadAsync(entry, null, default))
+        {
+            Harness.CheckEqual(DownloadError.None, result.Error, "full response replaces the partial");
+            Harness.CheckEqual<long?>(offset, handler.LastRange, "server ignored a real Range request");
+        }
+        handler.IgnoreRange = false;
+
+        await PauseAsync();
+        handler.WrongRange = true;
+        int requests = handler.Requests;
+        using (var result = await restarted.DownloadAsync(entry, null, default))
+        {
+            Harness.CheckEqual(DownloadError.None, result.Error, "invalid Content-Range restarts");
+            Harness.CheckEqual(requests + 2, handler.Requests, "retry requested the full file");
+            Harness.Check(handler.LastRange == null, "retry omitted Range");
+        }
+        handler.WrongRange = false;
+
+        await PauseAsync();
+        File.WriteAllText(Path.Combine(cache, entry.Id + ".json"), """{"ReleaseTag":"changed"}""");
+        Harness.CheckEqual(0L, restarted.GetPausedBytes(entry), "sidecar mismatch hides the partial");
+        using (var result = await restarted.DownloadAsync(entry, null, default))
+        {
+            Harness.CheckEqual(DownloadError.None, result.Error, "sidecar mismatch restarts");
+            Harness.Check(handler.LastRange == null, "mismatching sidecar did not send Range");
+        }
+
+        await PauseAsync();
+        Harness.CheckEqual(DownloadError.None, restarted.CancelPaused(entry), "cancel saved partial");
+        Harness.Check(!File.Exists(Path.Combine(cache, entry.Id + ".part"))
+            && !File.Exists(Path.Combine(cache, entry.Id + ".json")), "cancel removes partial and sidecar");
+    }
+
     private sealed class CancelProgress(CancellationTokenSource source) : IProgress<long>
     {
         public long Bytes { get; private set; }
         public void Report(long value)
         {
             Bytes = value;
-            source.Cancel();
+            if (value > 0)
+                source.Cancel();
         }
     }
 
@@ -167,12 +230,23 @@ internal static class DictionaryCatalogTests
         public byte[] Payload { get; set; } = initial;
         public bool Fail { get; set; }
         public int Requests { get; private set; }
+        public bool IgnoreRange { get; set; }
+        public bool WrongRange { get; set; }
+        public long? LastRange { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             ++Requests;
             if (Fail)
                 throw new HttpRequestException("offline");
+            LastRange = request.Headers.Range?.Ranges.Single().From;
+            if (LastRange is long offset && !IgnoreRange)
+            {
+                var content = new ByteArrayContent(Payload[(int)offset..]);
+                content.Headers.ContentRange = new ContentRangeHeaderValue(
+                    WrongRange ? offset - 1 : offset, Payload.Length - 1, Payload.Length);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content });
+            }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Payload) });
         }
     }
