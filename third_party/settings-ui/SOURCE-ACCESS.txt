@@ -10,10 +10,10 @@ The settings build uses these exact upstream/fork revisions (also recorded in cm
   pinned configtool fork commit: https://github.com/choicky/fcitx5-configtool/tree/abc2c6644b030d761d3d5e7c27c888af019e63f0
   fcitx5-qt source base: https://github.com/fcitx/fcitx5-qt/tree/0285a5d18367d8f3af80dab7e4819d5555982340
   fcitx5: https://github.com/fcitx/fcitx5/tree/a7f2528773ebfec98a20c49b6eea2333110b1c88
-  fcitx5-chinese-addons: https://github.com/choicky/fcitx5-chinese-addons/tree/@FUSION_SETTINGS_CHINESE_ADDONS_COMMIT@
+  fcitx5-chinese-addons: https://github.com/choicky/fcitx5-chinese-addons/tree/@FUSION_CHINESE_ADDONS_COMMIT@
     (The addon revision is not written twice. The repository copy of this file carries the
     token above, and tools/package/source-access.ps1 — called by build-package.ps1 while the
-    package is staged — replaces it with the value of FUSION_SETTINGS_CHINESE_ADDONS_COMMIT
+    package is staged — replaces it with the value of FUSION_CHINESE_ADDONS_COMMIT
     from cmake/pins.cmake, which is also
     the revision tools/fcitx/build-native.ps1 checks out and package.json records as
     runtime["fcitx5-chinese-addons"]; packaging refuses a staged copy that still holds the

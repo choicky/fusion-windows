@@ -1,7 +1,7 @@
 # Writes the source-access text that ships in the package, with the addon revision filled in.
 #
 # The shipped document names the exact fcitx5-chinese-addons revision the runtime was built
-# from. That value already has one authoritative home — FUSION_SETTINGS_CHINESE_ADDONS_COMMIT in
+# from. That value already has one authoritative home — FUSION_CHINESE_ADDONS_COMMIT in
 # cmake/pins.cmake, which tools/fcitx/build-native.ps1 also checks out and
 # package.json records — so the checked-in document carries a token instead of a third copy of
 # the sha, and this script is the single place that fills it in. build-package.ps1 calls it on
@@ -19,7 +19,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$token = '@FUSION_SETTINGS_CHINESE_ADDONS_COMMIT@'
+$token = '@FUSION_CHINESE_ADDONS_COMMIT@'
 
 if ($AddonRevision -notmatch '^[0-9a-f]{40}$') {
   throw "The addon revision must be an exact 40-hex commit, not '$AddonRevision'"

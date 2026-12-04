@@ -270,21 +270,16 @@ try {
   if ($dirty) { throw 'Owner-test package must be built from a clean committed fusion-windows worktree' }
 
   $settingsPins = Get-Content -LiteralPath (Join-Path $RepoRoot 'cmake\pins.cmake') -Raw
-  # `[ \t\r]*$` keeps the anchors working on a CRLF checkout, which is what a normal
-  # fresh Windows clone produces with `core.autocrlf=true`.
-  $vcpkgMatch = [Regex]::Match($settingsPins, '(?m)^set\(FUSION_SETTINGS_VCPKG_COMMIT "([0-9a-f]{40})"\)[ \t\r]*$')
-  if (-not $vcpkgMatch.Success) { throw 'Missing exact vcpkg commit pin' }
-  $runtime.vcpkg = $vcpkgMatch.Groups[1].Value
+  . (Join-Path $PSScriptRoot '..\source-pins.ps1')
+  $runtime.vcpkg = Get-FusionCommitPin -Text $settingsPins -Name FUSION_VCPKG_COMMIT
   $runtime.msvc = '14.51.36231'
   $runtime.windowsSdk = '10.0.26100.0'
   foreach ($pair in @(@('fcitx5-configtool','FUSION_SETTINGS_CONFIGTOOL_COMMIT'),
       @('fcitx5-qt','FUSION_SETTINGS_FCITXQT_COMMIT'),
-      @('fcitx5','FUSION_SETTINGS_FCITX5_COMMIT'),
-      @('fcitx5-chinese-addons','FUSION_SETTINGS_CHINESE_ADDONS_COMMIT'),
-      @('libime','FUSION_SETTINGS_LIBIME_COMMIT'))) {
-    $match = [Regex]::Match($settingsPins, '(?m)^set\(' + [Regex]::Escape($pair[1]) + ' "([0-9a-f]{40})"\)[ \t\r]*$')
-    if (-not $match.Success) { throw "Missing settings source pin $($pair[1])" }
-    $runtime[$pair[0]] = $match.Groups[1].Value
+      @('fcitx5','FUSION_FCITX5_COMMIT'),
+      @('fcitx5-chinese-addons','FUSION_CHINESE_ADDONS_COMMIT'),
+      @('libime','FUSION_LIBIME_COMMIT'))) {
+    $runtime[$pair[0]] = Get-FusionCommitPin -Text $settingsPins -Name $pair[1]
   }
   # Qt is only a runtime dependency when the configtool-derived client is actually shipped.
   if ($includeQtSettings) {

@@ -6,6 +6,13 @@ param(
 )
 $ErrorActionPreference='Stop'
 $taskRepoRoot=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+. (Join-Path $PSScriptRoot '..\source-pins.ps1')
+$taskPinText=Get-Content -LiteralPath (Join-Path $taskRepoRoot 'cmake\pins.cmake') -Raw
+$taskCoreCommit=Get-FusionCommitPin -Text $taskPinText -Name FUSION_FCITX5_COMMIT
+$taskChineseCommit=Get-FusionCommitPin -Text $taskPinText -Name FUSION_CHINESE_ADDONS_COMMIT
+$taskLibimeCommit=Get-FusionCommitPin -Text $taskPinText -Name FUSION_LIBIME_COMMIT
+$taskVcpkgCommit=Get-FusionCommitPin -Text $taskPinText -Name FUSION_VCPKG_COMMIT
+Write-Output "Native pins: fcitx5=$taskCoreCommit addons=$taskChineseCommit libime=$taskLibimeCommit vcpkg=$taskVcpkgCommit"
 $taskSupport=Join-Path $taskRepoRoot 'cmake\fcitx-native'
 $WorkRoot=[IO.Path]::GetFullPath($WorkRoot)
 New-Item -ItemType Directory -Force $WorkRoot | Out-Null
@@ -84,17 +91,9 @@ function Get-PinnedDownload([string]$Name,[string]$Url,[string]$Sha256) {
 }
 $taskSourceRoot=Join-Path $WorkRoot 'upstream'
 New-Item -ItemType Directory -Force $taskSourceRoot | Out-Null
-$taskCore=Get-PinnedSource 'fcitx5' 'https://github.com/fcitx/fcitx5.git' 'a7f2528773ebfec98a20c49b6eea2333110b1c88' $taskSourceRoot
-# The Chinese engine is the owner-maintained fork, from the same `fusion` line the Android
-# product builds. This revision and the one in cmake/pins.cmake are the same
-# pin — build-package.ps1 refuses to package a runtime checkout that disagrees, and the
-# packaged source-access link and manifest record are generated from that value — so the two
-# declarations cannot silently diverge. The products still pin their own revisions: sharing a
-# fork is not sharing a commit, and this literal moves Windows only.
-# The Fcitx core and LibIME stay at their official pins above: the fork is based on the same
-# core, and neither is moved for this.
-$taskChinese=Get-PinnedSource 'fcitx5-chinese-addons' 'https://github.com/choicky/fcitx5-chinese-addons.git' 'd7776df1884275e2291b815435e28b3078017be1' $taskSourceRoot
-$taskLibime=Get-PinnedSource 'libime' 'https://github.com/fcitx/libime.git' '171edcf137001e8eb8274f53ec010058cda70b09' $taskSourceRoot
+$taskCore=Get-PinnedSource 'fcitx5' 'https://github.com/fcitx/fcitx5.git' $taskCoreCommit $taskSourceRoot
+$taskChinese=Get-PinnedSource 'fcitx5-chinese-addons' 'https://github.com/choicky/fcitx5-chinese-addons.git' $taskChineseCommit $taskSourceRoot
+$taskLibime=Get-PinnedSource 'libime' 'https://github.com/fcitx/libime.git' $taskLibimeCommit $taskSourceRoot
 Invoke-Native 'git' @('-C',$taskLibime,'submodule','update','--init','--depth','1')
 $taskLibimeDiff=& git -C $taskLibime status --porcelain
 if($taskLibimeDiff) {throw 'LibIME must remain unmodified'}
@@ -119,7 +118,7 @@ Apply-NativePatch $taskCore (Join-Path $taskRepoRoot 'cmake\patches\fcitx5-msvc.
 Apply-NativePatch $taskChinese (Join-Path $taskRepoRoot 'cmake\patches\chinese-addons-msvc.patch')
 $taskDeps=Join-Path $WorkRoot 'deps'
 New-Item -ItemType Directory -Force $taskDeps | Out-Null
-$taskVcpkg=Get-PinnedSource 'vcpkg' 'https://github.com/microsoft/vcpkg.git' '20ceb8adbf0504d4b0d5e4058a32f9d4fc896391' $taskDeps
+$taskVcpkg=Get-PinnedSource 'vcpkg' 'https://github.com/microsoft/vcpkg.git' $taskVcpkgCommit $taskDeps
 if(-not(Test-Path -LiteralPath (Join-Path $taskVcpkg 'vcpkg.exe'))) {Invoke-Native (Join-Path $taskVcpkg 'bootstrap-vcpkg.bat') @('-disableMetrics')}
 # Verified PoC-local override: current ports build with the existing VS CMake
 # 4.3.1. Do not download a replacement CMake/Ninja installation.
