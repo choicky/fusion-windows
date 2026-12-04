@@ -93,7 +93,7 @@ $taskCore=Get-PinnedSource 'fcitx5' 'https://github.com/fcitx/fcitx5.git' 'a7f25
 # fork is not sharing a commit, and this literal moves Windows only.
 # The Fcitx core and LibIME stay at their official pins above: the fork is based on the same
 # core, and neither is moved for this.
-$taskChinese=Get-PinnedSource 'fcitx5-chinese-addons' 'https://github.com/choicky/fcitx5-chinese-addons.git' '5bc222733cf0a476b58dec677151c40e8cf97b40' $taskSourceRoot
+$taskChinese=Get-PinnedSource 'fcitx5-chinese-addons' 'https://github.com/choicky/fcitx5-chinese-addons.git' 'd7776df1884275e2291b815435e28b3078017be1' $taskSourceRoot
 $taskLibime=Get-PinnedSource 'libime' 'https://github.com/fcitx/libime.git' '171edcf137001e8eb8274f53ec010058cda70b09' $taskSourceRoot
 Invoke-Native 'git' @('-C',$taskLibime,'submodule','update','--init','--depth','1')
 $taskLibimeDiff=& git -C $taskLibime status --porcelain
