@@ -8,6 +8,9 @@
 #   * the stage4a mode reports the two Ziranma first candidates (the C++ mode
 #     asserts 了 and 但是; this script asserts its PASS line and exit code).
 #
+# With -InputMethod, the profile matrix also checks the pinned addon candidate
+# assertions through the same Host. The driver prints each tested first page.
+#
 # The Host is stopped through its own named stop event. Nothing is installed or
 # registered. The extracted package, the throwaway profile and the logs remain in
 # the temporary directory until the script removes them; -EvidenceDir keeps a copy

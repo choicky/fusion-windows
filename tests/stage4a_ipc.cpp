@@ -1161,11 +1161,8 @@ KeyAction physical(char character) {
 // Layer 1b: the settings endpoint name
 // ---------------------------------------------------------------------------
 //
-// FusionSettings hands QLocalSocket::connectToServer() a *logical* pipe name; Qt
-// prepends `\\.\pipe\` itself (qtbase v6.8.3 qlocalsocket_win.cpp:173-177, and
-// qlocalserver_win.cpp:209-213 on the server end). This exercises the same
-// fusion::ipc::logical_pipe_name() the product calls, so a regression in the
-// conversion fails here rather than in an installed window.
+// Exercise the product's conversion between a logical pipe name and its
+// Win32 device path, including preservation of the Host identity.
 void test_pipe_endpoint() {
   const std::wstring device(fusion::ipc::pipe_device_path_prefix);
   require(device == L"\\\\.\\pipe\\", "device path prefix is the Win32 pipe path");
@@ -1183,7 +1180,7 @@ void test_pipe_endpoint() {
     require(logical.rfind(L"FusionHost-v1-", 0) == 0,
             "the default conversion retains the product pipe identity");
     require(device + logical == production,
-            "Qt re-adding the device path reaches the Host endpoint exactly");
+            "re-adding the device path reaches the Host endpoint exactly");
   }
 
   // 2. An explicit endpoint keeps its complete name, whichever accepted form the
@@ -3154,7 +3151,7 @@ void test_integration() {
   }
 
   // IpcBackend hands the name straight to CreateFileW, so it needs the Win32 device
-  // path; only Qt's QLocalSocket completes a logical name by itself.
+  // path. Add it to the validated logical name.
   const std::wstring device_path = std::wstring(pipe_device_path_prefix) + isolated;
   auto backend = make_ipc_backend(device_path, std::chrono::milliseconds(2000));
   if (!backend) {
@@ -3856,6 +3853,25 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
           }) <= 1,
           tag + "goog has at most one completion on page 1");
   cancel();
+
+  // Match the pinned addons acceptance suite's developer/AI word assertions.
+  if (!shuangpin || profileValue == "Ziranma") {
+    for (const std::string word : {"merge", "server", "deploy", "commit", "prompt"}) {
+      type(word);
+      const auto page = texts();
+      const auto end = page.begin() + std::min<std::size_t>(3, page.size());
+      require(std::find(page.begin(), end, word) != end, tag + word + " is in the top three");
+      cancel();
+    }
+  }
+  if (!shuangpin) {
+    type("women");
+    const auto page = texts();
+    require(std::none_of(page.begin(), page.end(), has_latin),
+            tag + "women keeps no Latin candidate in its head rows");
+    cancel();
+  }
+
 
   const auto iphone_prefix = encode_syllables({"wo", "xiang", "mai"}, profile.get());
   type(iphone_prefix + "iphone");
