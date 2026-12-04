@@ -164,7 +164,7 @@ try {
       Copy-Item -LiteralPath $from -Destination (Join-Path $stage "licenses\runtime\$($notice[1])") -Force
     }
     $runtime.sourceArchives = 'source/runtime/*-source.zip (pinned source)'
-    $runtime.sourceAccess = 'licenses/settings-ui/SOURCE-ACCESS.txt'
+    $runtime.sourceAccess = 'licenses/runtime-distribution/SOURCE-ACCESS.txt'
     $runtime.buildInstructions = $runtime.sourceAccess
   }
 
@@ -186,11 +186,11 @@ try {
   }
 
   # Ship the runtime source-access instructions and license notices.
-  $noticeRoot = Join-Path $RepoRoot 'third_party\settings-ui'
+  $noticeRoot = Join-Path $RepoRoot 'third_party\runtime-distribution'
   if (-not (Test-Path -LiteralPath (Join-Path $noticeRoot 'SOURCE-ACCESS.txt'))) {
     throw "Settings source-access and license notices are missing: $noticeRoot"
   }
-  Copy-Item -LiteralPath $noticeRoot -Destination (Join-Path $stage 'licenses\settings-ui') -Recurse -Force
+  Copy-Item -LiteralPath $noticeRoot -Destination (Join-Path $stage 'licenses\runtime-distribution') -Recurse -Force
 
   # Reuse the existing registration scripts instead of duplicating their logic.
   foreach ($script in @('register.ps1', 'unregister.ps1', 'check-state.ps1')) {
@@ -240,7 +240,7 @@ try {
   # built checkout to be exactly that revision. The staged copy is rewritten here, before it is
   # hashed, so the manifest covers the text that actually ships.
   $addonRevision = $runtime['fcitx5-chinese-addons']
-  $stagedSourceAccess = Join-Path $stage 'licenses\settings-ui\SOURCE-ACCESS.txt'
+  $stagedSourceAccess = Join-Path $stage 'licenses\runtime-distribution\SOURCE-ACCESS.txt'
   if (-not (Test-Path -LiteralPath $stagedSourceAccess)) {
     throw "The staged source-access text is missing: $stagedSourceAccess"
   }

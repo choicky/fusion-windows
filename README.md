@@ -568,7 +568,7 @@ The package is a zip whose root maps onto the installed version directory `C:\Pr
 `bin\` (Host, TSF DLL, `FusionFcitxHost.dll`, every runtime DLL), `data\` (fcitx5 + libime data), `lib\libime\`
 (`zh_CN.lm`), `tools\` (the existing registration scripts), `install.ps1`, `uninstall.ps1` and `package.json`
 (version, source commit, runtime identity, SHA-256 of every file). The shipped
-`licenses/settings-ui/SOURCE-ACCESS.txt` is rewritten while the package is staged: its addon link is
+`licenses/runtime-distribution/SOURCE-ACCESS.txt` is rewritten while the package is staged: its addon link is
 filled in by `tools/package/source-access.ps1` from the `FUSION_CHINESE_ADDONS_COMMIT` the
 runtime checkout was verified against, and packaging refuses a staged copy that still carries the
 token or does not link that revision, so the notice, the link and the manifest record cannot name
