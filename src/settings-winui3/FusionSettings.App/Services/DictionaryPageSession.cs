@@ -17,7 +17,8 @@ internal sealed class DictionaryPageSession
 {
     private static readonly HttpClient Http = new();
     private readonly string cacheRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetEnvironmentVariable("LOCALAPPDATA") ??
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "FusionSettings", "DictionaryCache");
 
     public DictionaryPageSession(string endpoint)

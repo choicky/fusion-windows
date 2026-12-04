@@ -421,8 +421,8 @@ inline bool deserialize_settings_set_im_list_request(const std::uint8_t *data, s
 }
 
 // A dictionary import carries the local file path, never its contents: the Host reads the
-// file itself, so nothing large ever travels through the settings pipe. `overwrite` is the
-// answer to a previous `Exists`, and is the only way an existing dictionary is replaced.
+// file itself. The next two bytes are the overwrite and enabled-after-import booleans.
+// Overwriting preserves the existing enabled state.
 inline bool deserialize_settings_import_dictionary_request(const std::uint8_t *data,
                                                            std::size_t size, std::string &path,
                                                            bool &overwrite, bool &enabled_after_import) {

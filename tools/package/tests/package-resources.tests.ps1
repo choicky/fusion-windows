@@ -1,7 +1,9 @@
 param(
   [Parameter(Mandatory = $true)][string]$CatalogDir,
   [Parameter(Mandatory = $true)][string]$PublishDir,
-  [Parameter(Mandatory = $true)][string]$WorkRoot
+  [Parameter(Mandatory = $true)][string]$WorkRoot,
+  [Parameter(Mandatory = $true)][string]$PackagedLexicon,
+  [Parameter(Mandatory = $true)][string]$PinnedEnglishManifest
 )
 $ErrorActionPreference = 'Stop'
 $tools = Split-Path -Parent $PSScriptRoot
@@ -12,6 +14,7 @@ $inventory = Join-Path $tools '../../third_party/runtime-distribution/licenses/p
 $productVersion = (Get-Content -LiteralPath (Join-Path $tools '../../VERSION') -Raw).Trim()
 Assert-FusionDictionaryCatalog $CatalogDir $tools $productVersion
 Assert-FusionRuntimeNotices $PublishDir $inventory
+Assert-FusionEnglishLexicon $PackagedLexicon $PinnedEnglishManifest $tools
 
 $caseDir = Join-Path $WorkRoot ('package-check-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $caseDir | Out-Null
@@ -37,7 +40,17 @@ try {
     $graphRejected = $true
   }
   if (!$graphRejected) { throw 'The package step accepted a stale notice inventory' }
-  Write-Host 'PASS 4 package resource checks'
+  $wrongManifest = Join-Path $caseDir 'english-manifest.json'
+  $english = Get-Content -LiteralPath $PinnedEnglishManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+  $english.entries++
+  $english | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $wrongManifest -Encoding UTF8
+  try { Assert-FusionEnglishLexicon $PackagedLexicon $wrongManifest $tools }
+  catch {
+    if ($_.Exception.Message -ne 'Packaged English lexicon entry count check failed') { throw }
+    $englishRejected = $true
+  }
+  if (!$englishRejected) { throw 'The package step accepted a mismatched English lexicon count' }
+  Write-Host 'PASS 6 package resource checks'
 } finally {
   $resolved = (Resolve-Path -LiteralPath $caseDir).Path
   $root = (Resolve-Path -LiteralPath $WorkRoot).Path.TrimEnd('\') + '\'
