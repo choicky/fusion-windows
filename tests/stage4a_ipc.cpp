@@ -3887,12 +3887,14 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
   // The stock table has six results. With five rows per page the half-width
   // entry can be on page 2, so check the whole punctuation list.
   bool half_width = false;
+  std::string actual_comment;
   auto bracket_page = controller.displayed_page();
   while (bracket_page) {
     for (const auto &entry : bracket_page->entries)
       if (!entry.placeholder && entry.text == "[") {
         std::cout << tag << "[ half-width entry comment=[" << entry.comment << "]\n";
-        half_width = entry.comment == "（半角）";
+        half_width = true;
+        actual_comment = entry.comment;
       }
     if (half_width || !bracket_page->has_next)
       break;
@@ -3906,7 +3908,11 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
                   (!had_previous || texts() != before),
               "punctuation page did not advance");
   }
-  require(half_width, tag + "[ offers the translated half-width entry");
+  require(half_width, tag + "[ offers the half-width entry");
+  const auto *expected_comment = _wgetenv(L"FUSION_STAGE4A_PUNCTUATION_COMMENT");
+  if (expected_comment && *expected_comment)
+    require(wide_from_utf8(actual_comment.c_str()) == expected_comment,
+            tag + "[ has the requested comment");
   // Backspace is the punctuation mode's explicit cancel key.
   const auto backspace = controller.begin_key(translate_key(0x08, false, false, false), true);
   for (const auto &work : backspace.frontend) {

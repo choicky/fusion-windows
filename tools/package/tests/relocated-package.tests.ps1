@@ -142,6 +142,7 @@ try {
 
   $oldPipe = $env:FUSION_STAGE4A_INTEGRATION_PIPE
   $oldCustomProfile = $env:FUSION_STAGE4A_CUSTOM_PROFILE
+  $oldPunctuationComment = $env:FUSION_STAGE4A_PUNCTUATION_COMMENT
   # Windows PowerShell 5.1 turns a native program's stderr into a terminating error
   # while ErrorActionPreference is Stop; the exit code and the captured text are the
   # contract here, so relax it around the driver call only.
@@ -153,6 +154,7 @@ try {
       $env:FUSION_STAGE4A_CUSTOM_PROFILE = (Resolve-Path -LiteralPath $CustomProfile).Path
     }
     if ($InputMethod) {
+      $env:FUSION_STAGE4A_PUNCTUATION_COMMENT = $RequirePunctuationComment
       $stage4aOutput = & $Stage4a relocated-profile $InputMethod $ShuangpinProfile $ShuangpinProfile 2>&1
     } else {
       $stage4aOutput = & $Stage4a relocated 2>&1
@@ -162,6 +164,7 @@ try {
     $ErrorActionPreference = $previousPreference
     $env:FUSION_STAGE4A_INTEGRATION_PIPE = $oldPipe
     $env:FUSION_STAGE4A_CUSTOM_PROFILE = $oldCustomProfile
+    $env:FUSION_STAGE4A_PUNCTUATION_COMMENT = $oldPunctuationComment
   }
   $stage4aText = ($stage4aOutput | Out-String)
   Write-Host $stage4aText
