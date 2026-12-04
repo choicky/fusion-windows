@@ -58,6 +58,9 @@
 #include "ipc/pipe_security.hpp"
 #include "ipc/pipe_server.hpp"
 #include "tsf/semantic.hpp"
+#ifdef FUSION_WITH_FCITX5
+#include "stage4a_libime_prefix.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -3465,6 +3468,309 @@ void test_relocated() {
   controller.destroy();
   std::cout << "PASS relocated package language model ranking\n";
 }
+// R59 round 2: the packaged Host per input method and Shuangpin profile.
+// The profile and the page size go through the settings protocol; the keys
+// for a word are derived from LibIME's profile (never hand-written tables).
+namespace {
+
+void require(bool ok, const std::string &message) {
+  ::require(ok, message.c_str());
+  std::cout << "PASS " << message << "\n";
+}
+
+std::unique_ptr<libime::ShuangpinProfile> profile_for(const std::string &value) {
+  using libime::ShuangpinBuiltinProfile;
+  if (value == "Ziranma")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::Ziranma);
+  if (value == "MS")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::MS);
+  if (value == "Ziguang")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::Ziguang);
+  if (value == "ABC")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::ABC);
+  if (value == "Zhongwenzhixing")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::Zhongwenzhixing);
+  if (value == "PinyinJiajia")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::PinyinJiajia);
+  if (value == "Xiaohe")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::Xiaohe);
+  if (value == "GB Standard")
+    return std::make_unique<libime::ShuangpinProfile>(ShuangpinBuiltinProfile::GB);
+  if (value == "Custom") {
+    const char *path = std::getenv("FUSION_STAGE4A_CUSTOM_PROFILE");
+    require(path != nullptr, "custom profile path is set");
+    std::ifstream input(path);
+    require(input.good(), "custom profile opens");
+    return std::make_unique<libime::ShuangpinProfile>(input);
+  }
+  return nullptr;
+}
+
+std::string encode_syllables(const std::vector<std::string> &syllables,
+                             const libime::ShuangpinProfile *sp) {
+  if (sp == nullptr) {
+    std::string out;
+    for (const auto &s : syllables)
+      out += s;
+    return out;
+  }
+  std::map<std::string, std::string> bySyllable;
+  for (const auto &[code, mmap] : sp->table()) {
+    for (const auto &[syl, flags] : mmap) {
+      if (flags == libime::PinyinFuzzyFlag::None)
+        bySyllable.emplace(syl.toString(), code);
+    }
+  }
+  std::string out;
+  for (const auto &s : syllables) {
+    auto it = bySyllable.find(s);
+    require(it != bySyllable.end(), "the LibIME profile has no code for a syllable");
+    out += it->second;
+  }
+  return out;
+}
+
+SettingsStatus send_setting(const std::wstring &device, const std::string &uri,
+                            const SettingsValue &value) {
+  PipeClient client(device);
+  std::uint64_t incarnation = 0;
+  SettingsStatus handshake = SettingsStatus::Error;
+  if (!connect_settings_client(client, protocol_version, settings_api_version, incarnation,
+                               handshake) ||
+      handshake != SettingsStatus::Ok)
+    return SettingsStatus::Error;
+  std::vector<std::uint8_t> payload;
+  if (!serialize_settings_set_request(payload, uri, value))
+    return SettingsStatus::Invalid;
+  auto reply =
+      settings_request(client, MessageType::SettingsSetConfigRequest, payload, incarnation);
+  if (!reply)
+    return SettingsStatus::Timeout;
+  detail::Reader reader{reply->payload.data(), reply->payload.size()};
+  auto status = deserialize_settings_status(reader);
+  return status ? status->status : SettingsStatus::Error;
+}
+
+SettingsStatus send_im_list(const std::wstring &device, const std::vector<std::string> &enabled) {
+  PipeClient client(device);
+  std::uint64_t incarnation = 0;
+  SettingsStatus handshake = SettingsStatus::Error;
+  if (!connect_settings_client(client, protocol_version, settings_api_version, incarnation,
+                               handshake) ||
+      handshake != SettingsStatus::Ok)
+    return SettingsStatus::Error;
+  auto payload = serialize_settings_set_im_list_request(enabled);
+  if (payload.empty())
+    return SettingsStatus::Invalid;
+  auto reply =
+      settings_request(client, MessageType::SettingsSetImListRequest, payload, incarnation);
+  if (!reply)
+    return SettingsStatus::Timeout;
+  detail::Reader reader{reply->payload.data(), reply->payload.size()};
+  auto status = deserialize_settings_status(reader);
+  return status ? status->status : SettingsStatus::Error;
+}
+
+void test_relocated_profile(const std::string &im, const std::string &profileValue,
+                            const std::string &label) {
+  const char *configured = std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+  if (configured == nullptr || *configured == '\0')
+    throw std::runtime_error("relocated-profile: pipe not set");
+  const std::wstring endpoint = wide_from_utf8(configured);
+  const std::wstring isolated = logical_pipe_name(endpoint);
+  if (isolated.empty() || is_production_endpoint(endpoint))
+    throw std::runtime_error("relocated-profile: invalid endpoint");
+  const std::wstring device = std::wstring(pipe_device_path_prefix) + isolated;
+  const bool shuangpin = im == "shuangpin";
+
+  SettingsValue tree = SettingsValue::object();
+  tree.entries["PageSize"] = SettingsValue::string("5");
+  tree.entries["VASQuickphrase"] = SettingsValue::string("False");
+  SettingsValue fuzzy = SettingsValue::object();
+  fuzzy.entries["Correction"] = SettingsValue::string("None");
+  tree.entries["Fuzzy"] = fuzzy;
+  if (shuangpin)
+    tree.entries["ShuangpinProfile"] = SettingsValue::string(profileValue);
+  require(send_setting(device, "fcitx://config/inputmethod/pinyin", tree) == SettingsStatus::Ok,
+          std::string("relocated-profile settings accepted for ") + label);
+  require(send_im_list(device, shuangpin ? std::vector<std::string>{"shuangpin", "pinyin"}
+                                         : std::vector<std::string>{"pinyin", "shuangpin"}) ==
+              SettingsStatus::Ok,
+          std::string("relocated-profile IM selected for ") + label);
+
+  auto backend = make_ipc_backend(device, std::chrono::milliseconds(2000));
+  require(backend != nullptr && backend->healthy(),
+          std::string("relocated-profile semantic link for ") + label);
+  SemanticController controller(910, 64, *backend);
+
+  std::unique_ptr<libime::ShuangpinProfile> profile;
+  if (shuangpin) {
+    profile = profile_for(profileValue);
+    require(profile != nullptr, std::string("relocated-profile knows the profile ") + profileValue);
+  }
+
+  const auto type = [&](const std::string &keys) {
+    for (char c : keys) {
+      auto d = controller.begin_key(physical(c), true);
+      require(d.eaten && d.backend_session_id,
+              std::string("relocated-profile key did not reach Fcitx ([") + label + "] " + keys +
+                  ")");
+      for (const auto &work : d.frontend) {
+        if (work.operation.type == BackendOperation::Type::SetPreedit)
+          controller.settle_state(work.key, EditResult::AppliedReadback);
+        else if (work.operation.type == BackendOperation::Type::CommitText) {
+          auto ticket = controller.open_effect(work.key);
+          if (ticket)
+            controller.settle_effect(*ticket, EditResult::AppliedReadback);
+        }
+      }
+    }
+  };
+  const auto texts = [&]() {
+    std::vector<std::string> out;
+    if (const auto page = controller.displayed_page())
+      for (const auto &e : page->entries)
+        if (!e.placeholder && !e.text.empty())
+          out.push_back(e.text);
+    return out;
+  };
+  const auto has_fused = [&]() {
+    for (const auto &t : texts()) {
+      bool han = false, latin = false;
+      for (unsigned char c : t) {
+        if (c & 0x80)
+          han = true;
+        else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+          latin = true;
+      }
+      if (han && latin)
+        return true;
+    }
+    return false;
+  };
+  const auto page_has = [&](const std::string &needle) {
+    for (const auto &t : texts())
+      if (t == needle)
+        return true;
+    return false;
+  };
+  const auto commit_first = [&]() {
+    auto space = controller.begin_key(translate_key(0x20, false, false, false), true);
+    require(space.eaten && space.backend_session_id,
+            std::string("relocated-profile Space ([") + label + "])");
+    for (const auto &work : space.frontend) {
+      if (work.operation.type == BackendOperation::Type::CommitText) {
+        auto ticket = controller.open_effect(work.key);
+        if (ticket)
+          controller.settle_effect(*ticket, EditResult::AppliedReadback);
+      } else if (work.operation.type == BackendOperation::Type::SetPreedit) {
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+      }
+    }
+  };
+  const auto tag = std::string("[") + label + "] ";
+  const auto has_latin = [&]() {
+    for (const auto &t : texts())
+      for (unsigned char c : t)
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+          return true;
+    return false;
+  };
+
+  const std::vector<std::pair<std::string, std::vector<std::string>>> words = {
+      {"但是", {"dan", "shi"}},
+      {"房地产", {"fang", "di", "chan"}},
+      {"董事长", {"dong", "shi", "zhang"}},
+      {"判决方向", {"pan", "jue", "fang", "xiang"}},
+      {"知识产权", {"zhi", "shi", "chan", "quan"}},
+      {"非常好", {"fei", "chang", "hao"}},
+  };
+  for (const auto &[word, syllables] : words) {
+    const auto keys = encode_syllables(syllables, profile.get());
+    type(keys);
+    for (const auto &candidate : texts())
+      std::cout << tag << keys << " page: " << candidate << "\n";
+    require(page_has(word), tag + word + " (" + keys + ") is on page 1");
+    require(!has_fused(), tag + word + " (" + keys + ") has no fused candidate on page 1");
+    commit_first();
+  }
+
+  const auto dong = encode_syllables({"dong"}, profile.get());
+  const auto zhang = encode_syllables({"zhang"}, profile.get());
+  type(dong + "UI" + zhang);
+  require(
+      has_fused() &&
+          [&]() {
+            for (const auto &t : texts())
+              if (t.find("UI") != std::string::npos)
+                return true;
+            return false;
+          }(),
+      tag + "uppercase UI is offered");
+  commit_first();
+  type(dong + "ui" + zhang);
+  require(
+      [&]() {
+        for (const auto &t : texts())
+          if (t.find("UI") != std::string::npos)
+            return false;
+        return true;
+      }(),
+      tag + "lowercase ui does not offer uppercase UI");
+  commit_first();
+
+  type("mac");
+  require(page_has("Mac"), tag + "mac -> Mac");
+  commit_first();
+  type("fob");
+  require(page_has("FOB"), tag + "fob -> FOB");
+  commit_first();
+
+  type(encode_syllables({"wo", "xiang", "mai"}, profile.get()) + "iphone");
+  require(page_has("我想买iPhone"), tag + "我想买iPhone is on page 1");
+  commit_first();
+
+  type("interesting");
+  require(!has_latin(), tag + "interesting gives no English candidate");
+  commit_first();
+
+  type("t" + encode_syllables({"xu"}, profile.get()));
+  require(page_has("T\u6064"), tag + "T恤 is offered");
+  commit_first();
+
+  type(encode_syllables({"hong"}, profile.get()) + "Buff");
+  require(!page_has("\u7ea2Buff"), tag + "removed 红Buff is not offered");
+  commit_first();
+
+  if (profileValue == "Ziranma") {
+    for (const auto &[keys, expected] :
+         std::vector<std::pair<std::string, std::string>>{{"le", "了"}, {"djui", "但是"}}) {
+      type(keys);
+      const auto page = texts();
+      require(!page.empty() && page.front() == expected, tag + keys + " first = " + expected);
+      commit_first();
+    }
+  }
+
+  type(".");
+  std::string comment;
+  if (const auto page = controller.displayed_page()) {
+    for (const auto &e : page->entries) {
+      if (!e.placeholder && e.text == ".") {
+        comment = e.comment;
+        break;
+      }
+    }
+  }
+  require(comment == "\uFF08\u534A\u89D2\uFF09", tag + ". shows （半角）");
+  commit_first();
+
+  controller.destroy();
+  std::cout << "PASS relocated profile " << label << "\n";
+}
+
+} // namespace
+
 #endif // FUSION_WITH_FCITX5
 
 // ---------------------------------------------------------------------------
@@ -3484,7 +3790,7 @@ int main(int argc, char *argv[]) {
   const char *usage = "Usage: stage4a "
                       "<protocol|pipeendpoint|connectfailure|pipesecurity|loopback|hostserver|"
                       "wp3singleton|wp3shutdown|wp4stopevent|wp4sessionend|hostdiag|integration|"
-                      "relocated>\n";
+                      "relocated|relocated-profile>\n";
 #else
   const char *usage = "Usage: stage4a "
                       "<protocol|pipeendpoint|connectfailure|pipesecurity|loopback|hostserver|"
@@ -3530,6 +3836,18 @@ int main(int argc, char *argv[]) {
       test_relocated();
 #else
       std::fprintf(stderr, "relocated mode requires the FUSION_WITH_FCITX5 build\n");
+      return 1;
+#endif
+    } else if (mode == "relocated-profile") {
+#ifdef FUSION_WITH_FCITX5
+      if (argc < 5) {
+        std::fprintf(stderr,
+                     "Usage: stage4a relocated-profile <pinyin|shuangpin> <profile> <label>\n");
+        return 2;
+      }
+      test_relocated_profile(argv[2], argv[3], argv[4]);
+#else
+      std::fprintf(stderr, "relocated-profile mode requires the FUSION_WITH_FCITX5 build\n");
       return 1;
 #endif
     } else {
