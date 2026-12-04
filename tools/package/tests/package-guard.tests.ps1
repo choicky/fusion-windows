@@ -115,6 +115,19 @@ try {
   $entries = @(New-FusionBuildPathAllowances -Spec $spec -Paths $outsideProfile -IncludeProfile $true)
   Assert-True ($entries.Count -eq 2) 'the profile entry is kept when the profile is in use'
 
+  # Exercise the same normalization and policy functions as the packager.
+  $canonical = Get-FusionPackageBuildPathPolicy -ProfileRoot 'C:\Users\builder' `
+    -BuildDir (ConvertTo-FusionPackageRoot 'C:\Users\builder\task\release') `
+    -UpstreamRoot (ConvertTo-FusionPackageRoot 'C:\Users\builder\task\native\upstream') `
+    -VcpkgRoot (ConvertTo-FusionPackageRoot 'C:\Users\builder\task\native\deps\vcpkg')
+  $mixed = Get-FusionPackageBuildPathPolicy -ProfileRoot 'C:\Users\builder' `
+    -BuildDir (ConvertTo-FusionPackageRoot 'C:/Users\builder/task\release') `
+    -UpstreamRoot (ConvertTo-FusionPackageRoot 'C:\Users/builder\task/native\upstream') `
+    -VcpkgRoot (ConvertTo-FusionPackageRoot 'C:/Users\builder/task\native/deps\vcpkg')
+  Assert-True ($canonical.ForbiddenRoots.Count -eq 5 -and $canonical.AllowedHits.Count -gt 0) 'the package policy produces roots and allowances'
+  Assert-True (($canonical.ForbiddenRoots -join '|') -ceq ($mixed.ForbiddenRoots -join '|')) 'mixed separators produce identical forbidden roots'
+  Assert-True (($canonical.AllowedHits | ConvertTo-Json) -ceq ($mixed.AllowedHits | ConvertTo-Json)) 'mixed separators produce identical allowances'
+
   # --- C2: an allowed non-ASCII root selects the utf-8 encoding -----------
   $nonAsciiStage = Join-Path $root 'non-ascii-allowed'
   New-Item -ItemType Directory -Force (Join-Path $nonAsciiStage 'bin') | Out-Null

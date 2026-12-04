@@ -43,9 +43,15 @@ Set-StrictMode -Version 2.0
 if ($Version -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') {
   throw "Version must be a plain identifier (letters, digits, dot, plus, hyphen): $Version"
 }
-if (-not $RepoRoot) { $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path }
-$BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path
+if (-not $RepoRoot) { $RepoRoot = Join-Path $PSScriptRoot '..\..' }
+$RepoRoot = ConvertTo-FusionPackageRoot $RepoRoot
+$BuildDir = ConvertTo-FusionPackageRoot $BuildDir
+$SettingsAppDir = ConvertTo-FusionPackageRoot $SettingsAppDir
+$SettingsSourceRoot = ConvertTo-FusionPackageRoot $SettingsSourceRoot
+$VcpkgRoot = ConvertTo-FusionPackageRoot $VcpkgRoot
+$UpstreamRoot = ConvertTo-FusionPackageRoot $UpstreamRoot
 if (-not $OutDir) { $OutDir = Join-Path $RepoRoot 'build-packages' }
+$OutDir = ConvertTo-FusionPackageRoot $OutDir
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 
 $binDir = Join-Path $BuildDir 'bin'
@@ -112,13 +118,12 @@ try {
   if (-not $SettingsAppDir) {
     throw 'SettingsAppDir is required: pass the published WinUI settings client folder'
   }
-  $settingsApp = (Resolve-Path -LiteralPath $SettingsAppDir).Path
   foreach ($requiredAppFile in @('FusionSettings.exe', 'FusionSettings.dll', 'hostfxr.dll')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $settingsApp $requiredAppFile))) {
-      throw "the published settings client is missing $requiredAppFile ($settingsApp)"
+    if (-not (Test-Path -LiteralPath (Join-Path $SettingsAppDir $requiredAppFile))) {
+      throw "the published settings client is missing $requiredAppFile ($SettingsAppDir)"
     }
   }
-  Copy-Item -LiteralPath $settingsApp -Destination (Join-Path $stage 'bin\settings') -Recurse -Force
+  Copy-Item -LiteralPath $SettingsAppDir -Destination (Join-Path $stage 'bin\settings') -Recurse -Force
   # Portable PDBs are debug artifacts and carry the builder's source paths; they are
   # not product files. Drop them so the shipped folder is relocatable.
   Get-ChildItem -LiteralPath (Join-Path $stage 'bin\settings') -Recurse -File -Filter '*.pdb' -ErrorAction SilentlyContinue |
@@ -388,27 +393,10 @@ try {
   # entry per file, forbidden string, encoding and occurrence count, each with the
   # source-level reason collected in round 2. Any other occurrence is unexpected,
   # and an entry that matches nothing is stale; both fail the package.
-  $profilePath = $env:USERPROFILE
-  $profileSlash = $profilePath.Replace([char]92, [char]47)
-  $workRoot = Split-Path -Parent $UpstreamRoot
-  $workRootSlash = $workRoot.Replace([char]92, [char]47)
-  $vcpkgSlash = $VcpkgRoot.Replace([char]92, [char]47)
-  $upstreamSlash = $UpstreamRoot.Replace([char]92, [char]47)
-  $forbiddenRoots = @($profilePath, $BuildDir, $VcpkgRoot, $UpstreamRoot, $workRoot)
-
-  $paths = @{
-    profile = $profilePath; profileSlash = $profileSlash
-    work = $workRoot; workSlash = $workRootSlash
-    upstream = $UpstreamRoot; upstreamSlash = $upstreamSlash
-    vcpkg = $VcpkgRoot; vcpkgSlash = $vcpkgSlash
-  }
-  $profileUsed = $workRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase) -or
-    $UpstreamRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase) -or
-    $VcpkgRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase)
-  $allowedHits = New-FusionBuildPathAllowances -Spec (Get-FusionPackageBuildPathAllowanceSpec) -Paths $paths -IncludeProfile $profileUsed
-
-  $scan = Test-FusionPackageBuildPaths -PackageRoot $stage -ForbiddenPaths $forbiddenRoots `
-    -AllowedHits $allowedHits
+  $policy = Get-FusionPackageBuildPathPolicy -ProfileRoot $env:USERPROFILE `
+    -BuildDir $BuildDir -UpstreamRoot $UpstreamRoot -VcpkgRoot $VcpkgRoot
+  $scan = Test-FusionPackageBuildPaths -PackageRoot $stage -ForbiddenPaths $policy.ForbiddenRoots `
+    -AllowedHits $policy.AllowedHits
   Write-Host ("Build-path scan: {0} files; {1} hit(s); {2} allowed; {3} unexpected; {4} stale" -f
     $scan.Scanned, $scan.Hits.Count, $scan.Allowed.Count, $scan.Unexpected.Count, $scan.Stale.Count)
   foreach ($hit in $scan.Allowed) {

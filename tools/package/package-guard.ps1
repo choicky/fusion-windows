@@ -261,3 +261,47 @@ function Get-FusionPackageBuildPathAllowanceSpec {
   }
   $allowSpec.ToArray()
 }
+
+# Normalize a supplied filesystem path relative to the caller's PowerShell
+# location. An omitted root stays empty; invalid paths propagate an error.
+function ConvertTo-FusionPackageRoot {
+  param([string]$Path)
+
+  if (-not $Path) { return '' }
+  [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+}
+
+# Return forbidden roots and their exact allowances for one build. Supply
+# absolute, normalized filesystem paths. Path and allowance errors propagate.
+function Get-FusionPackageBuildPathPolicy {
+  param(
+    [string]$ProfileRoot,
+    [string]$BuildDir,
+    [string]$UpstreamRoot,
+    [string]$VcpkgRoot
+  )
+
+  $profilePath = $ProfileRoot
+  $profileSlash = $profilePath.Replace([char]92, [char]47)
+  $workRoot = Split-Path -Parent $UpstreamRoot
+  $workRootSlash = $workRoot.Replace([char]92, [char]47)
+  $vcpkgSlash = $VcpkgRoot.Replace([char]92, [char]47)
+  $upstreamSlash = $UpstreamRoot.Replace([char]92, [char]47)
+  $forbiddenRoots = @($profilePath, $BuildDir, $VcpkgRoot, $UpstreamRoot, $workRoot)
+
+  $paths = @{
+    profile = $profilePath; profileSlash = $profileSlash
+    work = $workRoot; workSlash = $workRootSlash
+    upstream = $UpstreamRoot; upstreamSlash = $upstreamSlash
+    vcpkg = $VcpkgRoot; vcpkgSlash = $vcpkgSlash
+  }
+  $profileUsed = $workRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase) -or
+    $UpstreamRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase) -or
+    $VcpkgRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase)
+  $allowedHits = New-FusionBuildPathAllowances -Spec (Get-FusionPackageBuildPathAllowanceSpec) -Paths $paths -IncludeProfile $profileUsed
+
+  [pscustomobject]@{
+    ForbiddenRoots = $forbiddenRoots
+    AllowedHits = @($allowedHits)
+  }
+}
