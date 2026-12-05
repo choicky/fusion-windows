@@ -76,7 +76,7 @@ internal sealed class CatalogDictionaryRow : ContentControl
             actions.Children.Add(DictionaryControls.Toggle(session, installed, label));
         var menu = new List<MenuFlyoutItem>
         {
-            DictionaryControls.MenuItem("许可证与来源…", ShowLicenseAsync, session.Downloader != null && !session.Busy),
+            DictionaryControls.MenuItem(PresentationMap.DictionaryTerms + "…", ShowLicenseAsync, session.Downloader != null && !session.Busy),
         };
         if (state.Allows(DictionaryActions.Update))
             menu.Add(DictionaryControls.MenuItem("更新", () => DownloadAsync(update: true), session.Downloader != null));
@@ -122,16 +122,16 @@ internal sealed class CatalogDictionaryRow : ContentControl
             return false;
         }
         var details = new StackPanel { Spacing = 10 };
-        details.Children.Add(TermsRow("许可证", TermsLink(entry.License, entry.LicenseUrl)));
-        details.Children.Add(TermsRow("项目主页", TermsLink(entry.SourceRepository.AbsoluteUri, entry.SourceRepository)));
-        details.Children.Add(TermsRow("来源版本", TermsText(entry.SourceRevision)));
-        details.Children.Add(TermsRow("署名", TermsText(entry.Attribution)));
-        details.Children.Add(TermsRow("改动说明", TermsText(entry.ModificationStatement)));
-        details.Children.Add(TermsRow("使用限制", TermsText(entry.Limitations)));
-        details.Children.Add(TermsExpander("声明全文", verified.Notice));
-        details.Children.Add(TermsExpander("许可证全文", verified.License));
+        details.Children.Add(TermsRow(PresentationMap.DictionaryLicense, TermsLink(entry.License, entry.LicenseUrl)));
+        details.Children.Add(TermsRow(PresentationMap.DictionarySource, TermsLink(entry.SourceRepository.AbsoluteUri, entry.SourceRepository)));
+        details.Children.Add(TermsRow(PresentationMap.DictionarySourceRevision, TermsText(entry.SourceRevision)));
+        details.Children.Add(TermsRow(PresentationMap.DictionaryAttribution, TermsText(entry.AttributionZh)));
+        details.Children.Add(TermsRow(PresentationMap.DictionaryModifications, TermsText(entry.ModificationStatementZh)));
+        details.Children.Add(TermsRow(PresentationMap.DictionaryLimitations, TermsText(entry.LimitationsZh)));
+        details.Children.Add(TermsExpander(PresentationMap.DictionaryFullNotice, verified.Notice));
+        details.Children.Add(TermsExpander(PresentationMap.DictionaryFullLicense, verified.License));
         var scroll = new ScrollViewer { Content = details, MaxHeight = 420 };
-        return await DictionaryControls.ConfirmAsync(XamlRoot, label + " · 许可证与来源",
+        return await DictionaryControls.ConfirmAsync(XamlRoot, label + " · " + PresentationMap.DictionaryTerms,
             confirm ? "接受并下载" : string.Empty, confirm ? "取消" : "关闭", scroll);
     }
 
