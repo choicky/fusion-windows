@@ -44,7 +44,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
 
         Title = "Fusion 设置";
-        StatusLine.Text = "正在连接 FusionHost…";
+        StatusLine.Text = "正在连接输入法后台…";
 
         Trace.Write("mainwindow ctor");
         _workspace.PropertyChanged += OnWorkspaceChanged;
@@ -118,6 +118,14 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnNavigationBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
+    {
+        if (_currentTag == InputPage.FuzzyTag)
+            Navigate("input");
+        else if (_currentTag == "punctuation")
+            Navigate("phrases");
+    }
+
     private void Navigate(string tag)
     {
         if (PageHost is null)
@@ -146,6 +154,10 @@ public sealed partial class MainWindow : Window
         }
 
         _currentTag = tag;
+        bool secondLevel = tag is InputPage.FuzzyTag or "punctuation";
+        Navigation.IsBackEnabled = secondLevel;
+        Navigation.IsBackButtonVisible = secondLevel ? NavigationViewBackButtonVisible.Visible :
+            NavigationViewBackButtonVisible.Collapsed;
 
         // Navigation never discards edits: the draft lives in the workspace, not in a page.
         // Deferred to the dispatcher so the page is built after the current layout pass.
@@ -159,12 +171,16 @@ public sealed partial class MainWindow : Window
             Trace.Write("navigate " + tag);
             var page = tag switch
             {
-                "keys" => new KeysPage(),
-                "candidates" => new CandidatesPage(),
+                "appearance" => new AppearancePage(),
+                "mixed" => new MixedInputPage(),
+                "auxiliary" => new AuxiliaryFilterPage(),
+                "phrases" => new PhrasesPage(),
+                "keys" => new ShortcutsPage(),
+                InputPage.FuzzyTag => new FuzzyPage(),
                 "dictionaries" => new DictionariesPage(),
                 "punctuation" => new PunctuationPage(),
                 "about" => new AboutPage(),
-                _ => (SettingsPageBase)new InputMethodsPage(),
+                _ => (SettingsPageBase)new InputPage(),
             };
 
             page.NavigateRequested = Navigate;
@@ -383,7 +399,7 @@ public sealed partial class MainWindow : Window
         if (_workspace.IsBusy)
         {
             args.Cancel = true;
-            _workspace.Report("正在与 Host 通信，请等这次操作结束后再关闭窗口。");
+            _workspace.Report("正在与输入法后台通信，请等这次操作结束后再关闭窗口。");
             return;
         }
 

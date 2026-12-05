@@ -1,14 +1,21 @@
+using System.Collections.Generic;
+
 namespace Fusion.Settings.Presentation;
 
 public static partial class PresentationMap
 {
     private static PrimaryOptionPlacement[] DictionaryPlacements() =>
-        new PrimaryOptionPlacement[]
-        {
-            new(new(OptionDomain.Pinyin, "ExtBEnabled"), new Placement(PageDictionaries, "基础词库", 10, "CJK 扩展 B 词库")),
-            new(new(OptionDomain.Pinyin, "SpellEnabled"), new Placement(PageDictionaries, "中英混合输入", 10, "英文词汇 / Fusion 英文基础词库",
-                "英文候选的唯一开关。打开时，英文词可以作为一个候选和中文候选一起出现，"
-                + "也可以和拼音拼成一条中英混输的候选；关闭后拼音与双拼只给中文候选。"
-                + "没有另外的「启用混输」开关。")),
-        };
+    [
+        Place(OptionDomain.Pinyin, "ExtBEnabled", PageDictionaries, DictionaryBase, 10, "CJK 扩展 B 词库", "收录不常用的生僻字（扩展 B 区及以后）。一般无需开启。"),
+        Place(OptionDomain.Pinyin, "DictManager", PageDictionaries, DictionaryBase, 20, "词库管理", null, form: OptionDisplayForm.SecondLevelPage),
+        Place(OptionDomain.Pinyin, "Learning", PageDictionaries, DictionaryLearning, 10, "启用学习", "根据你的选择调整候选顺序。"),
+        Place(OptionDomain.Global, "Behavior/AutoSavePeriod", PageDictionaries, DictionaryLearning, 20, "自动保存间隔（分钟）"),
+        Place(OptionDomain.Pinyin, "ForgetWord", PageDictionaries, DictionaryLearning, 30, "忘记词语", "把光标放在词语上按此键，从学习记录中移除。"),
+    ];
+
+    private static SecondaryOptionPlacement[] DictionarySecondaryPlacements() =>
+    [
+        new(new(OptionDomain.Pinyin, "SpellEnabled"), new(PageDictionaries, DictionaryEnglish, 10,
+            "也可在“中英混输”中设置。")),
+    ];
 }

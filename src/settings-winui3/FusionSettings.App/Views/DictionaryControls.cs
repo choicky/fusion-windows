@@ -1,9 +1,5 @@
 using System;
-using System.Linq;
 using System.Threading.Tasks;
-using Fusion.Settings.App.Controls;
-using Fusion.Settings.Workspace;
-using Fusion.Settings.Presentation;
 using Fusion.Settings.App.Services;
 using Fusion.Settings.Model;
 using Microsoft.UI.Xaml;
@@ -72,41 +68,6 @@ internal static class DictionaryControls
             DefaultButton = ContentDialogButton.Close,
         };
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
-    }
-
-    public static SettingsRow ConfigurationRow(SettingsWorkspace workspace, string key,
-        string description, string secondary = "")
-    {
-        var title = PresentationMap.FindPinyin(key)!.Label;
-        var target = workspace.CurrentTarget;
-        var draft = workspace.DraftFor(target);
-        var snapshot = workspace.SnapshotFor(target);
-        var row = new SettingsRow { Header = title, Description = description, Secondary = secondary };
-        var toggle = Name(new ToggleSwitch { OnContent = "开", OffContent = "关" }, title);
-        toggle.IsEnabled = draft is not null && snapshot is { Types.Count: > 0 } &&
-            snapshot.Types[0].Options.Any(option => option.Name == key);
-        row.Actions = toggle;
-
-        bool syncing = false;
-        void Render()
-        {
-            syncing = true;
-            toggle.IsOn = string.Equals(draft?.Effective(key).Scalar, "True", StringComparison.OrdinalIgnoreCase);
-            syncing = false;
-            bool pending = draft?.PendingPaths.Contains(key, StringComparer.Ordinal) == true;
-            row.SetAttention(pending ? "未保存" : string.Empty, " · 点“保存”后生效");
-            AutomationProperties.SetHelpText(toggle, pending ? "未保存。点“保存”后生效" : description);
-        }
-
-        toggle.Toggled += (_, _) =>
-        {
-            if (syncing)
-                return;
-            workspace.TrySet(target, key, SettingsValue.Text(toggle.IsOn ? "True" : "False"));
-            Render();
-        };
-        Render();
-        return row;
     }
 
     public static Button Overflow(string label, params MenuFlyoutItem[] items)

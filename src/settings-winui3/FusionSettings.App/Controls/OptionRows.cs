@@ -21,74 +21,6 @@ namespace Fusion.Settings.App.Controls;
 public static class OptionRows
 {
     /// <summary>
-    /// A row for <paramref name="option"/>. <paramref name="current"/> is the value to show
-    /// (pending edit or confirmed), and <paramref name="apply"/> returns false when the draft
-    /// refused the edit — the control then snaps back instead of showing a lie.
-    /// </summary>
-    public static FrameworkElement Build(OptionDescription option, SettingsValue current,
-                                         Func<SettingsValue, bool> apply,
-                                         string? label = null, string? help = null,
-                                         Func<KeyChord, string?>? overlapProbe = null,
-                                         IReadOnlyDictionary<string, string>? enumLabels = null)
-    {
-        var title = new TextBlock
-        {
-            Text = label ?? option.Name,
-            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-            TextWrapping = TextWrapping.Wrap,
-        };
-
-        // The stored option name stays available: the label is a translation, not a rename.
-        ToolTipService.SetToolTip(title, new ToolTip { Content = option.Name });
-
-        var left = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        left.Children.Add(title);
-
-        // The Host's descriptions are upstream English. Once an option has a Chinese label
-        // it also has a Chinese explanation or none; repeating the English line underneath
-        // reads as two different names for one setting. Unmapped options keep it as a
-        // fallback, because there it is the only description there is.
-        var description = help ?? (label is null ? option.Description : null);
-        if (!string.IsNullOrWhiteSpace(description) &&
-            !string.Equals(description, option.Name, StringComparison.Ordinal))
-        {
-            left.Children.Add(new TextBlock
-            {
-                Text = description,
-                Opacity = 0.7,
-                TextWrapping = TextWrapping.Wrap,
-                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            });
-        }
-
-        Services.Trace.Write("option " + option.Name + " type=" + option.Type);
-        var control = CreateControl(option, current, apply, overlapProbe, enumLabels);
-        var row = new Grid { ColumnSpacing = 16 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(left);
-
-        // Wide controls (key lists, multi-line text) go underneath the label so they have room.
-        if (control is KeyEditor or TextBox { AcceptsReturn: true })
-        {
-            var stacked = new StackPanel { Spacing = 8 };
-            stacked.Children.Add(row);
-            stacked.Children.Add(control);
-            return stacked;
-        }
-
-        Grid.SetColumn(control, 1);
-        control.VerticalAlignment = VerticalAlignment.Center;
-        if (control is FrameworkElement element)
-        {
-            element.MinWidth = 160;
-        }
-
-        row.Children.Add(control);
-        return row;
-    }
-
-    /// <summary>
     /// The row for <c>FontFamily</c>: the installed families, searchable, with the stored value
     /// kept verbatim when the system does not have it.
     /// </summary>
@@ -106,31 +38,8 @@ public static class OptionRows
     /// lands in the draft like any edit and is stored by the next save.
     /// </para>
     /// </remarks>
-    public static FrameworkElement BuildFontFamily(SettingsValue current,
-                                                   Func<SettingsValue, bool> apply,
-                                                   string? label = null, string? help = null)
+    internal static FrameworkElement CreateFontEditor(SettingsValue current, Func<SettingsValue, bool> apply)
     {
-        var title = new TextBlock
-        {
-            Text = label ?? "FontFamily",
-            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-            TextWrapping = TextWrapping.Wrap,
-        };
-        ToolTipService.SetToolTip(title, new ToolTip { Content = "FontFamily" });
-
-        var left = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        left.Children.Add(title);
-        if (!string.IsNullOrWhiteSpace(help))
-        {
-            left.Children.Add(new TextBlock
-            {
-                Text = help,
-                Opacity = 0.7,
-                TextWrapping = TextWrapping.Wrap,
-                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            });
-        }
-
         var installed = FontCatalog.InstalledFamilies();
         var stored = current.Scalar;
 
@@ -217,14 +126,7 @@ public static class OptionRows
         control.Children.Add(note);
         Note();
 
-        var row = new Grid { ColumnSpacing = 16 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(left);
-        Grid.SetColumn(control, 1);
-        control.VerticalAlignment = VerticalAlignment.Center;
-        row.Children.Add(control);
-        return row;
+        return control;
     }
 
     /// <summary>
@@ -278,7 +180,7 @@ public static class OptionRows
         return rows;
     }
 
-    private static FrameworkElement CreateControl(OptionDescription option, SettingsValue current,
+    internal static FrameworkElement CreateControl(OptionDescription option, SettingsValue current,
                                                   Func<SettingsValue, bool> apply,
                                                   Func<KeyChord, string?>? overlapProbe,
                                                   IReadOnlyDictionary<string, string>? enumLabels)
@@ -515,7 +417,7 @@ public static class OptionRows
 
     private static FrameworkElement ExternalLink(OptionDescription option)
     {
-        var reason = PresentationMapBridge.ExternalReason(option.Name);
+        const string reason = "此工具尚未提供。";
         var button = new Button
         {
             Content = "打开",
@@ -612,10 +514,3 @@ public sealed class SingleKeyPicker : UserControl
 }
 
 /// <summary>Keeps the option factory free of a direct dependency on the presentation table.</summary>
-internal static class PresentationMapBridge
-{
-    public static string ExternalReason(string optionName) =>
-        Fusion.Settings.Presentation.PresentationMap.ExternalToolReason.TryGetValue(optionName, out var reason)
-            ? reason
-            : "该工具尚未在 Windows 上提供。";
-}

@@ -15,33 +15,49 @@
             Grid.Row="0"
             PaneDisplayMode="Left"
             IsBackButtonVisible="Collapsed"
+            BackRequested="OnNavigationBackRequested"
             IsSettingsVisible="False"
             IsPaneToggleButtonVisible="True"
             OpenPaneLength="240"
             SelectionChanged="OnNavigationSelectionChanged">
 
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="输入方式" Tag="methods">
+                <NavigationViewItem Content="输入" Tag="input">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8FD;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="按键" Tag="keys">
+                <NavigationViewItem Content="外观" Tag="appearance">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE765;" />
+                        <FontIcon Glyph="&#xE790;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="候选与输入" Tag="candidates">
+                <NavigationViewItem Content="中英混输" Tag="mixed">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8A1;" />
+                        <FontIcon Glyph="&#xE8C1;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="词库管理" Tag="dictionaries">
+                <NavigationViewItem Content="辅助筛选" Tag="auxiliary">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE71C;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="词库" Tag="dictionaries">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8F1;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="关于与诊断" Tag="about">
+                <NavigationViewItem Content="短语与符号" Tag="phrases">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8D2;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="快捷键" Tag="keys">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE765;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="关于" Tag="about">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE946;" />
                     </NavigationViewItem.Icon>

@@ -1,0 +1,87 @@
+using System;
+using System.ComponentModel;
+using Fusion.Settings.Model;
+using Fusion.Settings.Presentation;
+using Fusion.Settings.Workspace;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Fusion.Settings.App.Controls;
+
+internal static class BoundOptionRow
+{
+    internal static SettingsRow Create(SettingsWorkspace workspace, PresentedRow item,
+        WorkspaceOption binding, Func<SettingsValue, Func<SettingsValue, bool>, FrameworkElement>? createEditor = null)
+    {
+        var placement = item.Placement;
+        var option = binding.Description;
+        var name = placement.Label ?? option.Description;
+        var help = placement.Help ?? string.Empty;
+        var row = new SettingsRow { Header = string.IsNullOrWhiteSpace(name) ? option.Name : name };
+        var editor = new ContentControl();
+        var dependency = item.Dependency is { } rule
+            ? WorkspaceOption.Bind(workspace, rule.Controller)
+            : null;
+
+        SettingsValue? displayed = null;
+        void Render()
+        {
+            var value = binding.Value;
+            if (!value.Equals(displayed))
+            {
+                displayed = value;
+                var control = createEditor is null
+                    ? OptionRows.CreateControl(option, value, Apply, null, placement.EnumLabels)
+                    : createEditor(value, Apply);
+                AutomationProperties.SetName(control, row.Header);
+                editor.Content = control;
+            }
+
+            var disabled = dependency is not null && item.Dependency is { } condition &&
+                string.Equals(dependency.Value.Scalar, condition.DisabledValue, StringComparison.OrdinalIgnoreCase);
+            editor.IsEnabled = !disabled;
+            row.Description = disabled ? (help + " " + item.Dependency!.Reason).Trim() : help;
+            row.SetAttention(binding.HasChanges ? "未保存" : string.Empty, " · 点“保存”后生效");
+        }
+
+        bool Apply(SettingsValue next)
+        {
+            var before = displayed;
+            displayed = next;
+            if (binding.TrySet(next))
+            {
+                Render();
+                return true;
+            }
+
+            displayed = before;
+            return false;
+        }
+
+        if (option.IsKeyList || option.Type == "List|String")
+            row.Details = editor;
+        else
+            row.Actions = editor;
+
+        Follow(row, workspace, Render);
+        return row;
+    }
+
+    internal static void Follow(FrameworkElement row, SettingsWorkspace workspace, Action render)
+    {
+        void Changed(object? sender, PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(SettingsWorkspace.HasChanges))
+                render();
+        }
+
+        row.Loaded += (_, _) =>
+        {
+            workspace.PropertyChanged += Changed;
+            render();
+        };
+        row.Unloaded += (_, _) => workspace.PropertyChanged -= Changed;
+        render();
+    }
+}

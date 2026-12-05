@@ -699,6 +699,25 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
         return true;
     }
 
+    /// <summary>Promotes a method in the existing list, adding it if available and absent.</summary>
+    public bool SelectMethod(string name)
+    {
+        if (IsBusy || Methods is not { } methods || !methods.IsAvailable(name))
+            return false;
+
+        if (methods.Active == name)
+            return false;
+
+        methods.Add(name);
+        for (var index = 1; index < methods.Enabled.Count; index++)
+        {
+            if (methods.Enabled[index] == name)
+                return MoveMethod(index, 0);
+        }
+
+        return false;
+    }
+
     public bool MoveMethod(int from, int to)
     {
         if (IsBusy || Methods is null || !Methods.Move(from, to))

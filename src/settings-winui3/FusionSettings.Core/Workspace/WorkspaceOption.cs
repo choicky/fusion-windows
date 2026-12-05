@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using Fusion.Settings.Model;
 using Fusion.Settings.Presentation;
 
@@ -46,6 +47,46 @@ public sealed class WorkspaceOption
         }
 
         return null;
+    }
+
+    /// <summary>Enumerates the editable schema once, including external option links.</summary>
+    public static IEnumerable<PresentedOptionKey> Keys(SettingsWorkspace workspace)
+    {
+        var pinyin = GetKeys(workspace.SnapshotFor(SettingsTarget.Pinyin), OptionDomain.Pinyin)
+            .Concat(GetKeys(workspace.SnapshotFor(SettingsTarget.Shuangpin), OptionDomain.Pinyin));
+        return pinyin.Concat(GetKeys(workspace.SnapshotFor(SettingsTarget.Global), OptionDomain.Global))
+            .Concat(GetKeys(workspace.SnapshotFor(SettingsTarget.Presentation), OptionDomain.Presentation))
+            .Distinct();
+    }
+
+    private static IEnumerable<PresentedOptionKey> GetKeys(SettingsSnapshot? snapshot, OptionDomain domain)
+    {
+        if (snapshot?.RootType is not { } root)
+        {
+            yield break;
+        }
+
+        foreach (var option in root.Options)
+        {
+            if (!option.IsNested)
+            {
+                yield return new(domain, option.Name);
+                continue;
+            }
+
+            var nested = snapshot.Types.FirstOrDefault(type => type.Name == option.Type);
+            if (nested is null)
+            {
+                continue;
+            }
+
+            foreach (var leaf in nested.Options)
+            {
+                yield return domain == OptionDomain.Pinyin && option.Name == "Fuzzy"
+                    ? new(OptionDomain.Fuzzy, leaf.Name)
+                    : new(domain, option.Name + "/" + leaf.Name);
+            }
+        }
     }
 
     private static WorkspaceOption? BindTo(SettingsWorkspace workspace, SettingsTarget target, string path)

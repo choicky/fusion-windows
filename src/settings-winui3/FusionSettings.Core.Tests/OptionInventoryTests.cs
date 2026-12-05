@@ -97,6 +97,13 @@ internal static class OptionInventoryTests
             Harness.Check(PresentationMap.Covers(keyFromHost), $"packaged Host option is reachable: {keyFromHost}");
         }
 
+        var future = new PresentedOptionKey(OptionDomain.Global, "Behavior/Future");
+        var fallback = PresentationMap.RowsFor(PresentationMap.PageInput, new[] { future }).Single();
+        Harness.CheckEqual(PresentationMap.Other, fallback.Placement.Section, "new input options appear under 高级 → 其他设置");
+        var unsupported = new PresentedOptionKey(OptionDomain.Global, "Behavior/ShowInputMethodInformation");
+        Harness.Check(!PresentationMap.RowsFor(PresentationMap.PageInput, new[] { unsupported }).Any(),
+            "unsupported notification settings are never offered on Input");
+
         Harness.Check(!PresentationMap.Covers(new((OptionDomain)(-1), "Test")),
             "an option with no known entry does not count as covered");
     }

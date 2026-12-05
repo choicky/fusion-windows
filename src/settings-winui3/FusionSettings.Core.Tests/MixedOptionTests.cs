@@ -44,11 +44,11 @@ internal static class MixedOptionTests
         Harness.Check(filter is not null, "辅助筛选 has a placement");
         if (filter is not null)
         {
-            Harness.CheckEqual(PresentationMap.PageCandidates, filter.Page,
-                "it is on 候选与输入");
+            Harness.CheckEqual(PresentationMap.PageAuxiliary, filter.Page,
+                "it is on 辅助筛选");
             Harness.CheckEqual("辅助筛选", filter.Section,
                 "in a group named for it");
-            Harness.CheckEqual("辅助筛选方式", filter.Label,
+            Harness.CheckEqual("筛选方式", filter.Label,
                 "with the title the owner asked for");
             var labels = filter.EnumLabels;
             Harness.Check(labels is not null, "and a label for each of its stored values");
@@ -65,18 +65,17 @@ internal static class MixedOptionTests
                     "and no two values read the same");
             }
 
-            // The trigger key keeps exactly one home: the keys page, in a group of the same
-            // name, so the two halves of the feature are recognisably one feature.
-            var trigger = PresentationMap.FindPinyin("FilterByStroke");
-            Harness.Check(trigger is not null, "the trigger key is placed once");
+            var trigger = PresentationMap.Find(new(OptionDomain.Pinyin, "FilterByStroke"));
+            Harness.Check(trigger is not null, "the trigger key has a primary placement");
             if (trigger is not null)
             {
-                Harness.CheckEqual(PresentationMap.PageKeys, trigger.Page,
-                    "on 按键, where keys are edited");
-                Harness.CheckEqual("辅助筛选", trigger.Section, "in the same 辅助筛选 group");
-                Harness.CheckEqual("辅助筛选触发键", trigger.Label, "as 辅助筛选触发键");
-                Harness.Check(!string.Equals(trigger.Label, filter.Label, StringComparison.Ordinal),
-                    "the key and the mode are two different rows, not one setting twice");
+                Harness.CheckEqual(PresentationMap.PageAuxiliary, trigger.Primary.Page, "trigger is primary beside its mode");
+                Harness.CheckEqual(PresentationMap.PageKeys, trigger.Secondary.Single().Page,
+                    "trigger can also be edited on 快捷键");
+                Harness.CheckEqual("Disabled", trigger.Dependency?.DisabledValue,
+                    "both placements are disabled when filtering is off");
+                Harness.Check(!string.Equals(trigger.Primary.Label, filter.Label, StringComparison.Ordinal),
+                    "mode and trigger have distinct labels");
             }
         }
 
@@ -84,47 +83,29 @@ internal static class MixedOptionTests
         Harness.Check(spacing is not null, "混输空格 has a placement");
         if (spacing is not null)
         {
-            Harness.CheckEqual("混输候选自动加空格", spacing.Label, "with the suggested title");
-            Harness.CheckEqual("英文候选与混输", spacing.Section,
+            Harness.CheckEqual("中文与英文之间自动加空格", spacing.Label, "with the suggested title");
+            Harness.CheckEqual("中英混输", spacing.Section,
                 "spacing still belongs to the mixed-input group");
-            Harness.CheckEqual(PresentationMap.PageCandidates, spacing.Page, "spacing stays on 候选与输入");
+            Harness.CheckEqual(PresentationMap.PageMixed, spacing.Page, "spacing belongs to 中英混输");
             Harness.Check(spacing.EnumLabels is null, "it is a switch, so it has no value labels");
         }
 
-        var english = PresentationMap.FindPinyin(English);
-        Harness.Check(english is not null, "显示英文候选 keeps its entry");
-        if (english is not null && spacing is not null)
+        var english = PresentationMap.Find(new(OptionDomain.Pinyin, English));
+        Harness.Check(english is not null, "English has a primary placement");
+        if (english is not null)
         {
-            Harness.CheckEqual("英文词汇 / Fusion 英文基础词库", english.Label, "under its dictionary name");
-            Harness.CheckEqual("中英混合输入", english.Section, "in the dictionary page's mixed-input section");
-            Harness.CheckEqual(PresentationMap.PageDictionaries, english.Page, "English has one dictionary switch");
-            Harness.Check(PresentationMap.Pinyin.Values.Count(placement =>
-                    string.Equals(placement.Label, english.Label, StringComparison.Ordinal)) == 1,
-                "and it is the only row with that label — no second switch for the same setting");
+            Harness.CheckEqual("英文词汇", english.Primary.Label, "English uses the approved label");
+            Harness.CheckEqual(PresentationMap.PageMixed, english.Primary.Page, "English is primary on 中英混输");
+            var secondary = english.Secondary.Single();
+            Harness.CheckEqual(PresentationMap.PageDictionaries, secondary.Page, "English is secondary on 词库");
+            Harness.CheckEqual(PresentationMap.DictionaryEnglish, secondary.Section, "English is in the dictionary English group");
+            var row = PresentationMap.RowsFor(PresentationMap.PageDictionaries, new[] { english.Key }).Single();
+            Harness.CheckEqual(english.Primary.Label, row.Placement.Label, "both English rows use the same label");
         }
 
         var extension = PresentationMap.FindPinyin("ExtBEnabled");
         Harness.CheckEqual(PresentationMap.PageDictionaries, extension?.Page, "CJK Ext B has one dictionary switch");
         Harness.CheckEqual("基础词库", extension?.Section, "CJK Ext B is a base dictionary option");
-
-        Harness.Check(PresentationMap.CandidateSections.Contains("英文候选与混输", StringComparer.Ordinal),
-            "候选与输入 declares the 英文候选与混输 group");
-        Harness.Check(PresentationMap.CandidateSections.Contains("辅助筛选", StringComparer.Ordinal),
-            "and the 辅助筛选 group");
-        Harness.Check(PresentationMap.KeysSections.Contains("辅助筛选", StringComparer.Ordinal),
-            "按键 declares 辅助筛选 too");
-
-        // Every enumeration this round mapped has a label for every one of its stored values.
-        // The values themselves are checked against the Host below; here the rule is that a
-        // mapped enum is mapped entirely.
-        foreach (var (name, placement) in PresentationMap.Pinyin.Concat(PresentationMap.Fuzzy)
-                     .Where(pair => pair.Value.EnumLabels is not null)
-                     .OrderBy(pair => pair.Key, StringComparer.Ordinal))
-        {
-            var labels = placement.EnumLabels!;
-            Harness.Check(labels.Count > 0 && labels.Values.All(text => !string.IsNullOrWhiteSpace(text)),
-                name + ": every mapped value has a non-empty label");
-        }
 
         // The keys of the enums whose stored strings are not their C++ identifiers. Written
         // out here because these are the ones a later editor is most likely to "tidy" back to
@@ -151,26 +132,11 @@ internal static class MixedOptionTests
                 name + ": keyed by the strings the Host stores");
         }
 
-        // No page shows two rows with the same Chinese title. Two configurations legitimately
-        // carry same-named options (the engine's 上一页 and the core's fallback 上一页), and
-        // they are two different settings; what must never happen is one title standing for
-        // two rows, which is what a duplicated placement would look like on screen.
-        foreach (var page in new[] { PresentationMap.PageCandidates, PresentationMap.PageKeys })
-        {
-            var titles = PresentationMap.Pinyin.Where(pair => pair.Value.Page == page)
-                .Select(pair => pair.Value.Label)
-                .Concat(PresentationMap.Presentation.Where(pair => pair.Value.Page == page)
-                    .Select(pair => pair.Value.Label))
-                .Concat(PresentationMap.Global.Where(pair => pair.Value.Page == page)
-                    .Select(pair => pair.Value.Label))
-                .ToList();
-            var repeated = titles.GroupBy(title => title, StringComparer.Ordinal)
-                .Where(group => group.Count() > 1)
-                .Select(group => group.Key)
-                .ToList();
-            Harness.CheckEqual(string.Empty, string.Join(",", repeated),
-                page + ": no two rows share one title");
-        }
+        var pageSize = new PresentedOptionKey(OptionDomain.Pinyin, "PageSize");
+        var primary = PresentationMap.RowsFor(PresentationMap.PageAppearance, new[] { pageSize }).Single();
+        var secondaryPage = PresentationMap.RowsFor(PresentationMap.PageInput, new[] { pageSize }).Single();
+        Harness.Check(!primary.IsSecondary && secondaryPage.IsSecondary, "page count is primary on 外观 and secondary on 输入");
+        Harness.CheckEqual(primary.Placement.Label, secondaryPage.Placement.Label, "page count label is shared");
     }
 
     /// <summary>The same three settings against a real Host with a disposable profile.</summary>

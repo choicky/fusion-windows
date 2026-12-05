@@ -54,7 +54,7 @@ public sealed class PunctuationPage : SettingsPageBase
     {
         var scroll = PageChrome.Create(
             "标点映射",
-            "编辑拼音/双拼共用的 Fcitx zh_CN 标点表。每一行都是官方配置中的一条映射。",
+            "编辑中文标点的对应关系。",
             out var body);
 
         var snapshot = Workspace.SnapshotFor(SettingsTarget.Punctuation);
@@ -62,7 +62,7 @@ public sealed class PunctuationPage : SettingsPageBase
         if (snapshot is null || draft is null)
         {
             PageChrome.AddSection(body, "标点映射", null,
-                new[] { Note("Host 没有提供 zh_CN 标点配置，请重新连接后重试。") });
+                new[] { Note("标点映射暂不可用，请重新连接后重试。") });
             return scroll;
         }
 
@@ -99,7 +99,7 @@ public sealed class PunctuationPage : SettingsPageBase
             var defaults = PunctuationMap.Defaults(snapshot);
             if (defaults.Count == 0)
             {
-                Say("Host 没有给出默认表；没有改动任何内容。");
+                Say("当前无法读取默认标点映射。");
                 return;
             }
             if (!Workspace.SetPunctuationRows(defaults))
@@ -108,7 +108,7 @@ public sealed class PunctuationPage : SettingsPageBase
                 return;
             }
             Rebuild();
-            Say("已恢复 Fcitx 自带的 zh_CN 映射；点击“保存”写入配置。");
+            Say("已恢复默认标点映射。点“保存”后生效。");
         };
 
         var actions = new StackPanel
@@ -119,13 +119,12 @@ public sealed class PunctuationPage : SettingsPageBase
         actions.Children.Add(add);
         actions.Children.Add(restore);
 
-        PageChrome.AddSection(body, "zh_CN 映射", null, new FrameworkElement[]
+        PageChrome.AddSection(body, "中文标点映射", null, new SettingsRow[]
         {
-            Note("同一键可以有多行；顺序就是候选顺序。带成对符号的一行使用“备选 / 成对”列。"),
-            header,
-            _rows,
-            actions,
-            _notice,
+            new() { Header = "映射规则", Description = "同一键可以有多行。顺序就是候选顺序。带成对符号的一行使用“备选 / 成对”列。" },
+            new() { Header = "编辑标点", Actions = actions, Details = _notice },
+            new() { Header = "当前映射", Details = header },
+            new() { Details = _rows },
         });
         Rebuild();
         return scroll;
@@ -177,7 +176,7 @@ public sealed class PunctuationPage : SettingsPageBase
         grid.Children.Add(Move(index, -1, "↑", 3));
         grid.Children.Add(Move(index, 1, "↓", 4));
         grid.Children.Add(Delete(index, 5));
-        return grid;
+        return new SettingsRow { Details = grid };
     }
 
     private TextBox Field(string name, RowSlot slot, string field, int column)
