@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\FusionSettings.Core\FusionSettings.Core.csproj" />
+    <None Update="TestData/settings-option-inventory.tsv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

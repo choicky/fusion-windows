@@ -42,6 +42,17 @@ public static partial class PresentationMap
     public static IReadOnlyDictionary<string, Placement> Global { get; } = Primary(OptionDomain.Global);
     public static IReadOnlyDictionary<string, Placement> Presentation { get; } = Primary(OptionDomain.Presentation);
 
+    /// <summary>Checks whether a schema option is registered or has an entry fallback.</summary>
+    public static bool Covers(PresentedOptionKey key) =>
+        Registry.Find(key) is not null || FallbackEntry(key) is not null;
+
+    private static string? FallbackEntry(PresentedOptionKey key) => key.Domain switch
+    {
+        OptionDomain.Pinyin or OptionDomain.Fuzzy or OptionDomain.Global or OptionDomain.Presentation =>
+            PageCandidates,
+        _ => null,
+    };
+
     private static Dictionary<string, Placement> Primary(OptionDomain domain) =>
         Registry.Options.Where(option => option.Key.Domain == domain)
             .ToDictionary(option => option.Key.Name, option => option.Primary, StringComparer.Ordinal);
