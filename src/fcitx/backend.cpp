@@ -2,6 +2,7 @@
 #include "fusion/settings_protocol.hpp"
 #include "candidate_projection.hpp"
 #include "presentation_config.hpp"
+#include "../host/dictionary_file_ops.hpp"
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/iniparser.h>
 #include <fcitx-config/rawconfig.h>
@@ -1471,16 +1472,10 @@ public:
           if (reload_dictionaries_now(taskError) != SettingsStatus::Ok) {
             return restore(SettingsStatus::Error);
           }
-          // One Host operation, bounded below the existing settings deadline.
-          const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(750);
-          while (!DeleteFileW(file.c_str())) {
-            const DWORD reason = GetLastError();
-            if (reason != ERROR_SHARING_VIOLATION || std::chrono::steady_clock::now() >= deadline) {
-              taskError = "The dictionary file could not be deleted: " +
-                          std::error_code(static_cast<int>(reason), std::system_category()).message();
-              return restore(SettingsStatus::Error);
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+          if (const auto reason = host::delete_dictionary_file(file); reason != ERROR_SUCCESS) {
+            taskError = "The dictionary file could not be deleted: " +
+                        std::error_code(static_cast<int>(reason), std::system_category()).message();
+            return restore(SettingsStatus::Error);
           }
           // Only now that the dictionary itself is gone does the marker go. It is a stale
           // marker for a file that no longer exists if this fails, so the result is reported
