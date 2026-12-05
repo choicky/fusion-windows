@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using Fusion.Settings.App.Controls;
 using Fusion.Settings.App.Services;
 using Fusion.Settings.Dictionaries;
+using Fusion.Settings.Presentation;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -44,13 +45,15 @@ internal sealed class CatalogDictionaryRow : ContentControl
         var installed = session.FindInstalled(entry);
         var saved = session.Downloader?.GetPausedBytes(entry) ?? 0;
         var transfer = pause != null ? DictionaryTransfer.Active :
-            saved > 0 ? DictionaryTransfer.Paused : DictionaryTransfer.Idle;
+            saved > 0 ? DictionaryTransfer.Paused :
+            session.Downloader?.HasPendingInstall(entry) == true ? DictionaryTransfer.PendingInstall : DictionaryTransfer.Idle;
         var state = DictionaryRowState.Resolve(entry, installed, session.InstalledHash(entry),
             transfer, session.Installed != null && !session.Busy);
         var description = state.State switch
         {
             DictionaryState.NotInstalled => " · 未安装",
             DictionaryState.Paused => " · 已暂停",
+            DictionaryState.PendingInstall => " · " + PresentationMap.DictionaryPendingInstall,
             DictionaryState.UpdateAvailable => " · 有更新",
             _ => string.Empty,
         };
@@ -66,6 +69,8 @@ internal sealed class CatalogDictionaryRow : ContentControl
         Add(DictionaryActions.Download, "下载", () => DownloadAsync(update: false), session.Downloader != null);
         Add(DictionaryActions.Pause, "暂停", () => { pause?.Cancel(); return Task.CompletedTask; });
         Add(DictionaryActions.Resume, "继续", () => DownloadAsync(update: installed != null));
+        Add(DictionaryActions.RetryInstall, PresentationMap.DictionaryRetryInstall,
+            () => DownloadAsync(update: installed != null));
         Add(DictionaryActions.Cancel, "取消", CancelAsync, !session.Busy || cancel != null);
         if (installed is not null && state.Allows(DictionaryActions.Toggle))
             actions.Children.Add(DictionaryControls.Toggle(session, installed, label));
@@ -84,7 +89,7 @@ internal sealed class CatalogDictionaryRow : ContentControl
         var overflow = DictionaryControls.Overflow(label, menu.ToArray());
         overflow.IsEnabled = !session.Busy && session.Downloader != null;
         actions.Children.Add(overflow);
-        row.Details = transfer == DictionaryTransfer.Idle ? null : transferDetails;
+        row.Details = transfer is DictionaryTransfer.Active or DictionaryTransfer.Paused ? transferDetails : null;
         if (pause == null)
             SetProgress(saved);
     }
@@ -172,7 +177,7 @@ internal sealed class CatalogDictionaryRow : ContentControl
 
         return session.RunAsync(() =>
         {
-            var result = session.Downloader?.CancelPaused(entry) ?? DownloadError.Storage;
+            var result = session.Downloader?.CancelCached(entry) ?? DownloadError.Storage;
             ReportDownload(result == DownloadError.None ? DownloadError.Cancelled : result);
             return Task.CompletedTask;
         });
@@ -217,8 +222,11 @@ internal sealed class CatalogDictionaryRow : ContentControl
                 cancel = null;
                 pause = null;
                 RenderState();
-                session.ApplyImport(await session.Client.ImportDictionaryAsync(path, overwrite: update,
-                    enabledAfterImport: false, default), entry);
+                bool overwrite = result.PendingOverwrite ?? update;
+                var reply = await session.Client.ImportDictionaryAsync(path, overwrite,
+                    enabledAfterImport: false, default);
+                result.CompleteImport(reply.Status, overwrite);
+                session.ApplyImport(reply, entry);
             }
             else
             {

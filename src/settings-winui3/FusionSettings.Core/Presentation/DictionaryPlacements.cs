@@ -4,6 +4,9 @@ namespace Fusion.Settings.Presentation;
 
 public static partial class PresentationMap
 {
+    public const string DictionaryPendingInstall = "已下载，等待安装";
+    public const string DictionaryRetryInstall = "重试安装";
+
     private static PrimaryOptionPlacement[] DictionaryPlacements() =>
     [
         Place(OptionDomain.Pinyin, "ExtBEnabled", PageDictionaries, DictionaryBase, 10, "CJK 扩展 B 词库", "收录不常用的生僻字（扩展 B 区及以后）。一般无需开启。"),
