@@ -54,6 +54,7 @@ internal static class Program
         WireTests.Run();
         ModelTests.Run();
         KeyTests.Run();
+        ShortcutPresetTests.Run();
         ImListAndEndpointTests.Run();
 
         // The Chinese presentation of the mixed-input options: labels, groups and one label
