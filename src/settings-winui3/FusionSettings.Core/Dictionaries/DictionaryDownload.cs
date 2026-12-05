@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Fusion.Settings.Model;
 
 namespace Fusion.Settings.Dictionaries;
 
@@ -17,21 +18,47 @@ public enum DownloadError { None, Cancelled, Paused, NotEnoughSpace, Network, Si
 /// <summary>Verified artifact path on success. Dispose after Host import to remove the staging file.</summary>
 public sealed class DictionaryDownloadResult : IDisposable
 {
-    internal DictionaryDownloadResult(DownloadError error, string? path = null)
+    private readonly FileStream? lease;
+    private Action<bool>? keep;
+
+    internal DictionaryDownloadResult(DownloadError error, string? path = null, FileStream? lease = null,
+        bool? pendingOverwrite = null, Action<bool>? keep = null)
     {
         Error = error;
         Path = path;
+        this.lease = lease;
+        PendingOverwrite = pendingOverwrite;
+        this.keep = keep;
     }
 
     public DownloadError Error { get; }
     public string? Path { get; }
+    /// <summary>The original overwrite choice when retrying a retained import.</summary>
+    public bool? PendingOverwrite { get; }
+
+    /// <summary>Returns the verified artifact to the cache only when the Host replies Busy.</summary>
+    public void CompleteImport(SettingsStatus status, bool overwrite)
+    {
+        var retain = keep;
+        keep = null;
+        if (status == SettingsStatus.Busy)
+            retain?.Invoke(overwrite);
+    }
 
     public void Dispose()
     {
-        if (Path != null)
+        keep = null;
+        try
         {
-            File.Delete(Path);
-            Directory.Delete(System.IO.Path.GetDirectoryName(Path)!);
+            if (Path != null)
+            {
+                File.Delete(Path);
+                Directory.Delete(System.IO.Path.GetDirectoryName(Path)!);
+            }
+        }
+        finally
+        {
+            lease?.Dispose();
         }
     }
 }
@@ -72,8 +99,26 @@ public sealed class DictionaryDownloader
         }
     }
 
-    /// <summary>Discards a paused transfer. An active transfer must be cancelled through its token.</summary>
-    public DownloadError CancelPaused(DictionaryCatalogEntry entry)
+    /// <summary>Reports a download awaiting import and discards it if the catalog artifact changed.</summary>
+    public bool HasPendingInstall(DictionaryCatalogEntry entry)
+    {
+        try
+        {
+            var paths = For(entry);
+            if (ReadIdentity(paths)?.PendingOverwrite is null)
+                return false;
+
+            using var lease = Acquire(paths);
+            return FindPending(paths, Identity(entry)) is not null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Discards a paused transfer or a verified download awaiting import.</summary>
+    public DownloadError CancelCached(DictionaryCatalogEntry entry)
     {
         try
         {
@@ -95,22 +140,28 @@ public sealed class DictionaryDownloader
     /// Downloads or resumes against the supplied catalog entry. Progress is total bytes on disk.
     /// Pause keeps the partial and its identity across sessions; cancel takes precedence and removes both.
     /// Other failures discard the partial. Only a size- and SHA-256-verified file is returned.
-    /// Concurrent operations on one artifact fail with Storage while the other transfer owns the cache.
+    /// An artifact awaiting import is re-verified before staging and redownloaded if invalid.
+    /// Concurrent operations on one artifact fail with Storage until the staged result is disposed.
     /// </summary>
     public async Task<DictionaryDownloadResult> DownloadAsync(DictionaryCatalogEntry entry,
         IProgress<long>? progress, CancellationToken cancellationToken, CancellationToken pauseToken = default)
     {
         var paths = For(entry);
+        FileStream? lease = null;
         try
         {
             Directory.CreateDirectory(cacheRoot);
-            using var lease = Acquire(paths);
+            lease = Acquire(paths);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, pauseToken);
             var identity = Identity(entry);
             var error = DownloadError.Storage;
             try
             {
-                error = await ReceiveArtifactAsync(entry, paths, identity, progress, stop.Token).ConfigureAwait(false);
+                var pending = FindPending(paths, identity);
+                if (pending is not null)
+                    error = await VerifyPendingAsync(paths, identity, stop.Token).ConfigureAwait(false);
+                if (error != DownloadError.None)
+                    error = await ReceiveArtifactAsync(entry, paths, identity, progress, stop.Token).ConfigureAwait(false);
                 stop.Token.ThrowIfCancellationRequested();
                 if (error != DownloadError.None)
                     return new(error);
@@ -130,12 +181,21 @@ public sealed class DictionaryDownloader
                     Directory.Delete(directory);
                     throw;
                 }
+                // Keep the entry locked until import finishes and the result is disposed.
+                var result = new DictionaryDownloadResult(DownloadError.None, artifact, lease,
+                    pending?.PendingOverwrite, overwrite =>
+                    {
+                        File.WriteAllText(paths.Sidecar, JsonSerializer.Serialize(identity with { PendingOverwrite = overwrite }));
+                        File.Move(artifact, paths.Partial);
+                    });
+                lease = null;
                 error = DownloadError.None;
-                return new(error, artifact);
+                return result;
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {
-                error = !cancellationToken.IsCancellationRequested && GetSavedLength(paths, identity) > 0
+                error = !cancellationToken.IsCancellationRequested &&
+                    (FindPending(paths, identity) is not null || GetSavedLength(paths, identity) > 0)
                     ? DownloadError.Paused : DownloadError.Cancelled;
                 return new(error);
             }
@@ -148,6 +208,10 @@ public sealed class DictionaryDownloader
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return new(DownloadError.Storage);
+        }
+        finally
+        {
+            lease?.Dispose();
         }
     }
 
@@ -289,7 +353,8 @@ public sealed class DictionaryDownloader
         }
     }
 
-    private sealed record ResumeIdentity(string Id, long Size, string Sha256, string ReleaseTag);
+    private sealed record ResumeIdentity(string Id, long Size, string Sha256, string ReleaseTag,
+        bool? PendingOverwrite = null);
     private sealed record CachePaths(string Partial, string Sidecar, string Lease);
 
     private ResumeIdentity Identity(DictionaryCatalogEntry entry) =>
@@ -306,22 +371,51 @@ public sealed class DictionaryDownloader
 
     private static long GetSavedLength(CachePaths paths, ResumeIdentity identity)
     {
-        if (!File.Exists(paths.Partial) || !File.Exists(paths.Sidecar))
+        if (ReadIdentity(paths) != identity)
             return 0;
+
+        long length = new FileInfo(paths.Partial).Length;
+        return length <= identity.Size ? length : 0;
+    }
+
+    private static ResumeIdentity? ReadIdentity(CachePaths paths)
+    {
+        if (!File.Exists(paths.Partial) || !File.Exists(paths.Sidecar))
+            return null;
 
         try
         {
             using var stream = File.OpenRead(paths.Sidecar);
-            if (stream.Length > MaximumSidecarBytes || JsonSerializer.Deserialize<ResumeIdentity>(stream) != identity)
-                return 0;
-
-            long length = new FileInfo(paths.Partial).Length;
-            return length <= identity.Size ? length : 0;
+            return stream.Length <= MaximumSidecarBytes ? JsonSerializer.Deserialize<ResumeIdentity>(stream) : null;
         }
         catch (JsonException)
         {
-            return 0;
+            return null;
         }
+    }
+
+    // Called under the entry's lease. Release tags still fence partial downloads.
+    private static ResumeIdentity? FindPending(CachePaths paths, ResumeIdentity identity)
+    {
+        var saved = ReadIdentity(paths);
+        if (saved?.PendingOverwrite is null)
+            return null;
+        if (saved.Id == identity.Id && saved.Size == identity.Size && saved.Sha256 == identity.Sha256)
+            return saved;
+
+        Discard(paths);
+        return null;
+    }
+
+    private static async Task<DownloadError> VerifyPendingAsync(CachePaths paths, ResumeIdentity identity,
+        CancellationToken token)
+    {
+        await using var file = new FileStream(paths.Partial, FileMode.Open, FileAccess.Read, FileShare.Read,
+            BufferSize, FileOptions.Asynchronous);
+        if (file.Length != identity.Size)
+            return DownloadError.SizeMismatch;
+
+        return await VerifyAsync(file, identity.Sha256, token).ConfigureAwait(false);
     }
 
     private static void Discard(CachePaths paths)

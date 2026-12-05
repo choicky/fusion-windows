@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Fusion.Settings.Dictionaries;
+using Fusion.Settings.Model;
 
 namespace Fusion.Settings.Tests;
 
@@ -148,6 +149,11 @@ internal static class DictionaryCatalogTests
             Harness.CheckEqual(before, handler.Requests, "disk check precedes HTTP");
             handler.Fail = true;
             await Failure(DownloadError.Network);
+            handler.Fail = false;
+            var changed = index.DeepClone();
+            changed["dictionaries"]![0]!["sha256"] = new string('a', 64);
+            await CheckPendingInstallAsync(entry, Load(changed).Entries.Single(), handler, http,
+                downloader, root.FullName, payload);
         }
         finally
         {
@@ -210,9 +216,94 @@ internal static class DictionaryCatalogTests
         }
 
         await PauseAsync();
-        Harness.CheckEqual(DownloadError.None, restarted.CancelPaused(entry), "cancel saved partial");
+        Harness.CheckEqual(DownloadError.None, restarted.CancelCached(entry), "cancel saved partial");
         Harness.Check(!File.Exists(Path.Combine(cache, entry.Id + ".part"))
             && !File.Exists(Path.Combine(cache, entry.Id + ".json")), "cancel removes partial and sidecar");
+    }
+
+    private static async Task CheckPendingInstallAsync(DictionaryCatalogEntry entry, DictionaryCatalogEntry changed,
+        FakeHttp handler, HttpClient http, DictionaryDownloader downloader, string cache, byte[] payload)
+    {
+        const string repository = "choicky/fusion-dictionaries";
+        var part = Path.Combine(cache, entry.Id + ".part");
+        var sidecar = Path.Combine(cache, entry.Id + ".json");
+        var restarted = new DictionaryDownloader(http, repository, "dictionary-v1.3.0", cache);
+
+        async Task KeepAsync(bool overwrite)
+        {
+            using var result = await downloader.DownloadAsync(entry, null, default);
+            Harness.CheckEqual(DownloadError.None, result.Error, "fixture: download or retry succeeded");
+            result.CompleteImport(SettingsStatus.Busy, overwrite);
+        }
+
+        bool IsCleared() => !File.Exists(part) && !File.Exists(sidecar);
+
+        Harness.Section("catalog import keeps verified file only on Busy");
+        foreach (var status in Enum.GetValues<SettingsStatus>().Where(status => status != SettingsStatus.Busy))
+        {
+            using (var result = await downloader.DownloadAsync(entry, null, default))
+            {
+                Harness.CheckEqual(DownloadError.None, result.Error, "fixture: verified download for " + status);
+                result.CompleteImport(status, overwrite: false);
+            }
+            Harness.Check(IsCleared(), "non-Busy reply does not retain bytes: " + status);
+        }
+        await KeepAsync(overwrite: true);
+        Harness.Check(File.ReadAllBytes(part).AsSpan().SequenceEqual(payload), "Busy keeps the verified bytes");
+        Harness.CheckEqual(0L, restarted.GetPausedBytes(entry), "verified bytes are not a paused download");
+        Harness.CheckEqual(0, Directory.GetDirectories(cache).Length, "Busy releases the staging directory");
+
+        Harness.Section("catalog pending install survives Settings restart");
+        Harness.Check(restarted.HasPendingInstall(entry), "reopened cache finds the same artifact across release tags");
+        var state = DictionaryRowState.Resolve(entry, null, null, DictionaryTransfer.PendingInstall, connected: true);
+        Harness.CheckEqual(DictionaryState.PendingInstall, state.State, "pending row status");
+        Harness.CheckEqual(DictionaryActions.RetryInstall | DictionaryActions.Cancel, state.Actions, "pending row actions");
+        state = DictionaryRowState.Resolve(entry, null, null, DictionaryTransfer.PendingInstall, connected: false);
+        Harness.CheckEqual(DictionaryActions.Cancel, state.Actions, "disconnected row can cancel");
+
+        Harness.Section("catalog retry re-verifies size and SHA-256 before import");
+        int requests = handler.Requests;
+        using (var result = await restarted.DownloadAsync(entry, null, default))
+        {
+            Harness.CheckEqual(DownloadError.None, result.Error, "retry uses verified cached bytes");
+            Harness.CheckEqual<bool?>(true, result.PendingOverwrite, "retry preserves update intent");
+            Harness.CheckEqual(requests, handler.Requests, "verified retry sends no HTTP requests");
+            result.CompleteImport(SettingsStatus.Busy, overwrite: true);
+        }
+        Harness.Check(restarted.HasPendingInstall(entry), "a second Busy keeps the retry available");
+        var corrupt = (byte[])payload.Clone();
+        corrupt[0] ^= 1;
+        foreach (var invalid in new[] { corrupt, payload[..^1] })
+        {
+            File.WriteAllBytes(part, invalid);
+            requests = handler.Requests;
+            using var result = await restarted.DownloadAsync(entry, null, default);
+            Harness.CheckEqual(DownloadError.None, result.Error, "invalid retained file falls back to download");
+            Harness.CheckEqual(requests + 1, handler.Requests, "fallback sends one HTTP request");
+            Harness.Check(handler.LastRange is null, "fallback downloads the entire artifact");
+            Harness.Check(result.Path is not null && File.ReadAllBytes(result.Path).AsSpan().SequenceEqual(payload),
+                "fallback stages the original verified bytes");
+            result.CompleteImport(SettingsStatus.Busy, overwrite: true);
+        }
+
+        Harness.Section("catalog successful retry deletes the retained file");
+        using (var result = await restarted.DownloadAsync(entry, null, default))
+        {
+            Harness.CheckEqual(DownloadError.None, result.Error, "fixture: verified retry");
+            result.CompleteImport(SettingsStatus.Ok, overwrite: true);
+        }
+        Harness.Check(IsCleared() && !restarted.HasPendingInstall(entry), "success clears the retained file and state");
+
+        Harness.Section("catalog artifact hash change deletes the retained file");
+        await KeepAsync(overwrite: false);
+        Harness.Check(!restarted.HasPendingInstall(changed), "changed hash hides retry");
+        Harness.Check(IsCleared(), "changed hash deletes artifact and identity");
+
+        Harness.Section("catalog cancel deletes the retained file");
+        await KeepAsync(overwrite: false);
+        Harness.Check(restarted.HasPendingInstall(entry), "fixture: canceled file was retained");
+        Harness.CheckEqual(DownloadError.None, restarted.CancelCached(entry), "cancel succeeds");
+        Harness.Check(IsCleared() && !restarted.HasPendingInstall(entry), "cancel removes bytes and retry state");
     }
 
     private sealed class CancelProgress(CancellationTokenSource source) : IProgress<long>

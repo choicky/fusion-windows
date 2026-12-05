@@ -7,20 +7,21 @@ namespace Fusion.Settings.Dictionaries;
 
 public enum DictionaryState
 {
-    NotInstalled, Downloading, Paused, InstalledDisabled, Enabled, UpdateAvailable,
+    NotInstalled, Downloading, Paused, InstalledDisabled, Enabled, UpdateAvailable, PendingInstall,
 }
 
 [Flags]
 public enum DictionaryActions
 {
-    None = 0, Download = 1, Pause = 2, Resume = 4, Cancel = 8, Toggle = 16, Delete = 32, Update = 64, CheckUpdate = 128,
+    None = 0, Download = 1, Pause = 2, Resume = 4, Cancel = 8, Toggle = 16, Delete = 32, Update = 64,
+    CheckUpdate = 128, RetryInstall = 256,
 }
 
-public enum DictionaryTransfer { Idle, Active, Paused }
+public enum DictionaryTransfer { Idle, Active, Paused, PendingInstall }
 
 /// <summary>
 /// Resolves a catalog row from the Host's installed entry and the client's transfer state.
-/// An active or paused transfer takes precedence over installation state. When idle, the
+/// An active, paused or pending transfer takes precedence over installation state. When idle, the
 /// verified installed hash identifies updates when available; size covers older installations.
 /// Host mutations are offered only with a current Host list.
 /// </summary>
@@ -36,6 +37,9 @@ public readonly record struct DictionaryRowState(DictionaryState State, Dictiona
         if (transfer == DictionaryTransfer.Paused)
             return new(DictionaryState.Paused, DictionaryActions.Cancel |
                 (connected ? DictionaryActions.Resume : DictionaryActions.None));
+        if (transfer == DictionaryTransfer.PendingInstall)
+            return new(DictionaryState.PendingInstall, DictionaryActions.Cancel |
+                (connected ? DictionaryActions.RetryInstall : DictionaryActions.None));
         if (installed is null)
             return new(DictionaryState.NotInstalled, connected ? DictionaryActions.Download : DictionaryActions.None);
 
