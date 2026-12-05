@@ -73,7 +73,8 @@ namespace fusion::ipc {
 
 // 9: the backend batch carries whether the context was already active when the engine
 // answered a key it declined (see BackendBatch::context_was_active).
-inline constexpr std::uint32_t protocol_version = 9;
+// 10: dictionary import carries a required initial enabled state.
+inline constexpr std::uint32_t protocol_version = 10;
 
 // Size of the Stage 4B response envelope (one host_incarnation field).
 inline constexpr std::size_t response_envelope_size = 8;

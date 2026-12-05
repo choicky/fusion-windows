@@ -479,8 +479,8 @@ public:
     error = "dictionary management is not supported by this backend";
     return SettingsStatus::Unsupported;
   }
-  virtual SettingsStatus settings_import_dictionary(const std::string &, bool, DictionaryEntry &,
-                                                    DictionaryList &, std::string &error) {
+  virtual SettingsStatus settings_import_dictionary(const std::string &, bool, bool,
+                                                     DictionaryEntry &, DictionaryList &, std::string &error) {
     error = "dictionary management is not supported by this backend";
     return SettingsStatus::Unsupported;
   }

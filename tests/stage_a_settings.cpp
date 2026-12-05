@@ -74,6 +74,26 @@ void test_protocol() {
     require(parsed == enabled, "the SetImList request round-trips the enabled order");
   }
 
+  std::vector<std::uint8_t> import{1, 0, 0, 0, 'a', 0, 0};
+  std::string path;
+  bool overwrite = false;
+  bool enabled_after_import = false;
+  using fusion::ipc::deserialize_settings_import_dictionary_request;
+  for (const auto value : {std::uint8_t{0}, std::uint8_t{1}}) {
+    import.back() = value;
+    require(deserialize_settings_import_dictionary_request(import.data(), import.size(), path,
+                                                            overwrite, enabled_after_import) &&
+                path == "a" && !overwrite && enabled_after_import == (value != 0),
+            "both initial-state values decode from the Settings wire format");
+  }
+  import.back() = 2;
+  require(!deserialize_settings_import_dictionary_request(import.data(), import.size(), path,
+                                                           overwrite, enabled_after_import),
+          "a non-boolean initial state is rejected");
+  require(!deserialize_settings_import_dictionary_request(import.data(), import.size() - 1, path,
+                                                           overwrite, enabled_after_import),
+          "the initial-state byte is required");
+
   // A GetImList / GetSelection request is an empty payload; max_message_type must
   // admit the new response types so a bound Host accepts the frame. Dictionary
   // management (settings API 3) added the last six, so the bound follows them.

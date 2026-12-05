@@ -1185,6 +1185,7 @@ public:
   }
 
   SettingsStatus settings_import_dictionary(const std::string &path, bool overwrite,
+                                             bool enabled_after_import,
                                             DictionaryEntry &imported, DictionaryList &list,
                                             std::string &error) override {
     namespace fs = std::filesystem;
@@ -1303,10 +1304,37 @@ public:
     // replacement of the installed file, and the engine's reload. A key that starts a
     // composition cannot land between them, and a live composition stops the replacement
     // instead of having the candidate source swapped underneath it.
+    const fs::path marker = dictionary_file(directory, name, ".dict.disable");
     const auto applied = dictionaries_apply_on_loop(
-        [staging, target](std::string &taskError) {
-          if (!MoveFileExW(staging->path().c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        [staging, target, marker, overwrite, enabled_after_import](std::string &taskError) {
+          std::error_code queryError;
+          const bool replacing = fs::exists(target, queryError);
+          if (queryError) {
+            taskError = "The installed dictionary could not be checked: " + queryError.message();
+            return SettingsStatus::Error;
+          }
+          if (replacing && !overwrite) {
+            taskError = "A dictionary with that name already exists. Confirm whether to replace it.";
+            return SettingsStatus::Exists;
+          }
+          // An overwrite leaves the engine's existing marker alone.
+          bool markerCreated = false;
+          if (!replacing && !enabled_after_import &&
+              !ensure_dictionary_marker(marker, markerCreated, taskError)) {
+            return SettingsStatus::Error;
+          }
+          if (!MoveFileExW(staging->path().c_str(), target.c_str(),
+                           replacing ? MOVEFILE_REPLACE_EXISTING : 0)) {
             taskError = "The dictionary file could not be replaced.";
+            std::error_code rollbackError;
+            if (markerCreated) {
+              fs::remove(marker, rollbackError);
+            }
+            if (rollbackError) {
+              taskError += " The temporary disable marker could not be removed: " +
+                           rollbackError.message();
+              return SettingsStatus::Indeterminate;
+            }
             return SettingsStatus::Error;
           }
           staging->keep();
@@ -1415,17 +1443,44 @@ public:
     const fs::path marker = dictionary_file(directory, name, ".dict.disable");
     auto markerProblem = std::make_shared<std::string>();
     const auto applied = dictionaries_apply_on_loop(
-        [file, marker, markerProblem](std::string &taskError) {
-          std::error_code removeError;
-          const bool removed = fs::remove(file, removeError);
-          if (!removed || removeError) {
-            // A file another program holds open is exactly the case that must not report
-            // success. The marker is left alone, so the dictionary is still installed and
-            // still disabled: the state the user had is the state they keep.
-            taskError = removeError
-                            ? "The dictionary file could not be deleted: " + removeError.message()
-                            : "The dictionary file could not be deleted.";
+        [this, file, marker, markerProblem](std::string &taskError) {
+          // Exclude the file from the upstream reload before trying to unlink it.
+          // The addon's worker can still finish a read it already started.
+          bool markerCreated = false;
+          if (!ensure_dictionary_marker(marker, markerCreated, taskError)) {
             return SettingsStatus::Error;
+          }
+          auto restore = [&](SettingsStatus status) {
+            if (!markerCreated) {
+              return status;
+            }
+            std::error_code removeError;
+            fs::remove(marker, removeError);
+            if (removeError) {
+              taskError += " The temporary disable marker could not be removed: " +
+                           removeError.message();
+              return SettingsStatus::Indeterminate;
+            }
+            std::string reloadError;
+            if (reload_dictionaries_now(reloadError) != SettingsStatus::Ok) {
+              taskError += " The engine could not restore the dictionary: " + reloadError;
+              return SettingsStatus::Indeterminate;
+            }
+            return status;
+          };
+          if (reload_dictionaries_now(taskError) != SettingsStatus::Ok) {
+            return restore(SettingsStatus::Error);
+          }
+          // One Host operation, bounded below the existing settings deadline.
+          const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(750);
+          while (!DeleteFileW(file.c_str())) {
+            const DWORD reason = GetLastError();
+            if (reason != ERROR_SHARING_VIOLATION || std::chrono::steady_clock::now() >= deadline) {
+              taskError = "The dictionary file could not be deleted: " +
+                          std::error_code(static_cast<int>(reason), std::system_category()).message();
+              return restore(SettingsStatus::Error);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
           }
           // Only now that the dictionary itself is gone does the marker go. It is a stale
           // marker for a file that no longer exists if this fails, so the result is reported
@@ -1512,6 +1567,28 @@ private:
                                                const std::string &name, const char *suffix) {
     const auto file = path_from_utf8(name + suffix);
     return file.empty() ? std::filesystem::path() : directory / file;
+  }
+
+  static bool ensure_dictionary_marker(const std::filesystem::path &marker, bool &created,
+                                       std::string &error) {
+    const HANDLE handle = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle != INVALID_HANDLE_VALUE) {
+      CloseHandle(handle);
+      created = true;
+      return true;
+    }
+    const DWORD reason = GetLastError();
+    if (reason == ERROR_FILE_EXISTS || reason == ERROR_ALREADY_EXISTS) {
+      const auto attributes = GetFileAttributesW(marker.c_str());
+      if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        created = false;
+        return true;
+      }
+    }
+    error = "The disable marker could not be written: " +
+            std::error_code(static_cast<int>(reason), std::system_category()).message();
+    return false;
   }
 
   static bool is_user_dictionary_path(const std::filesystem::path &file) {

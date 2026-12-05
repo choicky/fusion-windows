@@ -49,7 +49,7 @@ internal static class DictionaryTests
         await File.WriteAllTextAsync(textFile, Word + " mo'ke 1000\n", cancellationToken)
             .ConfigureAwait(false);
 
-        var imported = await client.ImportDictionaryAsync(textFile, overwrite: false, cancellationToken)
+        var imported = await client.ImportDictionaryAsync(textFile, overwrite: false, enabledAfterImport: true, cancellationToken)
             .ConfigureAwait(false);
         Console.WriteLine($"   import: {imported.Status} {imported.Error}");
         Harness.Check(imported.IsOk, "the Host imports a text dictionary");
@@ -67,20 +67,20 @@ internal static class DictionaryTests
             "and the reply lists it");
 
         // The name conflict is a distinct answer, and nothing is replaced until it is answered.
-        var again = await client.ImportDictionaryAsync(textFile, overwrite: false, cancellationToken)
+        var again = await client.ImportDictionaryAsync(textFile, overwrite: false, enabledAfterImport: true, cancellationToken)
             .ConfigureAwait(false);
         Harness.CheckEqual(SettingsStatus.Exists, again.Status,
             "a second import of the same name reports Exists");
         Harness.Check(!string.IsNullOrEmpty(again.Error), "with an explanation");
 
-        var replaced = await client.ImportDictionaryAsync(textFile, overwrite: true, cancellationToken)
+        var replaced = await client.ImportDictionaryAsync(textFile, overwrite: true, enabledAfterImport: true, cancellationToken)
             .ConfigureAwait(false);
         Harness.Check(replaced.IsOk, "and the confirmed overwrite is accepted");
 
         // A corrupt file is refused and leaves the imported dictionary alone.
         var brokenFile = Path.Combine(profileRoot, "broken-" + Name + ".dict");
         await File.WriteAllTextAsync(brokenFile, "not a trie dump", cancellationToken).ConfigureAwait(false);
-        var broken = await client.ImportDictionaryAsync(brokenFile, overwrite: false, cancellationToken)
+        var broken = await client.ImportDictionaryAsync(brokenFile, overwrite: false, enabledAfterImport: true, cancellationToken)
             .ConfigureAwait(false);
         Console.WriteLine($"   broken: {broken.Status} {broken.Error}");
         Harness.CheckEqual(SettingsStatus.Invalid, broken.Status, "a corrupt .dict is refused");
@@ -144,7 +144,7 @@ internal static class DictionaryTests
         await File.WriteAllTextAsync(chineseFile, Word + " mo'ke 1000\n", cancellationToken)
             .ConfigureAwait(false);
 
-        var chineseImport = await client.ImportDictionaryAsync(chineseFile, overwrite: false, cancellationToken)
+        var chineseImport = await client.ImportDictionaryAsync(chineseFile, overwrite: false, enabledAfterImport: true, cancellationToken)
             .ConfigureAwait(false);
         Console.WriteLine($"   chinese import: {chineseImport.Status} {chineseImport.Error}");
         Harness.Check(chineseImport.IsOk, "a dictionary with a Chinese name is imported");

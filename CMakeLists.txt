@@ -224,10 +224,14 @@ if(BUILD_TESTING)
     # word appears, a disabled one goes, a deleted one is gone) rather than that files exist,
     # and it writes its own throwaway Fcitx profile in %TEMP%.
     add_executable(dictionary_manager tests/dictionary_manager.cpp)
-    target_include_directories(dictionary_manager PRIVATE src include)
+    target_include_directories(dictionary_manager PRIVATE src include
+      "${CMAKE_CURRENT_SOURCE_DIR}/cmake/fcitx-native/compat")
     target_compile_features(dictionary_manager PRIVATE cxx_std_20)
-    target_compile_options(dictionary_manager PRIVATE /W4 /WX /utf-8)
-    target_link_libraries(dictionary_manager PRIVATE FusionFcitxHost)
+    target_compile_definitions(dictionary_manager PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+      _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+    target_compile_options(dictionary_manager PRIVATE /W4 /WX /utf-8 /Zc:preprocessor
+      /Zc:__cplusplus "/FI${CMAKE_CURRENT_SOURCE_DIR}/cmake/fcitx-native/compat/unistd.h")
+    target_link_libraries(dictionary_manager PRIVATE FusionFcitxHost Fcitx5::Utils)
     add_test(NAME dictionary_manager COMMAND dictionary_manager)
 
     # Settings saves taken while a composition is live, and a write the filesystem refuses,

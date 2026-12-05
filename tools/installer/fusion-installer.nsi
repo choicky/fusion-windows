@@ -32,14 +32,14 @@ SetCompressorDictSize 64
 
 ; ---- inputs -----------------------------------------------------------------
 ; PRODUCT_VERSION  the package's own version identifier (0.0.0-winui3+<sha>)
-; PRODUCT_BUILD    its four-hex-digit numeric form, for the PE version resource
+; PRODUCT_NUMERIC_VERSION  four numeric components for the PE version resource
 ; PAYLOAD_DIR      directory holding an extracted owner-test package
 ; OUT_FILE         the EXE to write
 !ifndef PRODUCT_VERSION
   !error "PRODUCT_VERSION is required (pass /DPRODUCT_VERSION=...)"
 !endif
-!ifndef PRODUCT_BUILD
-  !define PRODUCT_BUILD 0
+!ifndef PRODUCT_NUMERIC_VERSION
+  !error "PRODUCT_NUMERIC_VERSION is required"
 !endif
 !ifndef PAYLOAD_DIR
   !error "PAYLOAD_DIR is required (pass /DPAYLOAD_DIR=...)"
@@ -77,7 +77,7 @@ InstallDir "${INSTALL_ROOT}"
 RequestExecutionLevel admin
 XPStyle on
 
-VIProductVersion "0.0.0.${PRODUCT_BUILD}"
+VIProductVersion "${PRODUCT_NUMERIC_VERSION}"
 VIAddVersionKey "ProductName" "${PRODUCT_NAME}"
 VIAddVersionKey "FileDescription" "${PRODUCT_NAME} 安装程序"
 VIAddVersionKey "FileVersion" "${PRODUCT_VERSION}"

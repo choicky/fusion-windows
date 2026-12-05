@@ -13,16 +13,11 @@
 #   package.json  manifest: version, source commit, runtime identity and the
 #                 SHA-256 of every file
 #
-# No MSI, no installer toolchain, no signing: the owner-only test package decided
-# with U4 at WP8. Versions are provisional test identifiers, not a versioning
-# policy.
-#
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File build-package.ps1 `
-#     -Version 0.0.0-wp4.1+572fdb9 -BuildDir <release-build-dir>
+#     -BuildDir <release-build-dir>
 
 param(
-  [Parameter(Mandatory = $true)][string]$Version,
   [Parameter(Mandatory = $true)][string]$BuildDir,
   [string]$RuntimeIdentity = 'runtime-wp3-20261018',
   [string]$UpstreamRoot = '',
@@ -39,11 +34,12 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'package-guard.ps1')
 
-if ($Version -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') {
-  throw "Version must be a plain identifier (letters, digits, dot, plus, hyphen): $Version"
-}
 if (-not $RepoRoot) { $RepoRoot = Join-Path $PSScriptRoot '..\..' }
 $RepoRoot = ConvertTo-FusionPackageRoot $RepoRoot
+$productVersion = (Get-Content -LiteralPath (Join-Path $RepoRoot 'VERSION') -Raw).Trim()
+if ($productVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+  throw "VERSION must contain a numeric major.minor.patch version: $productVersion"
+}
 $BuildDir = ConvertTo-FusionPackageRoot $BuildDir
 $SettingsAppDir = ConvertTo-FusionPackageRoot $SettingsAppDir
 $VcpkgRoot = ConvertTo-FusionPackageRoot $VcpkgRoot
@@ -210,6 +206,7 @@ try {
   $commit = (& git -C $RepoRoot rev-parse HEAD)
   if ($LASTEXITCODE -ne 0) { throw 'git rev-parse HEAD failed' }
   $commit = ([string]$commit).Trim()
+  $version = "$productVersion+$($commit.Substring(0, 7))"
   $dirty = (& git -C $RepoRoot status --porcelain)
   if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
   if ($dirty) { throw 'Owner-test package must be built from a clean committed fusion-windows worktree' }
@@ -220,16 +217,14 @@ try {
   . (Join-Path $PSScriptRoot 'dictionary-catalog.ps1')
   $dictionaryTag = Get-FusionSourcePin $pinText FUSION_DICTIONARY_RELEASE 'dictionary-v[0-9]+\.[0-9]+\.[0-9]+'
   $dictionaryIndexHash = Get-FusionSourcePin $pinText FUSION_DICTIONARY_INDEX_SHA256 '[0-9a-f]{64}'
-  $dictionarySumsHash = Get-FusionSourcePin $pinText FUSION_DICTIONARY_SUMS_SHA256 '[0-9a-f]{64}'
+  $dictionaryRepository = Get-FusionSourcePin $pinText FUSION_DICTIONARY_REPOSITORY '[a-zA-Z0-9-]+/[a-zA-Z0-9-]+'
   $catalogDir = Join-Path $stage 'bin/settings/dictionary-catalog'
   New-Item -ItemType Directory -Path $catalogDir | Out-Null
-  $dictionaryBase = "https://github.com/choicky/fcitx5-fusion/releases/download/$dictionaryTag"
-  foreach ($asset in @(@('index.json', $dictionaryIndexHash), @('SHA256SUMS', $dictionarySumsHash))) {
-    $fetched = Get-PinnedDownload $OutDir "$dictionaryTag-$($asset[0])" "$dictionaryBase/$($asset[0])" $asset[1]
-    Copy-Item -LiteralPath $fetched -Destination (Join-Path $catalogDir $asset[0])
-  }
-  Assert-FusionDictionaryCatalog $catalogDir $PSScriptRoot
-  $dictionaryRelease = [ordered]@{ tag = $dictionaryTag; indexSha256 = $dictionaryIndexHash; sumsSha256 = $dictionarySumsHash }
+  $dictionaryBase = "https://github.com/$dictionaryRepository/releases/download/$dictionaryTag"
+  $fetched = Get-PinnedDownload $OutDir "$dictionaryTag-index.json" "$dictionaryBase/index.json" $dictionaryIndexHash
+  Copy-Item -LiteralPath $fetched -Destination (Join-Path $catalogDir 'index.json')
+  Assert-FusionDictionaryCatalog $catalogDir $PSScriptRoot $productVersion
+  $dictionaryRelease = [ordered]@{ repository = $dictionaryRepository; tag = $dictionaryTag; indexSha256 = $dictionaryIndexHash }
   $runtime.vcpkg = Get-FusionCommitPin -Text $pinText -Name FUSION_VCPKG_COMMIT
   $runtime.msvc = '14.51.36231'
   $runtime.windowsSdk = '10.0.26100.0'
@@ -250,6 +245,9 @@ try {
     }
     $runtime[$pair[1]] = ([string]$head).Trim()
   }
+
+  Assert-FusionEnglishLexicon (Join-Path $stage 'data/fcitx5/pinyin/english_lexicon.tsv') `
+    (Join-Path $UpstreamRoot 'fcitx5-chinese-addons/data-licenses/english/manifest.json') $PSScriptRoot
 
   $files = @()
   # The shipped source-access text has to name the addon revision this package built, and it
@@ -332,7 +330,7 @@ try {
     throw ("The package contains an unexpected build-machine path ({0}) or a stale allowlist entry ({1}). Fix it at the source or list the exact file, string, encoding and count with a reason." -f $scan.Unexpected.Count, $scan.Stale.Count)
   }
 
-  $zip = Join-Path $OutDir ("fusion-$Version.zip")
+  $zip = Join-Path $OutDir ("fusion-windows-$productVersion.zip")
   if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
   Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
 

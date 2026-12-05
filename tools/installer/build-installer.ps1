@@ -7,12 +7,12 @@
 # reimplemented here or in the .nsi - see the header of fusion-installer.nsi.
 #
 # Two inputs are enough:
-#   -PackageZip  an existing fusion-<version>.zip (from build-package.ps1), or
+#   -PackageZip  an existing fusion-windows-<version>.zip (from build-package.ps1), or
 #   -BuildDir / -SettingsAppDir / ... to call build-package.ps1 first.
 #
 # Usage (from a clean committed worktree):
 #   powershell -ExecutionPolicy Bypass -File tools\installer\build-installer.ps1 `
-#     -PackageZip build-packages\fusion-0.0.0-winui3+85084f3.zip `
+#     -PackageZip build-packages\fusion-windows-<version>.zip `
 #     -NsisRoot C:\path\to\nsis-3.11
 #
 # NSIS 3 is required and is not vendored: pass -NsisRoot (the directory that
@@ -75,7 +75,7 @@ try {
       if ($UpstreamRoot) { $packageArgs.UpstreamRoot = $UpstreamRoot }
       if ($VcpkgRoot) { $packageArgs.VcpkgRoot = $VcpkgRoot }
       & (Join-Path $PSScriptRoot '..\package\build-package.ps1') @packageArgs | Out-Null
-      $PackageZip = (Get-ChildItem -LiteralPath $OutDir -Filter 'fusion-*.zip' |
+      $PackageZip = (Get-ChildItem -LiteralPath $OutDir -Filter 'fusion-windows-*.zip' |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
       if (-not $PackageZip) { throw "No package zip was produced in $OutDir" }
     }
@@ -112,7 +112,9 @@ try {
   # digits of the source commit, so two builds of different commits never share
   # one. The name and version a user sees are the package's own, above.
   $build = [Convert]::ToInt32(($manifest.sourceCommit.Substring(0, 4)), 16)
-  $outFile = Join-Path $OutDir ("fusion-$version-setup.exe")
+  $productVersion = ($version -split '[-+]', 2)[0]
+  if ($productVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid product version: $productVersion" }
+  $outFile = Join-Path $OutDir ("fusion-windows-$productVersion-setup.exe")
   if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile -Force }
 
   Write-Host 'Compiling the installer...'
@@ -121,7 +123,7 @@ try {
   $nsisArgs = @(
     '/INPUTCHARSET', 'UTF8',
     "/DPRODUCT_VERSION=$version",
-    "/DPRODUCT_BUILD=$build",
+    "/DPRODUCT_NUMERIC_VERSION=$productVersion.$build",
     "/DPAYLOAD_DIR=`"$payload`"",
     "/DOUT_FILE=`"$outFile`"",
     (Join-Path $PSScriptRoot 'fusion-installer.nsi')

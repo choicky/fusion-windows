@@ -13,14 +13,19 @@
 
 #include "fusion/backend.hpp"
 
+#include <fcitx-utils/log.h>
 #include <windows.h>
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace fusion;
@@ -227,7 +232,7 @@ void section_refused_while_composing(const fs::path &profileRoot) {
   DictionaryEntry imported;
   DictionaryList list;
   std::string error;
-  const auto status = driver.backend->settings_import_dictionary(utf8(textFile), false, imported,
+  const auto status = driver.backend->settings_import_dictionary(utf8(textFile), false, true, imported,
                                                                  list, error);
   std::printf("[while composing] status=%d error=[%s]\n", static_cast<int>(status), error.c_str());
   require(status == SettingsStatus::Busy, "a dictionary change was accepted during a composition");
@@ -248,7 +253,7 @@ void section_import_text(DictionaryList &list, const fs::path &profileRoot) {
   SettingsStatus status = SettingsStatus::Error;
   idle_call(driver, [&] {
     status =
-        driver.backend->settings_import_dictionary(utf8(textFile), false, imported, list, error);
+        driver.backend->settings_import_dictionary(utf8(textFile), false, true, imported, list, error);
   });
   std::printf("[import] status=%d error=[%s] list=%s\n", static_cast<int>(status), error.c_str(),
               describe(list).c_str());
@@ -279,14 +284,14 @@ void section_conflict_and_overwrite(DictionaryList &list, const fs::path &profil
 
   idle_call(driver, [&] {
     status =
-        driver.backend->settings_import_dictionary(utf8(textFile), false, imported, list, error);
+        driver.backend->settings_import_dictionary(utf8(textFile), false, true, imported, list, error);
   });
   std::printf("[import again] status=%d error=[%s]\n", static_cast<int>(status), error.c_str());
   require(status == SettingsStatus::Exists, "a second import of the same name was not refused");
   require(!error.empty(), "the refusal carries no explanation");
 
   idle_call(driver, [&] {
-    status = driver.backend->settings_import_dictionary(utf8(textFile), true, imported, list,
+    status = driver.backend->settings_import_dictionary(utf8(textFile), true, true, imported, list,
                                                         error);
   });
   std::printf("[import overwrite] status=%d error=[%s]\n", static_cast<int>(status), error.c_str());
@@ -307,7 +312,7 @@ void section_invalid_file(DictionaryList &list, const fs::path &profileRoot) {
   SettingsStatus status = SettingsStatus::Ok;
   idle_call(driver, [&] {
     status =
-        driver.backend->settings_import_dictionary(utf8(broken), false, imported, list, error);
+        driver.backend->settings_import_dictionary(utf8(broken), false, true, imported, list, error);
   });
   std::printf("[broken] status=%d error=[%s]\n", static_cast<int>(status), error.c_str());
   require(status == SettingsStatus::Invalid, "a corrupt .dict was accepted");
@@ -379,7 +384,7 @@ void section_binary_import(DictionaryList &list, const fs::path &profileRoot) {
   std::string error;
   SettingsStatus status = SettingsStatus::Error;
   idle_call(driver, [&] {
-    status = driver.backend->settings_import_dictionary(utf8(copy), false, imported, list, error);
+    status = driver.backend->settings_import_dictionary(utf8(copy), false, true, imported, list, error);
   });
   std::printf("[import .dict] status=%d error=[%s] list=%s\n", static_cast<int>(status),
               error.c_str(), describe(list).c_str());
@@ -387,14 +392,38 @@ void section_binary_import(DictionaryList &list, const fs::path &profileRoot) {
   require(imported.name == kBinaryName, "the .dict import did not keep the file's name");
 }
 
-void section_delete(DictionaryList &list) {
+void section_delete(DictionaryList &list, const fs::path &profileRoot) {
   Driver driver(nullptr);
   std::string error;
   SettingsStatus status = SettingsStatus::Error;
 
+  const auto placed = find_placed_dictionary(profileRoot, L"mozike");
+  require(!placed.empty(), "the dictionary this check deletes is missing");
+  const auto marker = placed.parent_path() / L"mozike.dict.disable";
+  // Hold the same read sharing mode as the addon's worker. Releasing only after the
+  // marker appears makes the sharing violation reproducible regardless of disk speed.
+  const HANDLE reader = CreateFileW(placed.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  require(reader != INVALID_HANDLE_VALUE, "could not hold the dictionary open for reading");
+  bool observedMarker = false;
+  std::jthread releaseReader([&] {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    std::error_code ec;
+    while (std::chrono::steady_clock::now() < deadline) {
+      if (fs::exists(marker, ec)) {
+        observedMarker = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CloseHandle(reader);
+  });
   idle_call(driver, [&] {
     status = driver.backend->settings_delete_dictionary(kTextName, list, error);
   });
+  releaseReader.join();
+  require(observedMarker, "delete did not exclude the still-open file from the engine reload");
   std::printf("[delete %s] status=%d error=[%s] list=%s\n", kTextName, static_cast<int>(status),
               error.c_str(), describe(list).c_str());
   require(status == SettingsStatus::Ok, "deleting a user dictionary failed");
@@ -438,7 +467,7 @@ void section_staging_does_not_collide(DictionaryList &list, const fs::path &prof
   std::string error;
   SettingsStatus status = SettingsStatus::Error;
   idle_call(driver, [&] {
-    status = driver.backend->settings_import_dictionary(utf8(source), false, imported, list, error);
+    status = driver.backend->settings_import_dictionary(utf8(source), false, true, imported, list, error);
   });
   require(status == SettingsStatus::Ok, "the staging source dictionary could not be imported");
 
@@ -462,7 +491,7 @@ void section_staging_does_not_collide(DictionaryList &list, const fs::path &prof
   write_file(collide, std::string(kWord) + " mo'ke 1000\n");
   idle_call(driver, [&] {
     status =
-        driver.backend->settings_import_dictionary(utf8(collide), false, imported, list, error);
+        driver.backend->settings_import_dictionary(utf8(collide), false, true, imported, list, error);
   });
   std::printf("[staging] status=%d error=[%s] list=%s\n", static_cast<int>(status), error.c_str(),
               describe(list).c_str());
@@ -485,7 +514,7 @@ void section_invalid_text_does_not_replace(DictionaryList &list, const fs::path 
   std::string error;
   SettingsStatus status = SettingsStatus::Error;
   idle_call(driver, [&] {
-    status = driver.backend->settings_import_dictionary(utf8(keep), false, imported, list, error);
+    status = driver.backend->settings_import_dictionary(utf8(keep), false, true, imported, list, error);
   });
   require(status == SettingsStatus::Ok, "the dictionary this check protects could not be imported");
   const fs::path placed = find_placed_dictionary(profileRoot, "keepme");
@@ -494,7 +523,7 @@ void section_invalid_text_does_not_replace(DictionaryList &list, const fs::path 
 
   write_file(keep, "this file is not a dictionary at all, it is a sentence\n");
   idle_call(driver, [&] {
-    status = driver.backend->settings_import_dictionary(utf8(keep), true, imported, list, error);
+    status = driver.backend->settings_import_dictionary(utf8(keep), true, true, imported, list, error);
   });
   std::printf("[plain text] status=%d error=[%s]\n", static_cast<int>(status), error.c_str());
   require(status == SettingsStatus::Invalid, "a text file with no dictionary entry was accepted");
@@ -502,7 +531,7 @@ void section_invalid_text_does_not_replace(DictionaryList &list, const fs::path 
 
   write_file(keep, "");
   idle_call(driver, [&] {
-    status = driver.backend->settings_import_dictionary(utf8(keep), true, imported, list, error);
+    status = driver.backend->settings_import_dictionary(utf8(keep), true, true, imported, list, error);
   });
   std::printf("[empty text] status=%d error=[%s]\n", static_cast<int>(status), error.c_str());
   require(status == SettingsStatus::Invalid, "an empty text file was accepted as a dictionary");
@@ -515,7 +544,7 @@ void section_invalid_text_does_not_replace(DictionaryList &list, const fs::path 
   // turned into a stricter format policy here.
   write_file(keep, "justonetoken\n" + std::string(kWord) + " mo'ke 1000\n");
   idle_call(driver, [&] {
-    status = driver.backend->settings_import_dictionary(utf8(keep), true, imported, list, error);
+    status = driver.backend->settings_import_dictionary(utf8(keep), true, true, imported, list, error);
   });
   std::printf("[partial] status=%d error=[%s]\n", static_cast<int>(status), error.c_str());
   require(status == SettingsStatus::Ok,
@@ -535,7 +564,7 @@ void section_chinese_name(DictionaryList &list, const fs::path &profileRoot) {
   std::string error;
   SettingsStatus status = SettingsStatus::Error;
   idle_call(driver, [&] {
-    status = driver.backend->settings_import_dictionary(utf8(file), false, imported, list, error);
+    status = driver.backend->settings_import_dictionary(utf8(file), false, true, imported, list, error);
   });
   std::printf("[chinese] status=%d name=[%s] expected=[%s] error=[%s]\n", static_cast<int>(status),
               imported.name.c_str(), expected.c_str(), error.c_str());
@@ -584,7 +613,7 @@ void section_busy_after_conversion(DictionaryList &list, const fs::path &profile
   std::string error;
   SettingsStatus status = SettingsStatus::Error;
   idle_call(driver, [&] {
-    status = driver.backend->settings_import_dictionary(utf8(file), false, imported, list, error);
+    status = driver.backend->settings_import_dictionary(utf8(file), false, true, imported, list, error);
   });
   require(status == SettingsStatus::Ok, "the dictionary this check protects could not be imported");
   const fs::path placed = find_placed_dictionary(profileRoot, "busy");
@@ -597,7 +626,7 @@ void section_busy_after_conversion(DictionaryList &list, const fs::path &profile
 
   driver.type(kTyped);
   const auto refused =
-      driver.backend->settings_import_dictionary(utf8(file), true, imported, list, error);
+      driver.backend->settings_import_dictionary(utf8(file), true, true, imported, list, error);
   std::printf("[busy after conversion] status=%d error=[%s]\n", static_cast<int>(refused),
               error.c_str());
   require(refused == SettingsStatus::Busy, "an import was applied under a live composition");
@@ -624,7 +653,7 @@ void section_file_failures(DictionaryList &list, const fs::path &profileRoot) {
   std::string error;
   SettingsStatus status = SettingsStatus::Error;
   idle_call(driver, [&] {
-    status = driver.backend->settings_import_dictionary(utf8(file), false, imported, list, error);
+    status = driver.backend->settings_import_dictionary(utf8(file), false, true, imported, list, error);
   });
   require(status == SettingsStatus::Ok, "the dictionary this check locks could not be imported");
   const fs::path placed = find_placed_dictionary(profileRoot, "locked");
@@ -683,6 +712,61 @@ void section_file_failures(DictionaryList &list, const fs::path &profileRoot) {
   require(find_entry(list, "locked") == nullptr, "the dictionary is still listed");
 }
 
+void section_initial_state(const fs::path &profileRoot) {
+  struct Capture {
+    std::ostringstream stream;
+    Capture() {
+      fcitx::Log::setLogStream(stream);
+      fcitx::Log::setLogRule("pinyin=5");
+    }
+    ~Capture() {
+      fcitx::Log::setLogStream(std::cerr);
+      fcitx::Log::setLogRule("");
+    }
+  } capture;
+  {
+    Driver driver(nullptr);
+    const fs::path catalog = profileRoot / "initial-disabled.txt";
+    const fs::path manual = profileRoot / "initial-enabled.txt";
+    write_file(catalog, std::string(kWord) + " mo'ke 1000\n");
+    write_file(manual, std::string(kWord) + " mo'ke 1000\n");
+    auto check_import = [&](const fs::path &source, bool overwrite, bool initial_enabled,
+                            bool expected_enabled) {
+      DictionaryEntry imported;
+      DictionaryList list;
+      std::string error;
+      idle_call(driver, [&] {
+        const auto status = driver.backend->settings_import_dictionary(
+            utf8(source), overwrite, initial_enabled, imported, list, error);
+        if (status != SettingsStatus::Ok) {
+          throw std::runtime_error("import with explicit initial state failed: " + error);
+        }
+      });
+      const auto *entry = find_entry(list, source.stem().string());
+      require(entry && entry->enabled == expected_enabled && imported.enabled == expected_enabled,
+              "the import reply and dictionary list disagree with the expected enabled state");
+    };
+    check_import(catalog, false, false, false);
+    check_import(catalog, true, true, false);
+    driver.type(kTyped);
+    require(!driver.has(kWord), "the initially disabled dictionary supplied a candidate");
+    check_import(manual, false, true, true);
+  }
+
+  // The upstream addon logs each dictionary before it queues a reader.
+  bool skipped = false, loaded = false;
+  std::istringstream lines(capture.stream.str());
+  for (std::string line; std::getline(lines, line);) {
+    const bool loading = line.find("Loading extra dictionary:") != std::string::npos;
+    require(!(loading && line.find("initial-disabled.dict") != std::string::npos),
+            "the addon queued a reader for an initially disabled import");
+    skipped |= line.find("initial-disabled.dict") != std::string::npos &&
+               line.find(" is disabled.") != std::string::npos;
+    loaded |= loading && line.find("initial-enabled.dict") != std::string::npos;
+  }
+  require(skipped && loaded, "the upstream log did not show disabled and enabled control imports");
+}
+
 } // namespace
 
 int main() {
@@ -698,13 +782,15 @@ int main() {
     section_disable_enable(list);
     section_shuangpin_shares_the_source(list);
     section_binary_import(list, profileRoot);
-    section_delete(list);
+    section_delete(list, profileRoot);
     section_reload(list);
     section_staging_does_not_collide(list, profileRoot);
     section_invalid_text_does_not_replace(list, profileRoot);
     section_chinese_name(list, profileRoot);
     section_busy_after_conversion(list, profileRoot);
     section_file_failures(list, profileRoot);
+    prepare_profile();
+    section_initial_state(profileRoot);
 
     std::printf("dictionary manager: PASS\n");
     return 0;

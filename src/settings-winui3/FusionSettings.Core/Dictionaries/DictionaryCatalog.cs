@@ -6,12 +6,16 @@ using System.Text.RegularExpressions;
 
 namespace Fusion.Settings.Dictionaries;
 
+public enum DictionaryCategory { General, ProperNoun }
+
 /// <summary>Metadata validated against the packaged dictionary release.</summary>
 public sealed class DictionaryCatalogEntry
 {
     internal DictionaryCatalogEntry(string id, string displayName, long size, long entryCount,
         string license, Uri licenseUrl, string artifact, string artifactHash,
-        string licenseFile, string licenseHash, string noticeFile, string noticeHash)
+        string licenseFile, string licenseHash, string noticeFile, string noticeHash,
+        string canonicalName, string chineseName, DictionaryCategory category, Uri sourceRepository,
+        string sourceRevision, string attribution, string limitations)
     {
         Id = id;
         DisplayName = displayName;
@@ -25,18 +29,32 @@ public sealed class DictionaryCatalogEntry
         LicenseHash = licenseHash;
         NoticeFile = noticeFile;
         NoticeHash = noticeHash;
+        CanonicalName = canonicalName;
+        ChineseName = chineseName;
+        Category = category;
+        SourceRepository = sourceRepository;
+        SourceRevision = sourceRevision;
+        Attribution = attribution;
+        Limitations = limitations;
     }
 
     public string Id { get; }
     public string DisplayName { get; }
+    public string CanonicalName { get; }
+    public string ChineseName { get; }
+    public DictionaryCategory Category { get; }
+    public Uri SourceRepository { get; }
+    public string SourceRevision { get; }
+    public string Attribution { get; }
+    public string Limitations { get; }
     public long Size { get; }
     public long EntryCount { get; }
     public string License { get; }
     public Uri LicenseUrl { get; }
     internal string Artifact { get; }
-    internal string ArtifactHash { get; }
+    public string ArtifactHash { get; }
     internal string LicenseFile { get; }
-    internal string LicenseHash { get; }
+    public string LicenseHash { get; }
     internal string NoticeFile { get; }
     internal string NoticeHash { get; }
 }
@@ -47,32 +65,33 @@ public enum CatalogError { None, Unreadable, Invalid }
 /// <summary>Returns an approved catalog or a failure with an empty catalog and diagnostic.</summary>
 public sealed record CatalogResult(IReadOnlyList<DictionaryCatalogEntry> Entries, CatalogError Error, string? Detail);
 
-/// <summary>Loads the index and checksum assets staged by the package.</summary>
+/// <summary>Loads the pinned index staged by the package.</summary>
 public static partial class DictionaryCatalog
 {
-    public const string Schema = "fcitx5-moqi-dictionary-index-v2";
+    public const string Schema = "fcitx5-moqi-dictionary-index-v3";
 
-    /// <summary>Validates both local files. Any error rejects the entire pair.</summary>
-    public static CatalogResult Load(string indexPath, string checksumsPath)
+    /// <summary>Validates the v3 index for the supplied Windows product version. Any error rejects the catalog.</summary>
+    public static CatalogResult Load(string indexPath, Version productVersion)
     {
         try
         {
             using var stream = File.OpenRead(indexPath);
             using var index = JsonDocument.Parse(stream);
-            var sums = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (string line in File.ReadLines(checksumsPath))
-            {
-                var match = ChecksumLine().Match(line);
-                Require(match.Success && sums.TryAdd(match.Groups[2].Value, match.Groups[1].Value),
-                    "Invalid or duplicate SHA256SUMS line.");
-            }
-
             var root = index.RootElement;
             Require(Field(root, "schema") == Schema, "Unsupported catalog schema.");
+            string minimum = Field(root.GetProperty("min_client_versions"), "windows");
+            Require(ProductVersion().IsMatch(minimum) && Version.TryParse(minimum, out _),
+                "Invalid minimum Windows version.");
+            Require(productVersion >= Version.Parse(minimum), "This catalog requires Windows client " + minimum + ".");
             var build = root.GetProperty("build");
             foreach (string name in new[] { "converter", "rule_version", "fcitx5_commit", "kenlm_commit", "libime_commit" })
                 Field(build, name);
             Hash(build, "pinyindict_sha256");
+            if (build.TryGetProperty("librime_commit", out _) || build.TryGetProperty("rime_deployer_sha256", out _))
+            {
+                Field(build, "librime_commit");
+                Hash(build, "rime_deployer_sha256");
+            }
             var official = build.GetProperty("official");
             foreach (string name in new[] { "url", "file", "revision", "normalization" })
                 Field(official, name);
@@ -93,15 +112,18 @@ public static partial class DictionaryCatalog
                     $"Invalid license or notice name for {id}.");
                 string artifactHash = Hash(item, "sha256");
                 string licenseHash = Hash(item, "license_sha256");
-                Require(string.Equals(Sum(sums, artifact), artifactHash, StringComparison.OrdinalIgnoreCase),
-                    $"Index and SHA256SUMS disagree for {artifact}.");
-                Require(string.Equals(Sum(sums, licenseFile), licenseHash, StringComparison.OrdinalIgnoreCase),
-                    $"Index and SHA256SUMS disagree for {licenseFile}.");
-                string noticeHash = Sum(sums, noticeFile);
+                string noticeHash = Hash(item, "notice_sha256");
 
-                foreach (string name in new[] { "version", "source_repository", "source_revision",
-                    "attribution", "modification_statement" })
-                    Field(item, name);
+                Field(item, "version");
+                Field(item, "modification_statement");
+                string revision = Field(item, "source_revision");
+                Require(Revision().IsMatch(revision), $"Invalid source revision for {id}.");
+                var category = Field(item, "category") switch
+                {
+                    "general" => DictionaryCategory.General,
+                    "proper_noun" => DictionaryCategory.ProperNoun,
+                    _ => throw new InvalidDataException($"Unknown dictionary category for {id}."),
+                };
                 Hash(item, "source_input_sha256");
                 var compatibility = item.GetProperty("compatibility");
                 Require(Field(compatibility, "format") == "LibIME pinyindict", $"Unsupported format for {id}.");
@@ -110,11 +132,11 @@ public static partial class DictionaryCatalog
                 long size = item.GetProperty("size").GetInt64();
                 long count = item.GetProperty("entry_count").GetInt64();
                 Require(size > 0 && count > 0, $"Invalid size or entry count for {id}.");
-                Require(Uri.TryCreate(Field(item, "license_url"), UriKind.Absolute, out var licenseUrl)
-                    && licenseUrl.Scheme == Uri.UriSchemeHttps, $"Invalid license URL for {id}.");
                 var entry = new DictionaryCatalogEntry(id, Field(item, "display_name"), size, count,
-                    Field(item, "license"), licenseUrl!, artifact, artifactHash,
-                    licenseFile, licenseHash, noticeFile, noticeHash);
+                    Field(item, "license"), Https(item, "license_url"), artifact, artifactHash,
+                    licenseFile, licenseHash, noticeFile, noticeHash,
+                    Field(item, "canonical_name"), Field(item, "display_name_zh"), category,
+                    Https(item, "source_repository"), revision, Field(item, "attribution"), Field(item, "limitations"));
                 bool technical = item.GetProperty("technical_approved").GetBoolean();
                 bool distribution = item.GetProperty("distribution_approved").GetBoolean();
                 if (technical && distribution)
@@ -147,8 +169,9 @@ public static partial class DictionaryCatalog
         return value;
     }
 
-    private static string Sum(Dictionary<string, string> sums, string name) =>
-        sums.TryGetValue(name, out string? value) ? value : throw new InvalidDataException($"Missing checksum for {name}.");
+    private static Uri Https(JsonElement item, string name) =>
+        Uri.TryCreate(Field(item, name), UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps
+            ? url : throw new InvalidDataException($"Invalid HTTPS URL: {name}.");
 
     private static void Require(bool condition, string message)
     {
@@ -159,8 +182,11 @@ public static partial class DictionaryCatalog
     [GeneratedRegex(@"\A[0-9a-fA-F]{64}\z")]
     private static partial Regex Sha256();
 
-    [GeneratedRegex(@"\A([0-9a-fA-F]{64})  ([a-z0-9][a-z0-9.-]*[.](?:dict|LICENSE|NOTICE))\z")]
-    private static partial Regex ChecksumLine();
+    [GeneratedRegex(@"\A[0-9]+[.][0-9]+[.][0-9]+\z")]
+    private static partial Regex ProductVersion();
+
+    [GeneratedRegex(@"\A[0-9a-f]{40}\z")]
+    private static partial Regex Revision();
 
     [GeneratedRegex(@"\A[a-z0-9]+(?:-[a-z0-9]+)*\z")]
     private static partial Regex SafeId();

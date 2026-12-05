@@ -585,7 +585,11 @@ and both accept `-TranscriptPath <file>` so the whole run — including the part
 log. A version directory that a process still holds is kept and reported, never force-deleted; a `.ps1` call is checked
 with `$?`/`try`/`catch`, never with `$LASTEXITCODE` (a script call does not set it unless the callee calls `exit`).
 
-**The single EXE installer.** `fusion-<version>-setup.exe` is the distribution entry point: the user downloads it and
+Settings and the Host check the exact IPC protocol version during Hello. Windows `0.1.0` adds the required dictionary-import state field in protocol 10. If a newer Settings window meets an older running Host during an upgrade, the handshake refuses the connection before any dictionary request is sent. Relaunch components from the same build after upgrading.
+
+**Windows release versions.** [`VERSION`](VERSION) starts at `0.1.0`. Versions in the `0.x` series are for pre-1.0 testing. Increment the patch for each owner-test release and the minor version for a notable feature set. The first public release is `1.0.0`. Tag an owner-test release `v<version>`, mark it as a GitHub pre-release, and title it `Fusion for Windows <version>（测试版）`. Publish only `fusion-windows-<version>-setup.exe` and keep `fusion-windows-<version>.zip` locally as evidence. The package manifest, versioned install directory, installer display version and Settings diagnostics use `<version>+<short commit>` as the build identity. Earlier `owner-test-0.0.0-winui3+…` tags retain their original names.
+
+**The single EXE installer.** `fusion-windows-<version>-setup.exe` is the distribution entry point: the user downloads it and
 runs it, with no unzip and no script. It is an NSIS 3 wrapper around the package above and adds nothing to the install
 lifecycle — it unpacks the package into a temporary directory, runs that package's own `install.ps1` (so the manifest
 check, the orderly stop, the version directory, the TIP registration, the logon tasks, the tray and Start Menu entries
@@ -630,12 +634,12 @@ cmake --build "$WorkRoot/build-release"
 
 Publish the Release client using the [WinUI build instructions](src/settings-winui3/README.md#build-and-test),
 with `"$WorkRoot/publish"` as the publish directory. Then assemble the ZIP and EXE
-with the same native roots used for the build. Packaging checks the resolved WinUI package versions against the runtime notice inventory. The dictionary catalog is staged at `bin/settings/dictionary-catalog/` and its two pinned hashes and release tag are recorded in `package.json`:
+with the same native roots used for the build. Packaging checks the resolved WinUI package versions against the runtime notice inventory. The dictionary catalog is staged at `bin/settings/dictionary-catalog/` and its pinned index hash, repository and release tag are recorded in `package.json`:
 
 ```powershell
-$Version = '<version>'
-powershell -ExecutionPolicy Bypass -File tools\package\build-package.ps1 -Version $Version -BuildDir "$WorkRoot/build-release" -SettingsAppDir "$WorkRoot/publish" -VcpkgRoot "$WorkRoot/native/deps/vcpkg" -UpstreamRoot "$WorkRoot/native/upstream" -OutDir "$WorkRoot/packages"
-powershell -ExecutionPolicy Bypass -File tools\installer\build-installer.ps1 -PackageZip "$WorkRoot/packages/fusion-$Version.zip" -OutDir "$WorkRoot/packages" -NsisRoot <nsis 3 directory>
+$Version = (Get-Content -LiteralPath VERSION -Raw).Trim()
+powershell -ExecutionPolicy Bypass -File tools\package\build-package.ps1 -BuildDir "$WorkRoot/build-release" -SettingsAppDir "$WorkRoot/publish" -VcpkgRoot "$WorkRoot/native/deps/vcpkg" -UpstreamRoot "$WorkRoot/native/upstream" -OutDir "$WorkRoot/packages"
+powershell -ExecutionPolicy Bypass -File tools\installer\build-installer.ps1 -PackageZip "$WorkRoot/packages/fusion-windows-$Version.zip" -OutDir "$WorkRoot/packages" -NsisRoot <nsis 3 directory>
 ```
 
 `build-installer.ps1` verifies the payload with the package's own `install.ps1 -VerifyOnly` before compressing it,

@@ -104,10 +104,10 @@ public sealed class SettingsClient
                                  SettingsCodec.TryDecodeDictionaryList, isMutation: false,
                                  cancellationToken);
 
-    public Task<SettingsResult<DictionaryImport>> ImportDictionaryAsync(string path, bool overwrite,
+    public Task<SettingsResult<DictionaryImport>> ImportDictionaryAsync(string path, bool overwrite, bool enabledAfterImport,
                                                                        CancellationToken cancellationToken) =>
         RunAsync<DictionaryImport>(MessageType.SettingsImportDictionaryRequest,
-                                   SettingsCodec.EncodeImportDictionary(path, overwrite),
+                                   SettingsCodec.EncodeImportDictionary(path, overwrite, enabledAfterImport),
                                    MessageType.SettingsImportDictionaryResponse,
                                    SettingsCodec.TryDecodeDictionaryImport, isMutation: true,
                                    cancellationToken);
