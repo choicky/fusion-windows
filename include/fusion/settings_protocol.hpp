@@ -20,7 +20,7 @@ namespace fusion::ipc {
 // Version 3 added pinyin dictionary management. Version 4 adds structured custom phrases.
 inline constexpr std::uint32_t settings_api_version = 4;
 inline constexpr std::size_t max_custom_phrase_rows = 1024;
-inline constexpr std::size_t custom_phrase_revision_length = 64;
+inline constexpr std::size_t custom_phrase_revision_length = 65;
 inline constexpr std::uint32_t settings_api_min_version = 1;
 inline constexpr std::size_t max_settings_payload = 60 * 1024;
 inline constexpr std::size_t max_settings_nodes = 4096;

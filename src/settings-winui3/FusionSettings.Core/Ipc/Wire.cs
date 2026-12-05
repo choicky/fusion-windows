@@ -67,7 +67,7 @@ public static class WireLimits
     public const int MaxSettingsOptions = 512;
     public const int MaxSettingsDepth = 16;
     public const int MaxCustomPhraseRows = 1024;
-    public const int CustomPhraseRevisionLength = 64;
+    public const int CustomPhraseRevisionLength = 65;
 }
 
 /// <summary>Little-endian writer with the same bounds as the Host encoder.</summary>
