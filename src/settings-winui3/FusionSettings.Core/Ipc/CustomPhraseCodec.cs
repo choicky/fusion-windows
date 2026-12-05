@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using Fusion.Settings.Model;
 
 namespace Fusion.Settings.Ipc;
 
 internal static class CustomPhraseCodec
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     internal static byte[] EncodeSave(string revision, IReadOnlyList<CustomPhraseRow> rows)
     {
         var writer = new ProtoWriter();
@@ -18,7 +20,9 @@ internal static class CustomPhraseCodec
         writer.U32((uint)rows.Count);
         foreach (var row in rows)
         {
-            if (!writer.Text(row.Key) || !writer.Text(row.Value) || row.Order <= 0)
+            if (StrictUtf8.GetByteCount(row.Key) > WireLimits.MaxStringLength ||
+                StrictUtf8.GetByteCount(row.Value) > WireLimits.MaxStringLength ||
+                !writer.Text(row.Key) || !writer.Text(row.Value) || row.Order <= 0)
                 throw new ArgumentException("A custom phrase field exceeds the wire bounds.");
             writer.U32((uint)row.Order);
             writer.U8(row.Enabled ? (byte)1 : (byte)0);
