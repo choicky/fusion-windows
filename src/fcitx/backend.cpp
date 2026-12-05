@@ -81,7 +81,6 @@ constexpr std::size_t candidate_page_bytes = 16384;
 // engineering transport bound like the others, not a semantic limit.
 constexpr std::size_t preedit_segment_bound = 16;
 // Engineering bounds for this PoC only; D072 numerical policy remains OPEN.
-constexpr auto request_wait = std::chrono::seconds(2);
 constexpr char input_method_config_prefix[] = "fcitx://config/inputmethod/";
 // The official Fcitx global-configuration URI (fcitx5 modules/dbus/dbusmodule.cpp
 // globalConfigPath). It is served here with the same GetConfig/SetConfig messages
@@ -1324,9 +1323,8 @@ public:
               !ensure_dictionary_marker(marker, markerCreated, taskError)) {
             return SettingsStatus::Error;
           }
-          if (!MoveFileExW(staging->path().c_str(), target.c_str(),
-                           replacing ? MOVEFILE_REPLACE_EXISTING : 0)) {
-            taskError = "The dictionary file could not be replaced.";
+          const auto replacement = host::replace_dictionary_file(staging->path(), target, replacing, taskError);
+          if (replacement != SettingsStatus::Ok) {
             std::error_code rollbackError;
             if (markerCreated) {
               fs::remove(marker, rollbackError);
@@ -1336,7 +1334,7 @@ public:
                            rollbackError.message();
               return SettingsStatus::Indeterminate;
             }
-            return SettingsStatus::Error;
+            return replacement;
           }
           staging->keep();
           return SettingsStatus::Ok;
@@ -1472,10 +1470,8 @@ public:
           if (reload_dictionaries_now(taskError) != SettingsStatus::Ok) {
             return restore(SettingsStatus::Error);
           }
-          if (const auto reason = host::delete_dictionary_file(file); reason != ERROR_SUCCESS) {
-            taskError = "The dictionary file could not be deleted: " +
-                        std::error_code(static_cast<int>(reason), std::system_category()).message();
-            return restore(SettingsStatus::Error);
+          if (const auto deleted = host::delete_dictionary_file(file, taskError); deleted != SettingsStatus::Ok) {
+            return restore(deleted);
           }
           // Only now that the dictionary itself is gone does the marker go. It is a stale
           // marker for a file that no longer exists if this fails, so the result is reported
@@ -1793,7 +1789,7 @@ private:
       });
     }
 
-    if (ready.wait_for(request_wait) != std::future_status::ready) {
+    if (ready.wait_for(host::settings_request_wait) != std::future_status::ready) {
       auto phase = SettingsTaskPhase::Queued;
       if (task->phase.compare_exchange_strong(phase, SettingsTaskPhase::Cancelled)) {
         error = "The settings request timed out before it reached the Fcitx event loop.";
@@ -2496,7 +2492,7 @@ private:
         return false;
       instance_->eventDispatcher().schedule([task] { (*task)(); });
     }
-    if (result.wait_for(request_wait) != std::future_status::ready) {
+    if (result.wait_for(host::settings_request_wait) != std::future_status::ready) {
       healthy_ = false; // timeout is a permanent fence for this PoC backend session
       return false;
     }
