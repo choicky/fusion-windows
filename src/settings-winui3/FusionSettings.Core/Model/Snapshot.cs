@@ -21,6 +21,7 @@ public enum SettingsStatus
     /// then sends the same import with overwrite set.
     /// </summary>
     Exists = 8,
+    Conflict = 9,
 
     /// <summary>
     /// Client-only: the Host could not be reached, or the connection failed before a

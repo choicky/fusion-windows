@@ -144,13 +144,17 @@ enum class MessageType : std::uint8_t {
   SettingsDeleteDictionaryResponse = 0x20,
   SettingsReloadDictionariesRequest = 0x21,
   SettingsReloadDictionariesResponse = 0x22,
+  SettingsReadCustomPhrasesRequest = 0x23,
+  SettingsReadCustomPhrasesResponse = 0x24,
+  SettingsSaveCustomPhrasesRequest = 0x25,
+  SettingsSaveCustomPhrasesResponse = 0x26,
 };
 
 // The transport admits frames up to the last message type it defines. Adding a type
 // without raising this bound makes the frame unreadable ("invalid data") rather than
 // unknown, which is why the two move together.
 inline constexpr std::uint8_t max_message_type =
-    static_cast<std::uint8_t>(MessageType::SettingsReloadDictionariesResponse);
+    static_cast<std::uint8_t>(MessageType::SettingsSaveCustomPhrasesResponse);
 
 struct WireFrame {
   MessageType type{};

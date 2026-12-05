@@ -34,6 +34,10 @@ public enum MessageType : byte
     SettingsDeleteDictionaryResponse = 0x20,
     SettingsReloadDictionariesRequest = 0x21,
     SettingsReloadDictionariesResponse = 0x22,
+    SettingsReadCustomPhrasesRequest = 0x23,
+    SettingsReadCustomPhrasesResponse = 0x24,
+    SettingsSaveCustomPhrasesRequest = 0x25,
+    SettingsSaveCustomPhrasesResponse = 0x26,
 }
 
 /// <summary>
@@ -47,9 +51,8 @@ public static class WireLimits
     // client that guessed would be served nothing at all.
     public const uint ProtocolVersion = 10;
 
-    // 3 adds dictionary management. A v2 client still works against a v3 Host: it simply
-    // never sends the new message types, and every older message keeps its shape.
-    public const uint SettingsApiVersion = 3;
+    // Version 3 added dictionary management. Version 4 adds structured custom phrases.
+    public const uint SettingsApiVersion = 4;
     public const uint SettingsApiMinVersion = 1;
 
     public const int HeaderSize = 5;
@@ -63,6 +66,8 @@ public static class WireLimits
     public const int MaxSettingsTypes = 64;
     public const int MaxSettingsOptions = 512;
     public const int MaxSettingsDepth = 16;
+    public const int MaxCustomPhraseRows = 1024;
+    public const int CustomPhraseRevisionLength = 64;
 }
 
 /// <summary>Little-endian writer with the same bounds as the Host encoder.</summary>

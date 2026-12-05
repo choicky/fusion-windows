@@ -46,11 +46,13 @@ public static class SettingsCodec
         return reader.AtEnd;
     }
 
-    public static bool TryDecodeStatus(ProtoReader reader, out SettingsStatus status, out string error)
+    public static bool TryDecodeStatus(ProtoReader reader, out SettingsStatus status, out string error,
+                                       bool customPhrases = false)
     {
         status = SettingsStatus.Error;
         error = string.Empty;
-        if (!reader.TryU8(out var raw) || raw > (byte)SettingsStatus.Exists)
+        var last = customPhrases ? SettingsStatus.Conflict : SettingsStatus.Exists;
+        if (!reader.TryU8(out var raw) || raw > (byte)last)
         {
             return false;
         }
