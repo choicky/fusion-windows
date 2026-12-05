@@ -12,6 +12,17 @@ internal static class Program
         Console.WriteLine("Fusion settings client core — focused checks");
         Console.WriteLine();
 
+        if (args is ["--export-option-inventory", var destination])
+        {
+            if (!TryIsolatedEndpoint(out var endpoint))
+            {
+                Console.Error.WriteLine("Set FUSION_SETTINGS_TEST_PIPE to the isolated package Host.");
+                return 2;
+            }
+            await OptionInventoryTests.ExportAsync(endpoint, destination).ConfigureAwait(false);
+            return 0;
+        }
+
         if (args is ["--online-dictionary", var catalogDir, var repository, var tag, var productVersion, var tempRoot] && Version.TryParse(productVersion, out var version))
         {
             if (!TryIsolatedEndpoint(out var endpoint))
@@ -55,12 +66,15 @@ internal static class Program
         WireTests.Run();
         ModelTests.Run();
         KeyTests.Run();
+        WindowsKeyDeliveryTests.Run();
+        ShortcutPresetTests.Run();
         ImListAndEndpointTests.Run();
 
         // The Chinese presentation of the mixed-input options: labels, groups and one label
         // per stored value. This reads the same table file the window compiles, so it needs
         // no Host.
         MixedOptionTests.RunTableChecks();
+        OptionInventoryTests.Run();
         PunctuationMapTests.Run();
 
         // The two ends of the wire carry the protocol version as separate literals; nothing
@@ -77,6 +91,7 @@ internal static class Program
         // One save, and a Host that is busy because a buffer is live: the window waits and
         // resubmits, and only that answer is ever retried.
         await BusyWaitTests.RunAsync().ConfigureAwait(false);
+        await BusyWaitTests.PlacementsShareOneWriteAsync().ConfigureAwait(false);
 
         // The workspace path needs a real Host; it skips without one.
         await WorkspaceTests.RunAsync().ConfigureAwait(false);

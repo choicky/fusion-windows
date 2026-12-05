@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using Fusion.Settings.Presentation;
 using Fusion.Settings.App.Services;
 using Microsoft.UI.Xaml;
 
@@ -16,18 +17,17 @@ public sealed class DictionariesPage : SettingsPageBase
     protected override UIElement BuildContent()
     {
         session ??= new DictionaryPageSession(Workspace.Endpoint);
-        var page = PageChrome.Create("词库管理", "管理拼音与双拼共用的词库。", out var body);
-        page.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        if (page.Content is Microsoft.UI.Xaml.Controls.StackPanel column)
-        {
-            column.HorizontalAlignment = HorizontalAlignment.Stretch;
-            column.MaxWidth = 1100;
-        }
+        var page = PageChrome.Create("词库", "用哪些词、怎么学", out var body, maximumWidth: 1100);
         body.Children.Add(session.CreateResultBar());
-        body.Children.Add(new BaseDictionarySection(Workspace));
+        const string entry = PresentationMap.PageDictionaries;
+        body.Children.Add(new BaseDictionarySection(PresentationMap.DictionaryBase,
+            Rows(entry, PresentationMap.DictionaryBase)));
         body.Children.Add(new CatalogDictionarySection(session));
         body.Children.Add(new UserDictionarySection(session));
-        body.Children.Add(new EnglishDictionarySection(Workspace));
+        foreach (var row in Rows(entry, PresentationMap.DictionaryEnglish))
+            body.Children.Add(new EnglishDictionarySection(PresentationMap.DictionaryEnglish, row));
+        AddGroup(body, entry, PresentationMap.DictionaryLearning);
+        AddAdvanced(body, entry);
         page.Loaded += async (_, _) => await session.RefreshAsync();
         return page;
     }

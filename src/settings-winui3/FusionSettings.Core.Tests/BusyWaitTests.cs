@@ -8,6 +8,8 @@ using Fusion.Settings.Ipc;
 using Fusion.Settings.Model;
 using Fusion.Settings.Workspace;
 
+using Fusion.Settings.Presentation;
+
 namespace Fusion.Settings.Tests;
 
 /// <summary>
@@ -137,6 +139,61 @@ internal static class BusyWaitTests
             "the bar says saved, because it is");
         Harness.Check(!workspace.SaveSummary.Contains("尚未保存", StringComparison.Ordinal),
             "and no longer says it is waiting");
+    }
+
+    internal static async Task PlacementsShareOneWriteAsync()
+    {
+        Harness.Section("placements: one workspace value, dirty marker and save");
+        var endpoint = FakeHost.UniqueName();
+        var writes = 0;
+        var acceptedValue = "5";
+        await using var peer = FakeHost.StartScripted(endpoint, (type, _) =>
+        {
+            switch (type)
+            {
+                case MessageType.SettingsGetConfigRequest:
+                    return ConfigurableSnapshotBody(acceptedValue);
+                case MessageType.SettingsSetConfigRequest:
+                    ++writes;
+                    return ConfigurableSnapshotBody(acceptedValue);
+                case MessageType.SettingsGetImListRequest:
+                    return ImListBody(OldOrder, OldOrder);
+                default:
+                    return null;
+            }
+        });
+
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var workspace = new SettingsWorkspace(endpoint);
+        Harness.Check(await workspace.InitializeAsync(cancellation.Token).ConfigureAwait(false), "workspace loaded");
+        var key = new PresentedOptionKey(OptionDomain.Pinyin, "PageSize");
+        var primary = WorkspaceOption.Bind(workspace, key)!;
+        var secondary = WorkspaceOption.Bind(workspace, key)!;
+        SettingsValue? observed = null;
+        bool observedDirty = false;
+        workspace.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SettingsWorkspace.HasChanges))
+            {
+                observed = primary.Value;
+                observedDirty = primary.HasChanges;
+            }
+        };
+
+        Harness.Check(secondary.TrySet(SettingsValue.Text("6")), "secondary edit accepted");
+        Harness.CheckEqual("6", observed?.Scalar, "primary observes the edit in the same notification");
+        Harness.Check(observedDirty && primary.HasChanges && secondary.HasChanges, "both placements show unsaved");
+        Harness.CheckEqual(1, workspace.PendingChangeCount, "the status counts the shared setting once");
+        Harness.Check(!workspace.SaveConfirmed, "an edit alone has no save confirmation");
+        Harness.Check(primary.TrySet(SettingsValue.Text("7")), "primary edit accepted");
+        Harness.CheckEqual("7", secondary.Value.Scalar, "secondary reads the latest edit");
+        acceptedValue = "7";
+        await workspace.SaveAsync(cancellation.Token).ConfigureAwait(false);
+        Harness.CheckEqual(1, writes, "one save request after edits through both placements");
+        Harness.Check(!primary.HasChanges && !secondary.HasChanges, "one response clears both markers");
+        Harness.CheckEqual(0, workspace.PendingChangeCount, "confirmed save clears the status count");
+        Harness.Check(workspace.SaveConfirmed && workspace.StatusNotice.Length == 0,
+            "the bar receives confirmation without a configuration-name message");
     }
 
     /// <summary>

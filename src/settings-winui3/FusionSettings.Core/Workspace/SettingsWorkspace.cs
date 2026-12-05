@@ -281,6 +281,14 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
         private set => Set(ref _saveSummary, value);
     }
 
+    private bool _saveSummaryIsDetail;
+
+    /// <summary>General notices are visible in the bar. Save details remain in diagnostics.</summary>
+    public string StatusNotice => _saveSummaryIsDetail ? string.Empty : SaveSummary;
+
+    /// <summary>Whether the last save finished with no remaining changes.</summary>
+    public bool SaveConfirmed { get; private set; }
+
     public SettingsSnapshot? PinyinSnapshot { get; private set; }
 
     public SettingsSnapshot? ShuangpinSnapshot { get; private set; }
@@ -361,10 +369,14 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
     /// <summary>The current table's validation error, or null when it can be saved.</summary>
     public string? PunctuationInvalidReason => PunctuationMap.InvalidReason(PunctuationRows);
 
-    public bool HasChanges =>
-        (PinyinDraft?.HasChanges ?? false) || (GlobalDraft?.HasChanges ?? false) ||
-        (PresentationDraft?.HasChanges ?? false) || (PunctuationDraft?.HasChanges ?? false) ||
-        PunctuationRowsDirty || (Methods?.HasChanges ?? false);
+    /// <summary>Counts pending options once, including the shared Pinyin and Shuangpin draft.</summary>
+    public int PendingChangeCount =>
+        (PinyinDraft?.PendingPaths.Count ?? 0) + (GlobalDraft?.PendingPaths.Count ?? 0) +
+        (PresentationDraft?.PendingPaths.Count ?? 0) +
+        Math.Max(PunctuationRowsDirty ? 1 : 0, PunctuationDraft?.PendingPaths.Count ?? 0) +
+        (Methods?.HasChanges == true ? 1 : 0);
+
+    public bool HasChanges => PendingChangeCount != 0;
 
     public IReadOnlyList<string> Diagnostics => _log;
 
@@ -699,6 +711,25 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
         return true;
     }
 
+    /// <summary>Promotes a method in the existing list, adding it if available and absent.</summary>
+    public bool SelectMethod(string name)
+    {
+        if (IsBusy || Methods is not { } methods || !methods.IsAvailable(name))
+            return false;
+
+        if (methods.Active == name)
+            return false;
+
+        methods.Add(name);
+        for (var index = 1; index < methods.Enabled.Count; index++)
+        {
+            if (methods.Enabled[index] == name)
+                return MoveMethod(index, 0);
+        }
+
+        return false;
+    }
+
     public bool MoveMethod(int from, int to)
     {
         if (IsBusy || Methods is null || !Methods.Move(from, to))
@@ -726,7 +757,7 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
         PunctuationDraft?.RevertAll();
         ResetPunctuationRowsFromDraft();
         Methods?.Revert();
-        SaveSummary = "已放弃未保存的修改。";
+        Report("已放弃未保存的修改。");
         Raise(nameof(HasChanges));
     }
 
@@ -769,7 +800,13 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
     /// Puts a short message in the save bar without touching a draft. Used for outcomes that are
     /// not a save result, such as refusing to close while a request is in flight.
     /// </summary>
-    public void Report(string message) => SaveSummary = message;
+    public void Report(string message)
+    {
+        _saveSummaryIsDetail = false;
+        SaveConfirmed = false;
+        SaveSummary = message;
+        Raise(nameof(StatusNotice));
+    }
 
     /// <summary>
     /// Saves every configuration that changed and reports each result separately, in one user
@@ -806,6 +843,9 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
             return;
         }
 
+        _saveSummaryIsDetail = true;
+        SaveConfirmed = false;
+        Raise(nameof(StatusNotice));
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _hostWait = wait;
         _saveIncarnation = 0;
@@ -875,6 +915,8 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
                 ? "没有需要保存的修改。"
                 : string.Join("\n", new[] { Compose(reports), stopped }
                     .Where(line => line.Length > 0));
+            SaveConfirmed = reports.Count > 0 && !HasChanges && stopped.Length == 0;
+            Log(SaveSummary);
         }
         finally
         {

@@ -1,0 +1,125 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using Fusion.Settings.App.Controls;
+using Fusion.Settings.Presentation;
+using Fusion.Settings.Workspace;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Fusion.Settings.App.Views;
+
+public sealed class InputPage : SettingsPageBase
+{
+    private const string Entry = PresentationMap.PageInput;
+    internal const string FuzzyTag = "fuzzy";
+
+    protected override UIElement BuildContent()
+    {
+        var page = PageChrome.Create("输入", "打字时怎么工作", out var body);
+        var methodList = new StackPanel { Spacing = 8 };
+        var methods = Workspace.Methods;
+        bool rendering = false;
+        var full = Radio("pinyin");
+        var doublePin = Radio("shuangpin");
+        var fullRow = new SettingsRow { Header = "全拼", LeadingControl = full };
+        var doubleRow = new SettingsRow { Header = "双拼", LeadingControl = doublePin };
+        bool pendingScheme = false;
+
+        var profile = Placements(Entry, PresentationMap.InputMethods)
+            .FirstOrDefault(row => row.Key.Name == "ShuangpinProfile");
+        if (profile is not null && WorkspaceOption.Bind(Workspace, profile.Key) is { } scheme)
+            BoundOptionRow.Create(Workspace, profile, scheme, targetRow: doubleRow, renderPending: dirty =>
+            {
+                pendingScheme = dirty;
+                RenderDoubleAttention();
+            });
+
+        var rows = new List<FrameworkElement> { fullRow, doubleRow };
+        foreach (var row in Placements(Entry, PresentationMap.InputMethods).Where(row => row != profile))
+        {
+            if (Setting(row) is { } setting)
+                rows.Add(setting);
+        }
+
+        PageChrome.AddSection(body, PresentationMap.InputMethods, "选择打字方式。双拼后面直接选方案。",
+            rows);
+        AddGroup(body, Entry, PresentationMap.InputCandidates);
+        body.Children.Add(Link("模糊拼音", PresentationMap.FuzzyPageHelp, "设置…", FuzzyTag));
+        AddGroup(body, Entry, PresentationMap.InputState);
+        AddGroup(body, Entry, PresentationMap.InputPreedit);
+        AddAdvanced(body, Entry, Expandable("输入法列表与顺序", methodList));
+
+        void RenderDoubleAttention()
+        {
+            var pending = pendingScheme || methods is { HasChanges: true, Active: "shuangpin" };
+            doubleRow.SetAttention(pending ? "未保存" : string.Empty);
+        }
+
+        void RenderMethods()
+        {
+            rendering = true;
+            full.IsChecked = methods?.Active == "pinyin";
+            doublePin.IsChecked = methods?.Active == "shuangpin";
+            var dirty = methods?.HasChanges == true;
+            fullRow.SetAttention(dirty && full.IsChecked == true ? "未保存" : string.Empty);
+            RenderDoubleAttention();
+            rendering = false;
+
+            methodList.Children.Clear();
+            if (methods is null)
+            {
+                methodList.Children.Add(new SettingsRow { Header = "输入法列表暂不可用", Description = "连接输入法后台后重试。" });
+                return;
+            }
+
+            for (int index = 0; index < methods.Enabled.Count; index++)
+            {
+                int position = index;
+                string name = methods.Enabled[index];
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                actions.Children.Add(ActionButton("上移", index > 0, () => Workspace.MoveMethod(position, position - 1)));
+                actions.Children.Add(ActionButton("下移", index + 1 < methods.Enabled.Count, () => Workspace.MoveMethod(position, position + 1)));
+                actions.Children.Add(ActionButton("移除", methods.Enabled.Count > 1, () => Workspace.RemoveMethod(name)));
+                methodList.Children.Add(new SettingsRow { Header = MethodLabel(name), Secondary = index == 0 ? "当前" : string.Empty, Actions = actions });
+            }
+
+            foreach (string name in methods.Available.Where(name => !methods.IsEnabled(name)))
+                methodList.Children.Add(new SettingsRow { Header = MethodLabel(name), Actions = ActionButton("添加", true, () => Workspace.AddMethod(name)) });
+        }
+
+        Button ActionButton(string label, bool enabled, Func<bool> action)
+        {
+            var button = new Button { Content = label, IsEnabled = enabled };
+            button.Click += (_, _) =>
+            {
+                if (action())
+                    RenderMethods();
+            };
+            return button;
+        }
+
+        RadioButton Radio(string method)
+        {
+            var button = new RadioButton
+            {
+                GroupName = "input-method",
+                IsEnabled = methods?.IsAvailable(method) == true,
+                MinWidth = 0,
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, MethodLabel(method));
+            return button;
+        }
+
+        full.Checked += (_, _) => ChangeMethod("pinyin");
+        doublePin.Checked += (_, _) => ChangeMethod("shuangpin");
+        RenderMethods();
+        return page;
+
+        void ChangeMethod(string method)
+        {
+            if (!rendering && Workspace.SelectMethod(method))
+                RenderMethods();
+        }
+    }
+}

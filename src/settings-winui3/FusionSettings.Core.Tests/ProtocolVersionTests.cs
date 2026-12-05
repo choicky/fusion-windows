@@ -30,7 +30,7 @@ internal static class ProtocolVersionTests
     {
         Harness.Section("protocol: the C++ and C# versions are the same literal");
 
-        var header = FindHeader();
+        var header = FindSource("include", "fusion", "ipc_protocol.hpp");
         Harness.Check(header is not null,
             "include/fusion/ipc_protocol.hpp is reachable from the test binary");
         if (header is null)
@@ -58,12 +58,12 @@ internal static class ProtocolVersionTests
     /// <c>src/settings-winui3/FusionSettings.Core.Tests</c>, so the root is a few levels above
     /// the build output; nothing is assumed about how deep.
     /// </summary>
-    private static string? FindHeader()
+    internal static string? FindSource(params string[] relative)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         for (var level = 0; level < 12 && directory is not null; level++)
         {
-            var candidate = Path.Combine(directory.FullName, "include", "fusion", "ipc_protocol.hpp");
+            var candidate = Path.Combine(directory.FullName, Path.Combine(relative));
             if (File.Exists(candidate))
             {
                 return candidate;

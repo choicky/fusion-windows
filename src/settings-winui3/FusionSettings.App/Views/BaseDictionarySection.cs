@@ -1,17 +1,17 @@
+using System.Collections.Generic;
+using System.Linq;
 using Fusion.Settings.App.Controls;
-using Fusion.Settings.Workspace;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Fusion.Settings.App.Views;
 
 internal sealed class BaseDictionarySection : ContentControl
 {
-    public BaseDictionarySection(SettingsWorkspace workspace)
+    public BaseDictionarySection(string group, IEnumerable<SettingsRow> rows)
     {
-        HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
-        Content = DictionaryControls.Section("基础词库",
-            new SettingsRow { Header = "简体中文基础词库", Actions = new TextBlock { Text = "必需" } },
-            DictionaryControls.ConfigurationRow(workspace, "ExtBEnabled",
-                "收录不常用的生僻字（扩展 B 区及以后）。一般无需开启。"));
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        var required = new SettingsRow { Header = "简体中文基础词库", Actions = new TextBlock { Text = "必需" } };
+        Content = DictionaryControls.Section(group, rows.Prepend(required).Cast<FrameworkElement>().ToArray());
     }
 }

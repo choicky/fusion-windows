@@ -56,6 +56,26 @@ public sealed partial class SettingsRow : UserControl
         AttentionText.Visibility = Shown(label.Length != 0);
     }
 
+    public string Caution
+    {
+        get => CautionText.Text;
+        set
+        {
+            CautionText.Text = value;
+            CautionText.Visibility = Shown(value.Length != 0);
+        }
+    }
+
+    public FrameworkElement? LeadingControl
+    {
+        get => IconHost.Content as FrameworkElement;
+        set
+        {
+            IconHost.Content = value;
+            IconHost.Visibility = Shown(value is not null);
+        }
+    }
+
     public IconElement? LeadingIcon
     {
         get => IconHost.Content as IconElement;
@@ -88,6 +108,10 @@ public sealed partial class SettingsRow : UserControl
         AutomationProperties.SetName(ExpanderHost, label);
         ExpanderHost.Content = content;
         ExpanderHost.Visibility = Shown(content is not null);
+        HeaderGrid.Visibility = Shown(content is null || Header.Length > 0 ||
+            Description.Length > 0 || Actions is not null);
+        if (Header.Length == 0 && content is not null)
+            AutomationProperties.SetName(this, label);
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new RowPeer(this);
