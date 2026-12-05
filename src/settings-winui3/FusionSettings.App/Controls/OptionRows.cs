@@ -615,7 +615,7 @@ public sealed class SingleKeyPicker : UserControl
 internal static class PresentationMapBridge
 {
     public static string ExternalReason(string optionName) =>
-        Services.PresentationMap.ExternalToolReason.TryGetValue(optionName, out var reason)
+        Fusion.Settings.Presentation.PresentationMap.ExternalToolReason.TryGetValue(optionName, out var reason)
             ? reason
             : "该工具尚未在 Windows 上提供。";
 }
