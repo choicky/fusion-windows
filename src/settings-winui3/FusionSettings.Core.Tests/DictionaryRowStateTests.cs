@@ -28,15 +28,20 @@ internal static class DictionaryRowStateTests
         Check(DictionaryState.Paused, DictionaryActions.Resume | DictionaryActions.Cancel,
             disabled, DictionaryTransfer.Paused);
         Check(DictionaryState.Paused, DictionaryActions.Cancel, transfer: DictionaryTransfer.Paused, connected: false);
-        Check(DictionaryState.InstalledDisabled, installedActions, disabled);
-        Check(DictionaryState.Enabled, installedActions, enabled);
+        Check(DictionaryState.InstalledDisabled, installedActions | DictionaryActions.CheckUpdate, disabled);
+        Check(DictionaryState.Enabled, installedActions | DictionaryActions.CheckUpdate, enabled);
         Check(DictionaryState.Enabled, DictionaryActions.None, enabled, connected: false);
         Check(DictionaryState.UpdateAvailable, installedActions | DictionaryActions.Update, enabled with { Size = 9 });
         Check(DictionaryState.UpdateAvailable, installedActions | DictionaryActions.Update, enabled, hash: "old-hash");
-        Check(DictionaryState.Enabled, installedActions, enabled, hash: entry.ArtifactHash);
+        Check(DictionaryState.Enabled, installedActions | DictionaryActions.CheckUpdate, enabled, hash: entry.ArtifactHash);
 
         var another = Entry("b", DictionaryCategory.General);
         var proper = Entry("z", DictionaryCategory.ProperNoun);
+        var groups = DictionaryRowState.Group([proper, another, entry]);
+        Harness.CheckEqual("b,a", string.Join(',', System.Linq.Enumerable.Select(groups.General, item => item.Id)),
+            "general grouping follows the catalog order and category, independent of id");
+        Harness.CheckEqual("z", System.Linq.Enumerable.Single(groups.ProperNoun).Id,
+            "proper noun grouping follows the category");
         var second = enabled with { Name = "b" };
         var wiki = enabled with { Name = "z" };
         Harness.CheckEqual(0, DictionaryRowState.EnabledGeneralWarning([entry, another, proper], [enabled, wiki]).Count,

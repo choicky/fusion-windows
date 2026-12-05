@@ -1,3 +1,4 @@
+using Fusion.Settings.App.Controls;
 using Fusion.Settings.App.Services;
 using Fusion.Settings.Model;
 using Microsoft.UI.Xaml.Controls;
@@ -8,15 +9,13 @@ internal sealed class UserDictionaryRow : ContentControl
 {
     public UserDictionaryRow(DictionaryPageSession session, DictionaryEntry entry)
     {
-        var row = new StackPanel { Spacing = 4 };
-        row.Children.Add(PageChrome.Note($"{entry.Name} · {entry.SizeLabel}"));
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var toggle = DictionaryControls.Toggle(session, entry, entry.Name);
         toggle.IsEnabled = !session.Busy;
         actions.Children.Add(toggle);
-        actions.Children.Add(DictionaryControls.Button("删除", entry.Name + " 删除",
-            () => DictionaryControls.DeleteAsync(session, XamlRoot, entry, entry.Name), !session.Busy));
-        row.Children.Add(actions);
-        Content = row;
+        actions.Children.Add(DictionaryControls.Overflow(entry.Name, DictionaryControls.MenuItem("删除…",
+            () => DictionaryControls.DeleteAsync(session, XamlRoot, entry, entry.Name), !session.Busy)));
+        HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
+        Content = new SettingsRow { Header = entry.Name, Secondary = entry.SizeLabel, Actions = actions };
     }
 }

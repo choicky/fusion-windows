@@ -1,4 +1,3 @@
-using System.Linq;
 using System.Threading.Tasks;
 using Fusion.Settings.App.Services;
 using Microsoft.UI.Xaml;
@@ -18,14 +17,17 @@ public sealed class DictionariesPage : SettingsPageBase
     {
         session ??= new DictionaryPageSession(Workspace.Endpoint);
         var page = PageChrome.Create("词库管理", "管理拼音与双拼共用的词库。", out var body);
-        var options = PinyinRows(Workspace, PresentationMap.PageDictionaries).ToArray();
+        page.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        if (page.Content is Microsoft.UI.Xaml.Controls.StackPanel column)
+        {
+            column.HorizontalAlignment = HorizontalAlignment.Stretch;
+            column.MaxWidth = 1100;
+        }
         body.Children.Add(session.CreateResultBar());
-        body.Children.Add(new BaseDictionarySection(options.Where(row => row.Section == "基础词库")
-            .Select(row => row.Row)));
+        body.Children.Add(new BaseDictionarySection(Workspace));
         body.Children.Add(new CatalogDictionarySection(session));
         body.Children.Add(new UserDictionarySection(session));
-        body.Children.Add(new EnglishDictionarySection(options.Where(row => row.Section == "中英混合输入")
-            .Select(row => row.Row)));
+        body.Children.Add(new EnglishDictionarySection(Workspace));
         page.Loaded += async (_, _) => await session.RefreshAsync();
         return page;
     }
