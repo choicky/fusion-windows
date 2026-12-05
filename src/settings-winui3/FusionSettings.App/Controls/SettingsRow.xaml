@@ -7,7 +7,7 @@
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
             CornerRadius="{ThemeResource ControlCornerRadius}" Padding="16,10">
         <StackPanel Spacing="8">
-            <Grid MinHeight="46" ColumnSpacing="12">
+            <Grid x:Name="HeaderGrid" MinHeight="46" ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>

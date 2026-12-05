@@ -129,6 +129,13 @@ public sealed class AppearancePage : SettingsPageBase
         AddMark($"默认 {defaultSize}", 1, HorizontalAlignment.Center);
         AddMark($"最大 {maximum}", 2, HorizontalAlignment.Right);
 
+        var markers = new Grid { Margin = new Thickness(7, 0, 7, 0) };
+        markers.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(defaultSize - minimum, GridUnitType.Star) });
+        markers.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(maximum - defaultSize, GridUnitType.Star) });
+        AddMarker(0, HorizontalAlignment.Left, "TextFillColorSecondaryBrush");
+        AddMarker(1, HorizontalAlignment.Left, "AccentFillColorDefaultBrush");
+        AddMarker(1, HorizontalAlignment.Right, "TextFillColorSecondaryBrush");
+
         var currentLabel = new TextBlock();
         void UpdateLabel() => currentLabel.Text = $"{slider.Value:0} 磅";
         UpdateLabel();
@@ -142,8 +149,21 @@ public sealed class AppearancePage : SettingsPageBase
         var panel = new StackPanel { Spacing = 2 };
         panel.Children.Add(currentLabel);
         panel.Children.Add(slider);
+        panel.Children.Add(markers);
         panel.Children.Add(ticks);
         return panel;
+
+        void AddMarker(int column, HorizontalAlignment alignment, string brush)
+        {
+            var marker = new Border
+            {
+                Height = 5, Width = 2,
+                HorizontalAlignment = alignment,
+                Background = (Brush)Application.Current.Resources[brush],
+            };
+            Grid.SetColumn(marker, column);
+            markers.Children.Add(marker);
+        }
 
         void AddMark(string label, int column, HorizontalAlignment alignment)
         {

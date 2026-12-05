@@ -38,8 +38,8 @@ public static partial class PresentationMap
 
     private static SecondaryOptionPlacement[] KeySecondaryPlacements() =>
     [
-        new(new(OptionDomain.Pinyin, "FilterByStroke"), new(PageKeys, KeysFunctions, 10, "也可在“辅助筛选”中设置。")),
-        new(new(OptionDomain.Pinyin, "QuickPhraseKey"), new(PageKeys, KeysFunctions, 20, "也可在“短语与符号”中设置。")),
+        new(new(OptionDomain.Pinyin, "FilterByStroke"), new(PageKeys, KeysFunctions, 10, "辅助筛选触发键。也可在“辅助筛选”中设置。")),
+        new(new(OptionDomain.Pinyin, "QuickPhraseKey"), new(PageKeys, KeysFunctions, 20, "快捷短语触发键。也可在“短语与符号”中设置。")),
         new(new(OptionDomain.Pinyin, "ForgetWord"), new(PageKeys, KeysFunctions, 30, "也可在“词库 → 自学习”中设置。")),
         new(new(OptionDomain.Pinyin, "PrevPage"), new(PageKeys, KeysCustom, 10, "也可在上方勾选常用组合。")),
         new(new(OptionDomain.Pinyin, "NextPage"), new(PageKeys, KeysCustom, 20, "也可在上方勾选常用组合。")),

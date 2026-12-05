@@ -15,7 +15,7 @@ public sealed class ShortcutsPage : SettingsPageBase
         body.Children.Add(new SettingsRow
         {
             Header = "当前限制",
-            Description = "带 Ctrl/Alt/Win 的组合与单按修饰键暂不支持。",
+            Description = "带 Ctrl/Alt/Win 的组合与部分单按修饰键暂不支持。",
         });
         ShortcutPresetsSection.AddTo(body, Workspace);
         AddGroup(body, Entry, PresentationMap.KeysFunctions);

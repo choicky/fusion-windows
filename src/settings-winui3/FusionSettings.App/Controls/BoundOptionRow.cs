@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Linq;
 using Fusion.Settings.Model;
 using Fusion.Settings.Presentation;
 using Fusion.Settings.Workspace;
@@ -24,6 +25,28 @@ internal static class BoundOptionRow
             ? WorkspaceOption.Bind(workspace, rule.Controller)
             : null;
 
+        Func<KeyChord, string?>? overlap = null;
+        if (item.Key.Domain == OptionDomain.Pinyin && option.IsKeyList)
+        {
+            var peers = WorkspaceOption.Keys(workspace)
+                .Where(key => key.Domain == item.Key.Domain && key != item.Key)
+                .Select(key => (Key: key, Binding: WorkspaceOption.Bind(workspace, key)))
+                .Where(candidate => candidate.Binding?.Description.IsKeyList == true)
+                .ToArray();
+            overlap = chord =>
+            {
+                foreach (var peer in peers)
+                {
+                    if (KeyBindingList.FromValue(peer.Binding!.Value).Contains(chord))
+                    {
+                        var peerName = PresentationMap.Find(peer.Key)?.Primary.Label ?? peer.Binding.Description.Description;
+                        return $"与「{peerName}」使用了同一个按键。";
+                    }
+                }
+                return null;
+            };
+        }
+
         SettingsValue? displayed = null;
         void Render()
         {
@@ -32,7 +55,7 @@ internal static class BoundOptionRow
             {
                 displayed = value;
                 var control = createEditor is null
-                    ? OptionRows.CreateControl(option, value, Apply, null, placement.EnumLabels)
+                    ? OptionRows.CreateControl(option, value, Apply, overlap, placement.EnumLabels)
                     : createEditor(value, Apply);
                 AutomationProperties.SetName(control, row.Header);
                 editor.Content = control;

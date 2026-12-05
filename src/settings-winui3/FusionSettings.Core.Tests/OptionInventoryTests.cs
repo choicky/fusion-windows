@@ -92,9 +92,19 @@ internal static class OptionInventoryTests
         var keys = File.ReadAllLines(file).Select(line => line.Split('\t'))
             .Select(fields => new PresentedOptionKey(Enum.Parse<OptionDomain>(fields[0]), fields[1])).ToArray();
         Harness.Check(keys.Length > 0 && keys.Length == keys.Distinct().Count(), "inventory has distinct option keys");
+        var pageNames = new[]
+        {
+            PresentationMap.PageInput, PresentationMap.PageAppearance, PresentationMap.PageMixed,
+            PresentationMap.PageAuxiliary, PresentationMap.PageDictionaries, PresentationMap.PagePhrases,
+            PresentationMap.PageKeys, PresentationMap.PageAbout,
+        };
+        var rendered = pageNames.SelectMany(page => PresentationMap.RowsFor(page, keys)).ToLookup(row => row.Key);
         foreach (var keyFromHost in keys)
         {
+            var unsupportedOption = PresentationMap.Unsupported.Any(item => item.Key == keyFromHost);
             Harness.Check(PresentationMap.Covers(keyFromHost), $"packaged Host option is reachable: {keyFromHost}");
+            Harness.CheckEqual(unsupportedOption ? 0 : 1, rendered[keyFromHost].Count(row => !row.IsSecondary),
+                $"packaged Host option has one reachable primary or is unsupported: {keyFromHost}");
         }
 
         var future = new PresentedOptionKey(OptionDomain.Global, "Behavior/Future");
