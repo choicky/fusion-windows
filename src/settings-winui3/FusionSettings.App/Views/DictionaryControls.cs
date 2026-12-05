@@ -31,8 +31,8 @@ internal static class DictionaryControls
         var toggle = Name(new ToggleSwitch
         {
             IsOn = entry.Enabled,
-            OnContent = "已启用",
-            OffContent = "已停用",
+            OnContent = "开",
+            OffContent = "关",
         }, label + " 启用");
         toggle.Toggled += async (_, _) =>
         {
@@ -48,9 +48,10 @@ internal static class DictionaryControls
 
     // The section can recreate the clicked row as soon as RunAsync marks it busy.
     public static Task DeleteAsync(DictionaryPageSession session, XamlRoot? root, DictionaryEntry entry,
-        string label) => session.RunAsync(async () =>
+        string label, string description) => session.RunAsync(async () =>
     {
-        if (!await ConfirmAsync(root, $"删除词库「{label}」？", "删除", "取消"))
+        var body = new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap };
+        if (!await ConfirmAsync(root, $"删除词库「{label}」？", "删除", "取消", body))
             return;
         session.Apply(await session.Client.DeleteDictionaryAsync(entry.Name, default), $"已删除 {label}。");
     });
@@ -92,9 +93,7 @@ internal static class DictionaryControls
             toggle.IsOn = string.Equals(draft?.Effective(key).Scalar, "True", StringComparison.OrdinalIgnoreCase);
             syncing = false;
             bool pending = draft?.PendingPaths.Contains(key, StringComparer.Ordinal) == true;
-            row.Secondary = pending
-                ? string.Join(" · ", new[] { secondary, "未保存", "点“保存”后生效" }.Where(part => part.Length != 0))
-                : secondary;
+            row.SetAttention(pending ? "未保存" : string.Empty, " · 点“保存”后生效");
             AutomationProperties.SetHelpText(toggle, pending ? "未保存。点“保存”后生效" : description);
         }
 

@@ -56,6 +56,6 @@ internal static class DictionaryRowStateTests
     {
         var url = new Uri("https://example.com");
         return new(id, id, 10, 1, "License", url, id + ".dict", "hash", id + ".LICENSE", "hash",
-            id + ".NOTICE", "hash", id, id, category, url, "revision", "attribution", "limitations");
+            id + ".NOTICE", "hash", id, id, category, url, "revision", "attribution", "limitations", "modification");
     }
 }

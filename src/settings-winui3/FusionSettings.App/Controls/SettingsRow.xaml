@@ -20,6 +20,9 @@
                                TextWrapping="Wrap" Visibility="Collapsed"/>
                     <TextBlock x:Name="SecondaryText" Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed"/>
+                    <TextBlock x:Name="AttentionText" Style="{StaticResource CaptionTextBlockStyle}"
+                               TextWrapping="Wrap" Visibility="Collapsed"><Run x:Name="AttentionLabel" FontWeight="SemiBold"
+                               Foreground="{ThemeResource SystemFillColorCautionBrush}"/><Run x:Name="AttentionDetail"/></TextBlock>
                 </StackPanel>
                 <ContentPresenter x:Name="ActionHost" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>

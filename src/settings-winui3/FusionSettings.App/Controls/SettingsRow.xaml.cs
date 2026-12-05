@@ -48,6 +48,14 @@ public sealed partial class SettingsRow : UserControl
         }
     }
 
+    /// <summary>Shows a theme-aware attention label and optional explanatory text.</summary>
+    public void SetAttention(string label, string detail = "")
+    {
+        AttentionLabel.Text = label;
+        AttentionDetail.Text = detail;
+        AttentionText.Visibility = Shown(label.Length != 0);
+    }
+
     public IconElement? LeadingIcon
     {
         get => IconHost.Content as IconElement;

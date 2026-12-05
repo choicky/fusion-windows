@@ -256,7 +256,7 @@ dotnet run --project src/settings-winui3/FusionSettings.Core.Tests
 
 ## Settings row control
 
-`SettingsRow` renders a full-width WinUI card using system theme brushes and corner radius. Set `Header`, optional `Description` and `Secondary`, optional decorative `LeadingIcon`, and `Actions` for the right side. `Details` renders full-width content below the row. `SetExpandableContent(label, content)` adds an optional native expander below both areas.
+`SettingsRow` renders a full-width WinUI card using system theme brushes and corner radius. Set `Header`, optional `Description` and `Secondary`, optional decorative `LeadingIcon`, and `Actions` for the right side. `SetAttention(label, detail)` adds a theme-aware attention label and explanatory text. `Details` renders full-width content below the row. `SetExpandableContent(label, content)` adds an optional native expander below both areas.
 
 The row exposes its header as the automation name and its description as help text. Each action supplies its own accessible name. Tab visits actions, details, and the expander in visual order. Space or Enter on the expander header switches between expanded and collapsed. The row follows light, dark, and high-contrast theme resources.
 

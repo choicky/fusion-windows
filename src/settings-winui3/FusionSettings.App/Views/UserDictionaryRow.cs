@@ -14,7 +14,8 @@ internal sealed class UserDictionaryRow : ContentControl
         toggle.IsEnabled = !session.Busy;
         actions.Children.Add(toggle);
         actions.Children.Add(DictionaryControls.Overflow(entry.Name, DictionaryControls.MenuItem("删除…",
-            () => DictionaryControls.DeleteAsync(session, XamlRoot, entry, entry.Name), !session.Busy)));
+            () => DictionaryControls.DeleteAsync(session, XamlRoot, entry, entry.Name,
+                "删除后无法恢复，需要重新导入。"), !session.Busy)));
         HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
         Content = new SettingsRow { Header = entry.Name, Secondary = entry.SizeLabel, Actions = actions };
     }

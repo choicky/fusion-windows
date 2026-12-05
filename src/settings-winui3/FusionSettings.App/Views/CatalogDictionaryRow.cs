@@ -79,7 +79,8 @@ internal sealed class CatalogDictionaryRow : ContentControl
             menu.Add(DictionaryControls.MenuItem("检查更新", CheckUpdateAsync));
         if (installed is not null && state.Allows(DictionaryActions.Delete))
             menu.Add(DictionaryControls.MenuItem("删除…",
-                () => DictionaryControls.DeleteAsync(session, XamlRoot, installed, label)));
+                () => DictionaryControls.DeleteAsync(session, XamlRoot, installed, label,
+                    "删除后如需使用，需要重新下载。")));
         var overflow = DictionaryControls.Overflow(label, menu.ToArray());
         overflow.IsEnabled = !session.Busy && session.Downloader != null;
         actions.Children.Add(overflow);
@@ -115,25 +116,51 @@ internal sealed class CatalogDictionaryRow : ContentControl
             ReportDownload(verified.Error);
             return false;
         }
-        var details = new StackPanel { Spacing = 8 };
-        details.Children.Add(DictionaryControls.Name(new HyperlinkButton
-            { Content = entry.License, NavigateUri = entry.LicenseUrl }, label + " 许可证"));
-        details.Children.Add(DictionaryControls.Name(new HyperlinkButton
-            { Content = entry.SourceRepository.AbsoluteUri, NavigateUri = entry.SourceRepository }, label + " 来源仓库"));
-        details.Children.Add(PageChrome.Note(entry.SourceRevision));
-        details.Children.Add(PageChrome.Note(entry.Attribution));
-        details.Children.Add(PageChrome.Note(entry.Limitations));
-        details.Children.Add(PageChrome.Note(verified.Notice ?? string.Empty));
-        var fullLicense = DictionaryControls.Name(new Expander
-        {
-            Header = "许可证全文",
-            Content = PageChrome.Note(verified.License ?? string.Empty),
-        }, label + " 许可证全文");
-        details.Children.Add(fullLicense);
+        var details = new StackPanel { Spacing = 10 };
+        details.Children.Add(TermsRow("许可证", TermsLink(entry.License, entry.LicenseUrl)));
+        details.Children.Add(TermsRow("项目主页", TermsLink(entry.SourceRepository.AbsoluteUri, entry.SourceRepository)));
+        details.Children.Add(TermsRow("来源版本", TermsText(entry.SourceRevision)));
+        details.Children.Add(TermsRow("署名", TermsText(entry.Attribution)));
+        details.Children.Add(TermsRow("改动说明", TermsText(entry.ModificationStatement)));
+        details.Children.Add(TermsRow("使用限制", TermsText(entry.Limitations)));
+        details.Children.Add(TermsExpander("声明全文", verified.Notice));
+        details.Children.Add(TermsExpander("许可证全文", verified.License));
         var scroll = new ScrollViewer { Content = details, MaxHeight = 420 };
         return await DictionaryControls.ConfirmAsync(XamlRoot, label + " · 许可证与来源",
             confirm ? "接受并下载" : string.Empty, confirm ? "取消" : "关闭", scroll);
     }
+
+    private static Grid TermsRow(string title, FrameworkElement value)
+    {
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        var heading = DictionaryControls.Heading(title);
+        heading.VerticalAlignment = VerticalAlignment.Top;
+        row.Children.Add(heading);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLabeledBy(value, heading);
+        Grid.SetColumn(value, 1);
+        row.Children.Add(value);
+        return row;
+    }
+
+    private static TextBlock TermsText(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+
+    private static HyperlinkButton TermsLink(string text, Uri url) => new()
+    {
+        Content = TermsText(text),
+        NavigateUri = url,
+        Padding = new Thickness(0),
+        HorizontalContentAlignment = HorizontalAlignment.Left,
+    };
+
+    private static Expander TermsExpander(string title, string? text) => new()
+    {
+        Header = title,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        Content = TermsText(text ?? string.Empty),
+    };
 
     private Task CancelAsync()
     {
