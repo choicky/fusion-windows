@@ -13,7 +13,9 @@ public sealed class PhrasesPage : SettingsPageBase
     {
         var page = PageChrome.Create("短语与符号", "自己定义的内容", out var body);
         AddGroup(body, Entry, PresentationMap.PhraseQuick);
-        AddGroup(body, Entry, PresentationMap.PhraseCustom);
+        var custom = Placements(Entry, PresentationMap.PhraseCustom)
+            .Select(mapped => Setting(mapped, CustomPhrasesPage.PageTag)).OfType<SettingsRow>();
+        PageChrome.AddSection(body, PresentationMap.PhraseCustom, null, custom);
 
         var punctuation = Placements(Entry, PresentationMap.PhrasePunctuation)
             .Select(mapped => Setting(mapped, "punctuation")).OfType<SettingsRow>();

@@ -123,7 +123,7 @@ public sealed partial class MainWindow : Window
     {
         if (_currentTag == InputPage.FuzzyTag)
             Navigate("input");
-        else if (_currentTag == "punctuation")
+        else if (_currentTag is "punctuation" or CustomPhrasesPage.PageTag)
             Navigate("phrases");
     }
 
@@ -155,7 +155,7 @@ public sealed partial class MainWindow : Window
         }
 
         _currentTag = tag;
-        bool secondLevel = tag is InputPage.FuzzyTag or "punctuation";
+        bool secondLevel = tag is InputPage.FuzzyTag or "punctuation" or CustomPhrasesPage.PageTag;
         Navigation.IsBackEnabled = secondLevel;
         Navigation.IsBackButtonVisible = secondLevel ? NavigationViewBackButtonVisible.Visible :
             NavigationViewBackButtonVisible.Collapsed;
@@ -180,6 +180,7 @@ public sealed partial class MainWindow : Window
                 InputPage.FuzzyTag => new FuzzyPage(),
                 "dictionaries" => new DictionariesPage(),
                 "punctuation" => new PunctuationPage(),
+                CustomPhrasesPage.PageTag => new CustomPhrasesPage(),
                 "about" => new AboutPage(),
                 _ => (SettingsPageBase)new InputPage(),
             };
@@ -257,7 +258,24 @@ public sealed partial class MainWindow : Window
         // what the user typed rather than the previous value.
         CommitPendingInput();
 
-        await _workspace.SaveAsync().ConfigureAwait(true);
+        bool confirmRewrite = _workspace.CustomPhrases is { HasChanges: true, Noncanonical: true,
+                                                                  RequiresReload: false };
+        if (confirmRewrite)
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = PageHost.XamlRoot,
+                Title = PresentationMap.CustomPhraseConfirmRewrite,
+                Content = PageChrome.Note(PresentationMap.CustomPhraseRewriteWarning),
+                PrimaryButtonText = PresentationMap.CustomPhraseSaveRewrite,
+                CloseButtonText = PresentationMap.CustomPhraseCancel,
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+                return;
+        }
+
+        await _workspace.SaveWithCustomPhraseConfirmationAsync(confirmRewrite).ConfigureAwait(true);
         UpdateStatus();
         RefreshCurrentPage();
     }
