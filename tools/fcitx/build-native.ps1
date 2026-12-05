@@ -162,6 +162,10 @@ foreach($taskAddon in @('pinyin','pinyinhelper','punctuation')) {Copy-Item (Join
 # checked map save. Its declaration is staged next to the Fcitx5/Core headers so the Host
 # compiles against the exact signature of the .lib it links, instead of repeating it.
 Copy-Item (Join-Path $taskChinese 'modules\punctuation\punctuation_public.h') (Join-Path $taskPrefix 'include\Fcitx5\Punctuation') -Force
+# Stage the public CustomPhraseDict declaration from the same pin as pinyin.lib.
+$taskPinyinHeaders=Join-Path $taskPrefix 'include\Fcitx5\Pinyin'
+New-Item -ItemType Directory -Force $taskPinyinHeaders | Out-Null
+Copy-Item (Join-Path $taskChinese 'im\pinyin\customphrase.h') $taskPinyinHeaders -Force
 Copy-Item (Join-Path $taskChineseBuild 'chinese\im\pinyin\pinyin-addon.conf') (Join-Path $taskData 'addon\pinyin.conf') -Force
 Copy-Item (Join-Path $taskChineseBuild 'chinese\im\pinyin\pinyin.conf') (Join-Path $taskData 'inputmethod\pinyin.conf') -Force
 # Shuangpin is a second input method of the same pinyin addon (upstream installs both
