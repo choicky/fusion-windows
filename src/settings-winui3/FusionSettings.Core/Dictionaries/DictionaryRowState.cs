@@ -13,7 +13,7 @@ public enum DictionaryState
 [Flags]
 public enum DictionaryActions
 {
-    None = 0, Download = 1, Pause = 2, Resume = 4, Cancel = 8, Toggle = 16, Delete = 32, Update = 64,
+    None = 0, Download = 1, Pause = 2, Resume = 4, Cancel = 8, Toggle = 16, Delete = 32, Update = 64, CheckUpdate = 128,
 }
 
 public enum DictionaryTransfer { Idle, Active, Paused }
@@ -44,8 +44,15 @@ public readonly record struct DictionaryRowState(DictionaryState State, Dictiona
         var actions = connected ? DictionaryActions.Toggle | DictionaryActions.Delete : DictionaryActions.None;
         return hasUpdate
             ? new(DictionaryState.UpdateAvailable, actions | (connected ? DictionaryActions.Update : DictionaryActions.None))
-            : new(installed.Enabled ? DictionaryState.Enabled : DictionaryState.InstalledDisabled, actions);
+            : new(installed.Enabled ? DictionaryState.Enabled : DictionaryState.InstalledDisabled,
+                actions | (connected ? DictionaryActions.CheckUpdate : DictionaryActions.None));
     }
+
+    /// <summary>Returns the two category groups in catalog display order.</summary>
+    public static (IReadOnlyList<DictionaryCatalogEntry> General, IReadOnlyList<DictionaryCatalogEntry> ProperNoun)
+        Group(IReadOnlyList<DictionaryCatalogEntry> entries) =>
+        (entries.Where(entry => entry.Category == DictionaryCategory.General).ToArray(),
+         entries.Where(entry => entry.Category == DictionaryCategory.ProperNoun).ToArray());
 
     /// <summary>Returns the names for the warning only when at least two general dictionaries are enabled.</summary>
     public static IReadOnlyList<string> EnabledGeneralWarning(IReadOnlyList<DictionaryCatalogEntry> entries,

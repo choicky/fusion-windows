@@ -1,8 +1,7 @@
 using System;
-using System.Collections.Generic;
+using Fusion.Settings.Workspace;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using Fusion.Settings.App.Services;
 using Fusion.Settings.Dictionaries;
 using Microsoft.UI.Xaml;
@@ -12,7 +11,7 @@ namespace Fusion.Settings.App.Views;
 
 internal sealed class EnglishDictionarySection : ContentControl
 {
-    public EnglishDictionarySection(IEnumerable<FrameworkElement> options)
+    public EnglishDictionarySection(SettingsWorkspace workspace)
     {
         string detail;
         try
@@ -25,9 +24,8 @@ internal sealed class EnglishDictionarySection : ContentControl
             detail = "内置 · 无法读取词条数";
         }
 
-        const string label = "英文词汇 / Fusion 英文基础词库";
-        var option = options.SingleOrDefault() ?? DictionaryControls.Name(new ToggleSwitch
-            { Header = label, IsEnabled = false }, label);
-        Content = DictionaryControls.Section("中英混合输入", option, PageChrome.Note(detail));
+        HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
+        Content = DictionaryControls.Section("中英混合输入", DictionaryControls.ConfigurationRow(
+            workspace, "SpellEnabled", "打开后，英文单词会出现在候选中，也能和拼音组成中英混合的词，例如“我想买iPhone”。", detail));
     }
 }

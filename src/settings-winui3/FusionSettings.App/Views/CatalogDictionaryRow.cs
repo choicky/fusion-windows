@@ -2,6 +2,8 @@ using System;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Collections.Generic;
+using Fusion.Settings.App.Controls;
 using Fusion.Settings.App.Services;
 using Fusion.Settings.Dictionaries;
 using Microsoft.UI.Xaml;
@@ -14,10 +16,11 @@ internal sealed class CatalogDictionaryRow : ContentControl
     private readonly DictionaryPageSession session;
     private readonly DictionaryCatalogEntry entry;
     private readonly string label;
-    private readonly TextBlock status = PageChrome.Note(string.Empty);
+    private readonly SettingsRow row;
+    private readonly TextBlock progressText = PageChrome.Note(string.Empty);
+    private readonly StackPanel transferDetails = new() { Spacing = 4 };
     private readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     private readonly ProgressBar progress;
-    private readonly TextBlock notice = PageChrome.Note(string.Empty);
     private CancellationTokenSource? cancel;
     private CancellationTokenSource? pause;
     private DictionaryTermsResult? terms;
@@ -28,40 +31,11 @@ internal sealed class CatalogDictionaryRow : ContentControl
         this.entry = entry;
         label = $"{entry.ChineseName} / {entry.CanonicalName}";
         progress = DictionaryControls.Name(new ProgressBar { Maximum = entry.Size }, label + " 下载进度");
-        var details = new StackPanel { Spacing = 6 };
-        details.Children.Add(DictionaryControls.Name(new HyperlinkButton
-            { Content = entry.License, NavigateUri = entry.LicenseUrl }, label + " 许可证 " + entry.License));
-        details.Children.Add(DictionaryControls.Name(new HyperlinkButton
-            { Content = entry.SourceRepository.AbsoluteUri, NavigateUri = entry.SourceRepository }, label + " 来源仓库"));
-        details.Children.Add(PageChrome.Note(entry.SourceRevision));
-        details.Children.Add(PageChrome.Note(entry.Attribution));
-        details.Children.Add(PageChrome.Note(entry.Limitations));
-        details.Children.Add(notice);
-        var disclosure = DictionaryControls.Name(new Expander
-        {
-            Header = "许可证与来源",
-            Content = details,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        }, label + " 许可证与来源");
-        disclosure.Expanding += async (_, _) =>
-        {
-            notice.Text = "正在验证声明…";
-            var verified = await ReadTermsAsync();
-            notice.Text = verified.Notice ?? "无法验证声明。";
-        };
-
-        var content = new StackPanel { Spacing = 6 };
-        content.Children.Add(new TextBlock
-        {
-            Text = label,
-            TextWrapping = TextWrapping.Wrap,
-            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-        });
-        content.Children.Add(status);
-        content.Children.Add(actions);
-        content.Children.Add(progress);
-        content.Children.Add(disclosure);
-        Content = content;
+        transferDetails.Children.Add(progressText);
+        transferDetails.Children.Add(progress);
+        row = new SettingsRow { Header = label, Actions = actions };
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        Content = row;
         Unloaded += (_, _) => pause?.Cancel();
     }
 
@@ -75,15 +49,13 @@ internal sealed class CatalogDictionaryRow : ContentControl
             transfer, session.Installed != null && !session.Busy);
         var description = state.State switch
         {
-            DictionaryState.Downloading => "下载中",
-            DictionaryState.Paused => "已暂停",
-            DictionaryState.InstalledDisabled => "已安装·已停用",
-            DictionaryState.Enabled => "已启用",
-            DictionaryState.UpdateAvailable => "有更新",
-            _ => "未安装",
+            DictionaryState.NotInstalled => " · 未安装",
+            DictionaryState.Paused => " · 已暂停",
+            DictionaryState.UpdateAvailable => " · 有更新",
+            _ => string.Empty,
         };
-        status.Text = string.Create(CultureInfo.CurrentCulture,
-            $"{entry.Size / 1_000_000.0:N1} MB · {entry.EntryCount:N0} 条 · {description}");
+        row.Secondary = string.Create(CultureInfo.CurrentCulture,
+            $"{entry.Size / 1_000_000.0:N1} MB · {entry.EntryCount:N0} 条{description}");
         actions.Children.Clear();
         void Add(DictionaryActions action, string text, Func<Task> run, bool available = true)
         {
@@ -97,13 +69,98 @@ internal sealed class CatalogDictionaryRow : ContentControl
         Add(DictionaryActions.Cancel, "取消", CancelAsync, !session.Busy || cancel != null);
         if (installed is not null && state.Allows(DictionaryActions.Toggle))
             actions.Children.Add(DictionaryControls.Toggle(session, installed, label));
+        var menu = new List<MenuFlyoutItem>
+        {
+            DictionaryControls.MenuItem("许可证与来源…", ShowLicenseAsync, session.Downloader != null && !session.Busy),
+        };
+        if (state.Allows(DictionaryActions.Update))
+            menu.Add(DictionaryControls.MenuItem("更新", () => DownloadAsync(update: true), session.Downloader != null));
+        if (state.Allows(DictionaryActions.CheckUpdate))
+            menu.Add(DictionaryControls.MenuItem("检查更新", CheckUpdateAsync));
         if (installed is not null && state.Allows(DictionaryActions.Delete))
-            Add(DictionaryActions.Delete, "删除", () => DictionaryControls.DeleteAsync(session, XamlRoot, installed, label));
-        Add(DictionaryActions.Update, "更新", () => DownloadAsync(update: true), session.Downloader != null);
-        progress.Visibility = transfer == DictionaryTransfer.Idle ? Visibility.Collapsed : Visibility.Visible;
+            menu.Add(DictionaryControls.MenuItem("删除…",
+                () => DictionaryControls.DeleteAsync(session, XamlRoot, installed, label,
+                    "删除后如需使用，需要重新下载。")));
+        var overflow = DictionaryControls.Overflow(label, menu.ToArray());
+        overflow.IsEnabled = !session.Busy && session.Downloader != null;
+        actions.Children.Add(overflow);
+        row.Details = transfer == DictionaryTransfer.Idle ? null : transferDetails;
         if (pause == null)
-            progress.Value = saved;
+            SetProgress(saved);
     }
+
+    private void SetProgress(long bytes)
+    {
+        progress.Value = bytes;
+        progressText.Text = string.Create(CultureInfo.CurrentCulture,
+            $"已下载 {bytes / 1_000_000.0:N1} / {entry.Size / 1_000_000.0:N1} MB");
+    }
+
+    private Task CheckUpdateAsync() => session.RunAsync(async () =>
+    {
+        if (session.Apply(await session.Client.ListDictionariesAsync(default)))
+        {
+            var state = DictionaryRowState.Resolve(entry, session.FindInstalled(entry), session.InstalledHash(entry),
+                DictionaryTransfer.Idle, connected: true);
+            session.Report(label + (state.Allows(DictionaryActions.Update) ? "：有更新。" : "：当前目录没有更新。"));
+        }
+    });
+
+    private Task ShowLicenseAsync() => session.RunAsync(async () => { await ShowTermsDialogAsync(false); });
+
+    private async Task<bool> ShowTermsDialogAsync(bool confirm)
+    {
+        var verified = await ReadTermsAsync();
+        if (verified.Error != DownloadError.None)
+        {
+            ReportDownload(verified.Error);
+            return false;
+        }
+        var details = new StackPanel { Spacing = 10 };
+        details.Children.Add(TermsRow("许可证", TermsLink(entry.License, entry.LicenseUrl)));
+        details.Children.Add(TermsRow("项目主页", TermsLink(entry.SourceRepository.AbsoluteUri, entry.SourceRepository)));
+        details.Children.Add(TermsRow("来源版本", TermsText(entry.SourceRevision)));
+        details.Children.Add(TermsRow("署名", TermsText(entry.Attribution)));
+        details.Children.Add(TermsRow("改动说明", TermsText(entry.ModificationStatement)));
+        details.Children.Add(TermsRow("使用限制", TermsText(entry.Limitations)));
+        details.Children.Add(TermsExpander("声明全文", verified.Notice));
+        details.Children.Add(TermsExpander("许可证全文", verified.License));
+        var scroll = new ScrollViewer { Content = details, MaxHeight = 420 };
+        return await DictionaryControls.ConfirmAsync(XamlRoot, label + " · 许可证与来源",
+            confirm ? "接受并下载" : string.Empty, confirm ? "取消" : "关闭", scroll);
+    }
+
+    private static Grid TermsRow(string title, FrameworkElement value)
+    {
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        var heading = DictionaryControls.Heading(title);
+        heading.VerticalAlignment = VerticalAlignment.Top;
+        row.Children.Add(heading);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLabeledBy(value, heading);
+        Grid.SetColumn(value, 1);
+        row.Children.Add(value);
+        return row;
+    }
+
+    private static TextBlock TermsText(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+
+    private static HyperlinkButton TermsLink(string text, Uri url) => new()
+    {
+        Content = TermsText(text),
+        NavigateUri = url,
+        Padding = new Thickness(0),
+        HorizontalContentAlignment = HorizontalAlignment.Left,
+    };
+
+    private static Expander TermsExpander(string title, string? text) => new()
+    {
+        Header = title,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        Content = TermsText(text ?? string.Empty),
+    };
 
     private Task CancelAsync()
     {
@@ -139,18 +196,7 @@ internal sealed class CatalogDictionaryRow : ContentControl
             return;
         if (!session.LicenseAccepted(entry))
         {
-            var verified = await ReadTermsAsync();
-            if (verified.Error != DownloadError.None)
-            {
-                ReportDownload(verified.Error);
-                return;
-            }
-            var disclosure = new StackPanel { Spacing = 8 };
-            disclosure.Children.Add(PageChrome.Note(entry.License));
-            disclosure.Children.Add(PageChrome.Note(verified.License ?? string.Empty));
-            disclosure.Children.Add(PageChrome.Note(verified.Notice ?? string.Empty));
-            var scroll = new ScrollViewer { Content = disclosure, MaxHeight = 360 };
-            if (!await DictionaryControls.ConfirmAsync(XamlRoot, label, "接受并下载", "取消", scroll))
+            if (!await ShowTermsDialogAsync(true))
                 return;
             session.AcceptLicense(entry);
         }
@@ -165,7 +211,7 @@ internal sealed class CatalogDictionaryRow : ContentControl
         try
         {
             using var result = await downloader.DownloadAsync(entry,
-                new Progress<long>(bytes => progress.Value = bytes), cancelSource.Token, pauseSource.Token);
+                new Progress<long>(SetProgress), cancelSource.Token, pauseSource.Token);
             if (result.Path is { } path && !cancelSource.IsCancellationRequested)
             {
                 cancel = null;

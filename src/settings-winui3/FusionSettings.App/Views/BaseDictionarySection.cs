@@ -1,16 +1,17 @@
-using System.Collections.Generic;
-using System.Linq;
-using Microsoft.UI.Xaml;
+using Fusion.Settings.App.Controls;
+using Fusion.Settings.Workspace;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Fusion.Settings.App.Views;
 
 internal sealed class BaseDictionarySection : ContentControl
 {
-    public BaseDictionarySection(IEnumerable<FrameworkElement> options)
+    public BaseDictionarySection(SettingsWorkspace workspace)
     {
-        var option = options.SingleOrDefault() ?? DictionaryControls.Name(new ToggleSwitch
-            { Header = "CJK 扩展 B 词库", IsEnabled = false }, "CJK 扩展 B 词库");
-        Content = DictionaryControls.Section("基础词库", PageChrome.Note("简体中文基础词库 · 必需"), option);
+        HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
+        Content = DictionaryControls.Section("基础词库",
+            new SettingsRow { Header = "简体中文基础词库", Actions = new TextBlock { Text = "必需" } },
+            DictionaryControls.ConfigurationRow(workspace, "ExtBEnabled",
+                "收录不常用的生僻字（扩展 B 区及以后）。一般无需开启。"));
     }
 }

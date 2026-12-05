@@ -253,3 +253,11 @@ dotnet run --project src/settings-winui3/FusionSettings.Core.Tests
 - Decisions: D085 (partially superseded), D086 (licence scope), D087 (presentation), D088 (no duplicate input-semantic store).
 - Client/Host boundary and the shared-state model: `windows-architecture.md`.
 - Per-level completion state: `windows-stage6-plan.md`.
+
+## Settings row control
+
+`SettingsRow` renders a full-width WinUI card using system theme brushes and corner radius. Set `Header`, optional `Description` and `Secondary`, optional decorative `LeadingIcon`, and `Actions` for the right side. `SetAttention(label, detail)` adds a theme-aware attention label and explanatory text. `Details` renders full-width content below the row. `SetExpandableContent(label, content)` adds an optional native expander below both areas.
+
+The row exposes its header as the automation name and its description as help text. Each action supplies its own accessible name. Tab visits actions, details, and the expander in visual order. Space or Enter on the expander header switches between expanded and collapsed. The row follows light, dark, and high-contrast theme resources.
+
+[Windows app settings guidance](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings)

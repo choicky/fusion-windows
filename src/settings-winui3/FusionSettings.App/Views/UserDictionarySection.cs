@@ -20,6 +20,7 @@ internal sealed class UserDictionarySection : ContentControl
     {
         this.session = session;
         import = DictionaryControls.Button("导入词库…", "导入本机拼音词库", ImportAsync);
+        HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
         Content = DictionaryControls.Section("自行导入的词库", import, rows);
         Loaded += (_, _) => { session.Changed += Render; Render(); };
         Unloaded += (_, _) => session.Changed -= Render;

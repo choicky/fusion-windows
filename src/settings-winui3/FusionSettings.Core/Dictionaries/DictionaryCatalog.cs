@@ -15,7 +15,7 @@ public sealed class DictionaryCatalogEntry
         string license, Uri licenseUrl, string artifact, string artifactHash,
         string licenseFile, string licenseHash, string noticeFile, string noticeHash,
         string canonicalName, string chineseName, DictionaryCategory category, Uri sourceRepository,
-        string sourceRevision, string attribution, string limitations)
+        string sourceRevision, string attribution, string limitations, string modificationStatement)
     {
         Id = id;
         DisplayName = displayName;
@@ -36,6 +36,7 @@ public sealed class DictionaryCatalogEntry
         SourceRevision = sourceRevision;
         Attribution = attribution;
         Limitations = limitations;
+        ModificationStatement = modificationStatement;
     }
 
     public string Id { get; }
@@ -47,6 +48,7 @@ public sealed class DictionaryCatalogEntry
     public string SourceRevision { get; }
     public string Attribution { get; }
     public string Limitations { get; }
+    public string ModificationStatement { get; }
     public long Size { get; }
     public long EntryCount { get; }
     public string License { get; }
@@ -115,7 +117,7 @@ public static partial class DictionaryCatalog
                 string noticeHash = Hash(item, "notice_sha256");
 
                 Field(item, "version");
-                Field(item, "modification_statement");
+                var modificationStatement = Field(item, "modification_statement");
                 string revision = Field(item, "source_revision");
                 Require(Revision().IsMatch(revision), $"Invalid source revision for {id}.");
                 var category = Field(item, "category") switch
@@ -136,7 +138,8 @@ public static partial class DictionaryCatalog
                     Field(item, "license"), Https(item, "license_url"), artifact, artifactHash,
                     licenseFile, licenseHash, noticeFile, noticeHash,
                     Field(item, "canonical_name"), Field(item, "display_name_zh"), category,
-                    Https(item, "source_repository"), revision, Field(item, "attribution"), Field(item, "limitations"));
+                    Https(item, "source_repository"), revision, Field(item, "attribution"), Field(item, "limitations"),
+                    modificationStatement);
                 bool technical = item.GetProperty("technical_approved").GetBoolean();
                 bool distribution = item.GetProperty("distribution_approved").GetBoolean();
                 if (technical && distribution)

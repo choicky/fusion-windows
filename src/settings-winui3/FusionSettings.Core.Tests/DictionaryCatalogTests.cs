@@ -107,6 +107,7 @@ internal static class DictionaryCatalogTests
                 "proper noun category is supported");
 
             var entry = valid.Entries[0];
+            Harness.CheckEqual("converted", entry.ModificationStatement, "catalog modification statement exposed to Settings");
             using var handler = new FakeHttp(payload);
             using var http = new HttpClient(handler);
             var downloader = new DictionaryDownloader(http, "choicky/fusion-dictionaries", "dictionary-v1.2.0", root.FullName);
