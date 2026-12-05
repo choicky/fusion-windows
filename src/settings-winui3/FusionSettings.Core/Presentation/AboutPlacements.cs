@@ -3,7 +3,7 @@ using System.Linq;
 
 namespace Fusion.Settings.Presentation;
 
-public sealed record UnsupportedSetting(string Name, string Reason, PresentedOptionKey? Key = null);
+public sealed record UnsupportedSetting(string Name, string Reason, PresentedOptionKey? Key = null, string? Guide = null);
 
 public static partial class PresentationMap
 {
@@ -18,7 +18,7 @@ public static partial class PresentationMap
         new("简繁转换", "安装包未包含简繁转换组件（chttrans）。", new(OptionDomain.Pinyin, "Chttrans")),
         new("云拼音", "安装包未包含云拼音组件。"),
         new("搜狗 .scel 导入", "安装包未包含搜狗词库转换工具。"),
-        new("带修饰键的快捷键与纯修饰键", "Windows TSF 输入路径不支持 Ctrl/Alt/Win 组合及部分单按修饰键。单按 Shift 仍可用。"),
+        new("Ctrl/Alt/Win 组合与单按其他修饰键", ShortcutLimitations, Guide: LoneShiftGuide),
         new("快捷短语编辑器", "Windows 编辑器尚未提供。"),
         new("自定义短语编辑器", "Windows 编辑器尚未提供。"),
     ];

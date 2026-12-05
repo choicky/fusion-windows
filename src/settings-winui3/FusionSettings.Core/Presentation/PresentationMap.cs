@@ -41,7 +41,11 @@ public static partial class PresentationMap
     public const string PhraseQuick = "快捷短语";
     public const string PhraseCustom = "自定义短语";
     public const string PhrasePunctuation = "标点";
+    public const string KeysLanguage = "中英文切换";
     public const string KeysPaging = "翻页";
+
+    public const string ShortcutLimitations = "Ctrl/Alt/Win 组合与单按其他修饰键暂不支持。单按 Shift 可切换中文和英文输入。";
+    public const string LoneShiftGuide = "https://github.com/choicky/fusion-controller/blob/main/docs/windows-daily-use.md#lone-shift";
     public const string KeysCandidates = "选第二、三个候选";
     public const string KeysFunctions = "功能键";
     public const string KeysSwitch = "切换输入法";

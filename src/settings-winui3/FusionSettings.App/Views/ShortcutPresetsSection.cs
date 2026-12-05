@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using Fusion.Settings.App.Controls;
@@ -11,43 +10,48 @@ namespace Fusion.Settings.App.Views;
 
 internal static class ShortcutPresetsSection
 {
-    internal static void AddTo(StackPanel body, SettingsWorkspace workspace)
-    {
-        foreach (var group in PresentationMap.ShortcutPresets.GroupBy(preset => preset.Group))
-        {
-            var rows = new List<SettingsRow>();
-            foreach (var preset in group)
-            {
-                var first = WorkspaceOption.Bind(workspace, preset.First);
-                var second = WorkspaceOption.Bind(workspace, preset.Second);
-                if (first is not null && second is not null)
-                    rows.Add(Create(workspace, preset, first, second));
-            }
+    private sealed record BoundKeys(ShortcutPresetBinding Preset, WorkspaceOption Option);
 
-            PageChrome.AddSection(body, group.Key, null, rows);
+    internal static void AddTo(StackPanel body, SettingsWorkspace workspace, string group)
+    {
+        var rows = new List<SettingsRow>();
+        foreach (var preset in PresentationMap.ShortcutPresets.Where(preset => preset.Group == group))
+        {
+            var bindings = new List<BoundKeys>();
+            foreach (var entry in preset.Bindings)
+            {
+                if (WorkspaceOption.Bind(workspace, entry.Option) is { Description.IsKeyList: true } option)
+                    bindings.Add(new(entry, option));
+            }
+            if (bindings.Count == preset.Bindings.Count)
+                rows.Add(Create(workspace, preset, bindings));
         }
+
+        PageChrome.AddSection(body, group, null, rows);
     }
 
     private static SettingsRow Create(SettingsWorkspace workspace, ShortcutPreset preset,
-        WorkspaceOption first, WorkspaceOption second)
+        List<BoundKeys> bindings)
     {
-        var box = new CheckBox
-        {
-            MinWidth = 0,
-        };
+        var box = new CheckBox { MinWidth = 0 };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, preset.Name);
-        var row = new SettingsRow { Header = preset.Name, Actions = box };
-        if (preset.Group == PresentationMap.KeysPaging)
-            row.Description = "勾选即把这一对加入翻页键。";
+        var row = new SettingsRow
+        {
+            Header = preset.Name,
+            Actions = box,
+            Description = preset.Description ?? string.Empty,
+        };
 
         bool syncing = false;
         void Render()
         {
+            if (syncing)
+                return;
+
             syncing = true;
-            box.IsChecked = preset.Pair.IsChecked(KeyBindingList.FromValue(first.Value),
-                KeyBindingList.FromValue(second.Value));
+            box.IsChecked = bindings.All(binding => binding.Preset.IsChecked(KeyBindingList.FromValue(binding.Option.Value)));
             syncing = false;
-            row.SetAttention(first.HasChanges || second.HasChanges ? "未保存" : string.Empty, " · 点“保存”后生效");
+            row.SetAttention(bindings.Any(binding => binding.Option.HasChanges) ? "未保存" : string.Empty, " · 点“保存”后生效");
         }
 
         void Change(bool enabled)
@@ -55,14 +59,23 @@ internal static class ShortcutPresetsSection
             if (syncing)
                 return;
 
-            var firstKeys = KeyBindingList.FromValue(first.Value);
-            var secondKeys = KeyBindingList.FromValue(second.Value);
-            if (ShortcutPair.SetMembership(firstKeys, preset.Pair.First, enabled))
-                first.TrySet(firstKeys.ToValue());
-            if (ShortcutPair.SetMembership(secondKeys, preset.Pair.Second, enabled))
-                second.TrySet(secondKeys.ToValue());
-
-            Render();
+            // Draft notifications from an individual list cannot re-enter the checkbox
+            // while a preset is still updating its other lists.
+            syncing = true;
+            try
+            {
+                foreach (var binding in bindings)
+                {
+                    var keys = KeyBindingList.FromValue(binding.Option.Value);
+                    if (binding.Preset.Apply(keys, enabled))
+                        binding.Option.TrySet(keys.ToValue());
+                }
+            }
+            finally
+            {
+                syncing = false;
+                Render();
+            }
         }
 
         box.Checked += (_, _) => Change(true);

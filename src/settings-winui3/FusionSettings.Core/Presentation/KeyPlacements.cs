@@ -4,6 +4,10 @@ namespace Fusion.Settings.Presentation;
 
 public static partial class PresentationMap
 {
+    private static PresentedOptionKey AltTriggerKeys => new(OptionDomain.Global, "Hotkey/AltTriggerKeys");
+    private const string ShiftPresetLabel = "使用 Shift";
+    private const string ShiftPresetDescription = "单按左 Shift，在中文和英文输入之间切换。";
+
     private static PrimaryOptionPlacement[] KeyPlacements() =>
     [
         Place(OptionDomain.Pinyin, "PrevPage", PageKeys, KeysPaging, 10, "上一页", null, form: OptionDisplayForm.PresetCheckbox),
@@ -18,7 +22,8 @@ public static partial class PresentationMap
         Place(OptionDomain.Pinyin, "ChooseLastCharFromPhrase", PageKeys, KeysCustom, 100, "选择候选的最后一个字"),
         Place(OptionDomain.Pinyin, "BackSpaceToUnselect", PageKeys, KeysCustom, 110, "用退格取消已选的字"),
         Place(OptionDomain.Global, "Hotkey/TriggerKeys", PageKeys, KeysSwitch, 10, "切换输入法"),
-        Place(OptionDomain.Global, "Hotkey/AltTriggerKeys", PageKeys, KeysCustom, 120, "临时切换输入法"),
+        Place(AltTriggerKeys.Domain, AltTriggerKeys.Name, PageKeys, KeysLanguage, 10, ShiftPresetLabel,
+            ShiftPresetDescription, form: OptionDisplayForm.PresetCheckbox),
         Place(OptionDomain.Global, "Hotkey/ActivateKeys", PageKeys, KeysCustom, 130, "启用输入法"),
         Place(OptionDomain.Global, "Hotkey/DeactivateKeys", PageKeys, KeysCustom, 140, "停用输入法"),
         Place(OptionDomain.Global, "Hotkey/ConsumeRedundantActivateKeys", PageKeys, KeysCustom, 150, "忽略重复的启用或停用键"),
@@ -38,8 +43,9 @@ public static partial class PresentationMap
 
     private static SecondaryOptionPlacement[] KeySecondaryPlacements() =>
     [
-        new(new(OptionDomain.Pinyin, "FilterByStroke"), new(PageKeys, KeysFunctions, 10, "辅助筛选触发键。也可在“辅助筛选”中设置。")),
-        new(new(OptionDomain.Pinyin, "QuickPhraseKey"), new(PageKeys, KeysFunctions, 20, "快捷短语触发键。也可在“短语与符号”中设置。")),
+        new(AltTriggerKeys, new(PageKeys, KeysCustom, 120, "编辑中英文切换的完整按键列表。也可在“中英文切换”中设置。")),
+        new(new(OptionDomain.Pinyin, "FilterByStroke"), new(PageKeys, KeysFunctions, 10, "也可在“辅助筛选”中设置。")),
+        new(new(OptionDomain.Pinyin, "QuickPhraseKey"), new(PageKeys, KeysFunctions, 20, "也可在“短语与符号”中设置。")),
         new(new(OptionDomain.Pinyin, "ForgetWord"), new(PageKeys, KeysFunctions, 30, "也可在“词库 → 自学习”中设置。")),
         new(new(OptionDomain.Pinyin, "PrevPage"), new(PageKeys, KeysCustom, 10, "也可在上方勾选常用组合。")),
         new(new(OptionDomain.Pinyin, "NextPage"), new(PageKeys, KeysCustom, 20, "也可在上方勾选常用组合。")),

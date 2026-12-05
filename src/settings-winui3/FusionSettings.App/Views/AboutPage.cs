@@ -43,7 +43,16 @@ public sealed class AboutPage : SettingsPageBase
         body.Children.Add(Expandable("诊断与技术信息", technical));
 
         PageChrome.AddSection(body, "本版本暂不支持的设置", null, PresentationMap.Unsupported
-            .Select(item => new SettingsRow { Header = item.Name, Description = item.Reason }));
+            .Select(item => new SettingsRow
+            {
+                Header = item.Name,
+                Description = item.Reason,
+                Actions = item.Guide is null ? null : new HyperlinkButton
+                {
+                    Content = "使用指南",
+                    NavigateUri = new Uri(item.Guide),
+                },
+            }));
         return page;
     }
 }

@@ -12,12 +12,19 @@ public sealed class ShortcutsPage : SettingsPageBase
     protected override UIElement BuildContent()
     {
         var page = PageChrome.Create("快捷键", "所有按键一处可查", out var body);
+        ShortcutPresetsSection.AddTo(body, Workspace, PresentationMap.KeysLanguage);
         body.Children.Add(new SettingsRow
         {
             Header = "当前限制",
-            Description = "带 Ctrl/Alt/Win 的组合与部分单按修饰键暂不支持。",
+            Description = PresentationMap.ShortcutLimitations,
+            Actions = new HyperlinkButton
+            {
+                Content = "使用指南",
+                NavigateUri = new System.Uri(PresentationMap.LoneShiftGuide),
+            },
         });
-        ShortcutPresetsSection.AddTo(body, Workspace);
+        ShortcutPresetsSection.AddTo(body, Workspace, PresentationMap.KeysPaging);
+        ShortcutPresetsSection.AddTo(body, Workspace, PresentationMap.KeysCandidates);
         AddGroup(body, Entry, PresentationMap.KeysFunctions);
         AddGroup(body, Entry, PresentationMap.KeysSwitch);
         var custom = new StackPanel { Spacing = 8 };

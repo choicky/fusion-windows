@@ -324,6 +324,32 @@ public sealed class KeyBindingList
 
     public bool Contains(KeyChord chord) => _items.Any(item => item.Equals(chord));
 
+    /// <summary>Changes only membership of the supplied key, preserving every other entry and its order.</summary>
+    /// <returns>True if the list changed.</returns>
+    public bool SetMembership(KeyChord key, bool enabled)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        if (enabled)
+        {
+            if (Contains(key))
+                return false;
+            Add(key);
+            return true;
+        }
+
+        bool changed = false;
+        for (var index = Count - 1; index >= 0; index--)
+        {
+            if (this[index].Equals(key))
+            {
+                RemoveAt(index);
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
     /// <summary>
     /// Indices of bindings that repeat an earlier one. Reported, never rewritten: which
     /// duplicate wins is Fcitx's business, and inventing a priority here would change
