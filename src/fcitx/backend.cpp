@@ -2,7 +2,7 @@
 #include "fusion/settings_protocol.hpp"
 #include "candidate_projection.hpp"
 #include "presentation_config.hpp"
-#include "dictionary_file_ops.hpp"
+#include "file_ops.hpp"
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/iniparser.h>
 #include <fcitx-config/rawconfig.h>

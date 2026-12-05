@@ -16,7 +16,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_library(FusionFcitxHost SHARED
   src/fcitx/backend.cpp
   src/fcitx/candidate_projection.cpp
-  src/fcitx/dictionary_file_ops.cpp)
+  src/fcitx/file_ops.cpp)
 target_include_directories(FusionFcitxHost PRIVATE include
   # The pinned addon stages its public addon-function declarations here, next to the
   # Fcitx5/Core and Fcitx5/Utils headers find_package already provides, so the punctuation
