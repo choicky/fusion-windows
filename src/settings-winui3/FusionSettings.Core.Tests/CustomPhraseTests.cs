@@ -164,6 +164,15 @@ internal static class CustomPhraseTests
         await workspace.SaveWithCustomPhraseConfirmationAsync(true, token).ConfigureAwait(false);
         Harness.Check(workspace.CustomPhrases is { HasChanges: false, Noncanonical: false },
             "a confirmed save rewrites the file in canonical form");
+        Harness.CheckEqual(PresentationMap.CustomPhraseSaved, workspace.CustomPhraseNotice, "the save is confirmed");
+        if (workspace.CustomPhrases is { Edits.Count: > 0 } draft)
+        {
+            workspace.SetCustomPhrase(0, draft.Edits[0].Value with { Value = "next edit" });
+            Harness.Check(workspace.HasChanges && workspace.CustomPhraseNotice.Length == 0,
+                "a new edit clears the previous save confirmation");
+            workspace.Discard();
+            Harness.Check(!workspace.HasChanges, "discard reverts the latest edit without writing");
+        }
 
         await CheckReplaceWaitAsync(client, path, token).ConfigureAwait(false);
         await CheckOlderClientsAsync(endpoint, token).ConfigureAwait(false);

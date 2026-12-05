@@ -22,7 +22,7 @@ public sealed partial class SettingsWorkspace
         if (IsBusy || CustomPhrases is not { } draft)
             return false;
         draft.Add(row);
-        Raise(nameof(HasChanges));
+        OnCustomPhraseEdit(draft);
         return true;
     }
 
@@ -31,7 +31,7 @@ public sealed partial class SettingsWorkspace
         if (IsBusy || CustomPhrases is not { } draft || (uint)index >= draft.Edits.Count)
             return false;
         draft.Set(index, row);
-        Raise(nameof(HasChanges));
+        OnCustomPhraseEdit(draft);
         return true;
     }
 
@@ -40,8 +40,23 @@ public sealed partial class SettingsWorkspace
         if (IsBusy || CustomPhrases is not { } draft || (uint)index >= draft.Edits.Count)
             return false;
         draft.Remove(index);
-        Raise(nameof(HasChanges));
+        OnCustomPhraseEdit(draft);
         return true;
+    }
+
+    private void OnCustomPhraseEdit(CustomPhraseDraft draft)
+    {
+        if (!draft.RequiresReload)
+            CustomPhraseNotice = string.Empty;
+        Raise(nameof(HasChanges));
+    }
+
+    private void DiscardCustomPhraseEdits()
+    {
+        if (CustomPhrases is not { } draft)
+            return;
+        draft.Revert();
+        CustomPhraseNotice = draft.RequiresReload ? PresentationMap.CustomPhraseNeedsReload : string.Empty;
     }
 
     public async Task<bool> ReloadCustomPhrasesAsync(bool discardEdits = false,

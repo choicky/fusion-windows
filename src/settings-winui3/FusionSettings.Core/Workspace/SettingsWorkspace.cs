@@ -760,7 +760,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         PunctuationDraft?.RevertAll();
         ResetPunctuationRowsFromDraft();
         Methods?.Revert();
-        CustomPhrases?.Revert();
+        DiscardCustomPhraseEdits();
         Report("已放弃未保存的修改。");
         Raise(nameof(HasChanges));
     }

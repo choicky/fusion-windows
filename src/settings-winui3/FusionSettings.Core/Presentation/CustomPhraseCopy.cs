@@ -25,6 +25,7 @@ public static partial class PresentationMap
     public const string CustomPhraseSaved = SettingsSaved + "。";
 
     public static string CustomPhraseOrderLabel(int order) => $"{CustomPhraseOrder} {order}";
+    public const string CustomPhraseNeedsReload = "短语文件需要重新读取，请重新加载。";
     public const string CustomPhraseConflict = "短语文件已被修改。草稿已保留，请重新加载后再保存。";
     public const string CustomPhraseRewriteWarning = "保存会重写短语文件，可能丢失注释、原有排版或未识别的内容。";
     public const string CustomPhraseConfirmedByReload = "未收到保存确认。重新读取后确认修改已生效。";
