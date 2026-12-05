@@ -80,7 +80,7 @@ internal static class DictionaryReplacementTests
             deleted = await deletion.ConfigureAwait(false);
             Harness.Check(markerSeen, "the catalog update was submitted during the blocked delete");
             Harness.CheckEqual(SettingsStatus.Busy, update.Status, "the catalog overwrite receives Busy");
-            const string busy = "输入法正忙（正在输入、正在加载词库或正在处理其他请求），原有词库没有改变，请稍后重试。";
+            var busy = SettingsWorkspace.Describe(SettingsStatus.Busy, string.Empty);
             Harness.CheckEqual(busy, SettingsWorkspace.Describe(update.Status, update.Error),
                 "the catalog import uses the shared Busy text");
             Harness.CheckEqual(busy, SettingsWorkspace.Describe(deleted.Status, deleted.Error),

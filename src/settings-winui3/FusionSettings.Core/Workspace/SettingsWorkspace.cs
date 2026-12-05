@@ -1237,7 +1237,7 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
     public static string Describe(SettingsStatus status, string error) => status switch
     {
         SettingsStatus.Ok => "正常。",
-        SettingsStatus.Busy => "输入法正忙（正在输入、正在加载词库或正在处理其他请求），原有词库没有改变，请稍后重试。",
+        SettingsStatus.Busy => "输入法正忙（正在输入、正在加载词库或正在处理其他请求），这次操作没有执行，请稍后重试。",
         SettingsStatus.Unsupported => string.IsNullOrEmpty(error) ? "Host 不支持该操作。" : error,
         SettingsStatus.Invalid => string.IsNullOrEmpty(error) ? "请求无效。" : error,
         SettingsStatus.Timeout => "Host 没有在限定时间内响应。",
