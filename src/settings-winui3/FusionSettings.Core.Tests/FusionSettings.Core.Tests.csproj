@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\FusionSettings.Core\FusionSettings.Core.csproj" />
     <None Update="TestData/settings-option-inventory.tsv" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/dictionary-v4-conformance-fixtures.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

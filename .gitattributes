@@ -2,3 +2,5 @@
 # byte-for-byte. A CRLF checkout (core.autocrlf=true on Windows) would rewrite
 # every line and make the patch unapplicable, so they are never EOL-converted.
 *.patch -text
+# The shared catalog fixtures are verified against the exact published bytes.
+src/settings-winui3/FusionSettings.Core.Tests/TestData/dictionary-v4-conformance-fixtures.json -text
