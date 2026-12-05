@@ -43,18 +43,19 @@ internal static class DictionaryControls
         return toggle;
     }
 
-    public static Task DeleteAsync(DictionaryPageSession session, FrameworkElement anchor, DictionaryEntry entry,
+    // The section can recreate the clicked row as soon as RunAsync marks it busy.
+    public static Task DeleteAsync(DictionaryPageSession session, XamlRoot? root, DictionaryEntry entry,
         string label) => session.RunAsync(async () =>
     {
-        if (!await ConfirmAsync(anchor, $"删除词库「{label}」？", "删除", "取消"))
+        if (!await ConfirmAsync(root, $"删除词库「{label}」？", "删除", "取消"))
             return;
         session.Apply(await session.Client.DeleteDictionaryAsync(entry.Name, default), $"已删除 {label}。");
     });
 
-    public static async Task<bool> ConfirmAsync(FrameworkElement anchor, string title, string primary,
+    public static async Task<bool> ConfirmAsync(XamlRoot? root, string title, string primary,
         string close, object? content = null)
     {
-        if (anchor.XamlRoot is not { } root)
+        if (root is null)
             return false;
         var dialog = new ContentDialog
         {

@@ -15,7 +15,7 @@ internal sealed class UserDictionaryRow : ContentControl
         toggle.IsEnabled = !session.Busy;
         actions.Children.Add(toggle);
         actions.Children.Add(DictionaryControls.Button("删除", entry.Name + " 删除",
-            () => DictionaryControls.DeleteAsync(session, this, entry, entry.Name), !session.Busy));
+            () => DictionaryControls.DeleteAsync(session, XamlRoot, entry, entry.Name), !session.Busy));
         row.Children.Add(actions);
         Content = row;
     }

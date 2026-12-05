@@ -68,7 +68,7 @@ internal sealed class UserDictionarySection : ContentControl
             if (result.Status == SettingsStatus.Exists)
             {
                 string name = Path.GetFileNameWithoutExtension(file.Name);
-                if (!await DictionaryControls.ConfirmAsync(this, $"已存在同名词库「{name}」。要覆盖它吗？",
+                if (!await DictionaryControls.ConfirmAsync(XamlRoot, $"已存在同名词库「{name}」。要覆盖它吗？",
                     "覆盖", "跳过"))
                     continue;
                 result = await session.Client.ImportDictionaryAsync(file.Path, overwrite: true,

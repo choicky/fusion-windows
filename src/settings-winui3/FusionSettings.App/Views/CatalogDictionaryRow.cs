@@ -98,7 +98,7 @@ internal sealed class CatalogDictionaryRow : ContentControl
         if (installed is not null && state.Allows(DictionaryActions.Toggle))
             actions.Children.Add(DictionaryControls.Toggle(session, installed, label));
         if (installed is not null && state.Allows(DictionaryActions.Delete))
-            Add(DictionaryActions.Delete, "删除", () => DictionaryControls.DeleteAsync(session, this, installed, label));
+            Add(DictionaryActions.Delete, "删除", () => DictionaryControls.DeleteAsync(session, XamlRoot, installed, label));
         Add(DictionaryActions.Update, "更新", () => DownloadAsync(update: true), session.Downloader != null);
         progress.Visibility = transfer == DictionaryTransfer.Idle ? Visibility.Collapsed : Visibility.Visible;
         if (pause == null)
@@ -150,7 +150,7 @@ internal sealed class CatalogDictionaryRow : ContentControl
             disclosure.Children.Add(PageChrome.Note(verified.License ?? string.Empty));
             disclosure.Children.Add(PageChrome.Note(verified.Notice ?? string.Empty));
             var scroll = new ScrollViewer { Content = disclosure, MaxHeight = 360 };
-            if (!await DictionaryControls.ConfirmAsync(this, label, "接受并下载", "取消", scroll))
+            if (!await DictionaryControls.ConfirmAsync(XamlRoot, label, "接受并下载", "取消", scroll))
                 return;
             session.AcceptLicense(entry);
         }
