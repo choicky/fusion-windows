@@ -6,13 +6,12 @@
 #include <filesystem>
 #include <string>
 
-namespace fusion::host {
+namespace fusion {
 
-inline constexpr auto settings_request_wait = std::chrono::seconds(2);
-
-SettingsStatus delete_dictionary_file(const std::filesystem::path &file, std::string &error);
+SettingsStatus delete_dictionary_file(const std::filesystem::path &file,
+                                      std::chrono::milliseconds retry_budget, std::string &error);
 SettingsStatus replace_dictionary_file(const std::filesystem::path &staged,
                                        const std::filesystem::path &installed, bool replacing,
-                                       std::string &error);
+                                       std::chrono::milliseconds retry_budget, std::string &error);
 
-} // namespace fusion::host
+} // namespace fusion
