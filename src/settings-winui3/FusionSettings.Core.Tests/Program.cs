@@ -34,6 +34,21 @@ internal static class Program
             return Harness.Report();
         }
 
+        if (args is ["--phrases-only"] or ["--phrases-v3"] or ["--phrase-busy"])
+        {
+            if (!TryIsolatedEndpoint(out var endpoint) ||
+                Environment.GetEnvironmentVariable("FUSION_SETTINGS_GLOBAL_PROFILE") is not { Length: > 0 } profile)
+                return 2;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            if (args[0] == "--phrases-v3")
+                await CustomPhraseTests.CheckVersion3HostAsync(endpoint, deadline.Token).ConfigureAwait(false);
+            else if (args[0] == "--phrase-busy")
+                await CustomPhraseTests.CheckBusyHostAsync(endpoint, profile, deadline.Token).ConfigureAwait(false);
+            else
+                await CustomPhraseTests.RunAsync(endpoint, profile, deadline.Token).ConfigureAwait(false);
+            return Harness.Report();
+        }
+
         if (args is ["--dictionary-only"])
         {
             if (!TryIsolatedEndpoint(out _) ||
@@ -80,6 +95,7 @@ internal static class Program
         // The two ends of the wire carry the protocol version as separate literals; nothing
         // else compares them, and a mismatch fails the handshake rather than degrading.
         ProtocolVersionTests.Run();
+        CustomPhraseTests.CheckCodec();
 
         // The controlled-peer checks use a real pipe in this process, so they need no Host.
         await ClientTests.RunAsync().ConfigureAwait(false);
@@ -113,6 +129,12 @@ internal static class Program
 
         // And what the save bar says when one page is stored and another is refused.
         await PartialSaveSectionAsync().ConfigureAwait(false);
+        if (TryIsolatedEndpoint(out var phraseEndpoint) &&
+            Environment.GetEnvironmentVariable("FUSION_SETTINGS_GLOBAL_PROFILE") is { Length: > 0 } phraseProfile)
+        {
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            await CustomPhraseTests.RunAsync(phraseEndpoint, phraseProfile, cancellation.Token).ConfigureAwait(false);
+        }
 
         // The real-Host checks run only when an isolated endpoint is supplied; they never
         // fall back to the installed product's pipe.

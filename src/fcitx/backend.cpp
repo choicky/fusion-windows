@@ -2,7 +2,8 @@
 #include "fusion/settings_protocol.hpp"
 #include "candidate_projection.hpp"
 #include "presentation_config.hpp"
-#include "dictionary_file_ops.hpp"
+#include "file_ops.hpp"
+#include "custom_phrase_settings.hpp"
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/iniparser.h>
 #include <fcitx-config/rawconfig.h>
@@ -1509,6 +1510,38 @@ public:
       return applied;
     }
     return dictionaries_list(list, error);
+  }
+
+
+  SettingsStatus settings_read_custom_phrases(CustomPhraseSnapshot &snapshot, std::string &error) override {
+    auto result = std::make_shared<CustomPhraseSnapshot>();
+    const auto status = invoke_settings(
+        [result](std::string &message) { return read_custom_phrases(*result, message); },
+        error, SettingsStatus::Timeout);
+    if (status == SettingsStatus::Ok) {
+      snapshot = std::move(*result);
+    }
+    return status;
+  }
+
+  SettingsStatus settings_save_custom_phrases(const std::string &revision,
+                                              const std::vector<CustomPhraseRow> &rows,
+                                              CustomPhraseSnapshot &snapshot,
+                                              std::string &error) override {
+    auto result = std::make_shared<CustomPhraseSnapshot>();
+    const auto status = invoke_settings(
+        [this, revision, rows, result](std::string &message) {
+          if (has_active_composition_on_loop()) {
+            message = "Finish or cancel the current composition before saving custom phrases.";
+            return SettingsStatus::Busy;
+          }
+          return save_custom_phrases(*instance_, revision, rows, dictionary_retry_budget, *result, message);
+        },
+        error, SettingsStatus::Indeterminate);
+    if (status == SettingsStatus::Ok) {
+      snapshot = std::move(*result);
+    }
+    return status;
   }
 
 private:

@@ -50,7 +50,7 @@ public enum SettingsTarget
 /// schema the editor renders; selecting the active method is a separate, explicit operation.
 /// </para>
 /// </remarks>
-public sealed class SettingsWorkspace : INotifyPropertyChanged
+public sealed partial class SettingsWorkspace : INotifyPropertyChanged
 {
     public const string PinyinUri = "fcitx://config/inputmethod/pinyin";
     public const string ShuangpinUri = "fcitx://config/inputmethod/shuangpin";
@@ -374,7 +374,7 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
         (PinyinDraft?.PendingPaths.Count ?? 0) + (GlobalDraft?.PendingPaths.Count ?? 0) +
         (PresentationDraft?.PendingPaths.Count ?? 0) +
         Math.Max(PunctuationRowsDirty ? 1 : 0, PunctuationDraft?.PendingPaths.Count ?? 0) +
-        (Methods?.HasChanges == true ? 1 : 0);
+        (Methods?.HasChanges == true ? 1 : 0) + (CustomPhrases?.HasChanges == true ? 1 : 0);
 
     public bool HasChanges => PendingChangeCount != 0;
 
@@ -442,8 +442,11 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
         try
         {
             StatusText = preserveEdits ? "正在重新读取 Host 配置…" : "正在重新加载…";
-            return await LoadAllAsync(recreateDrafts: !preserveEdits, cancellationToken)
+            var loaded = await LoadAllAsync(recreateDrafts: !preserveEdits, cancellationToken)
                 .ConfigureAwait(true);
+            if (loaded && CustomPhrases is not null && (!preserveEdits || !CustomPhrases.HasChanges))
+                await ReadCustomPhraseDraftAsync(cancellationToken).ConfigureAwait(true);
+            return loaded;
         }
         finally
         {
@@ -757,6 +760,7 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
         PunctuationDraft?.RevertAll();
         ResetPunctuationRowsFromDraft();
         Methods?.Revert();
+        DiscardCustomPhraseEdits();
         Report("已放弃未保存的修改。");
         Raise(nameof(HasChanges));
     }
@@ -835,7 +839,11 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
     /// to its own end, because cancelling the read would turn a real write into an unknown one.
     /// </para>
     /// </remarks>
-    public async Task SaveAsync(CancellationToken cancellationToken = default)
+    public Task SaveAsync(CancellationToken cancellationToken = default) =>
+        SaveWithCustomPhraseConfirmationAsync(false, cancellationToken);
+
+    public async Task SaveWithCustomPhraseConfirmationAsync(bool confirmCustomPhraseRewrite,
+                                                             CancellationToken cancellationToken = default)
     {
         if (!TryBeginOperation())
         {
@@ -858,7 +866,8 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
             // The first pass is the user's save: every changed page is submitted once. Later
             // passes exist for one reason only — a page that answered `Busy` — so they are
             // given that set and touch nothing else.
-            await SavePassAsync(reports, busy, only: null, cancellationToken).ConfigureAwait(true);
+            await SavePassAsync(reports, busy, only: null, confirmCustomPhraseRewrite, cancellationToken)
+                .ConfigureAwait(true);
             var attempts = 0;
             while (busy.Count > 0)
             {
@@ -901,7 +910,8 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
                 // A snapshot, because this pass rewrites `busy` as it goes: a page that answers
                 // something other than Busy leaves the set, and one that is still busy stays.
                 var retry = new HashSet<string>(busy, StringComparer.Ordinal);
-                await SavePassAsync(reports, busy, retry, cancellationToken).ConfigureAwait(true);
+                await SavePassAsync(reports, busy, retry, confirmCustomPhraseRewrite, cancellationToken)
+                    .ConfigureAwait(true);
                 if (_hostChangedDuringSave)
                 {
                     // A different Host answered. Writing to it would apply an intent formed
@@ -941,7 +951,7 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
     /// <c>Busy</c> may not drag the other group's failed fields back to the Host.
     /// </remarks>
     private async Task SavePassAsync(List<SaveReport> reports, HashSet<string> busy,
-                                     IReadOnlySet<string>? only,
+                                     IReadOnlySet<string>? only, bool confirmCustomPhraseRewrite,
                                      CancellationToken cancellationToken)
     {
         await SavePinyinFamilyAsync(reports, busy, only, cancellationToken).ConfigureAwait(true);
@@ -981,6 +991,12 @@ public sealed class SettingsWorkspace : INotifyPropertyChanged
                     punctuationDraft.PendingPaths.ToHashSet(StringComparer.Ordinal), "标点映射",
                     cancellationToken).ConfigureAwait(true));
             }
+        }
+
+        if (Wants(only, CustomPhraseSavePage) && CustomPhrases is { HasChanges: true } phrases)
+        {
+            Record(reports, busy, CustomPhraseSavePage, await SaveCustomPhraseDraftAsync(
+                phrases, confirmCustomPhraseRewrite, cancellationToken).ConfigureAwait(true));
         }
 
         if (Wants(only, SavePage.Methods) && Methods is { HasChanges: true } methods)

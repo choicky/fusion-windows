@@ -37,7 +37,7 @@ namespace Fusion.Settings.Client;
 /// client.
 /// </para>
 /// </remarks>
-public sealed class SettingsClient
+public sealed partial class SettingsClient
 {
     private readonly TimeSpan _timeout;
 
@@ -142,7 +142,8 @@ public sealed class SettingsClient
         MessageType expectedResponse,
         Decoder<T> decode,
         bool isMutation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool customPhrases = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(_timeout);
@@ -181,7 +182,8 @@ public sealed class SettingsClient
             }
 
             var reader = new ProtoReader(payload);
-            if (!SettingsCodec.TryDecodeStatus(reader, out var status, out var error))
+            if ((customPhrases && payload.Length > WireLimits.MaxSettingsPayload) ||
+                !SettingsCodec.TryDecodeStatus(reader, out var status, out var error, customPhrases))
             {
                 return Failed<T>(phase, isMutation, transmission, timedOut: false, incarnation,
                     "The Host reply could not be decoded.");

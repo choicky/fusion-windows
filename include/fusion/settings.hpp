@@ -93,6 +93,23 @@ struct DictionaryList {
   bool operator==(const DictionaryList &) const = default;
 };
 
+struct CustomPhraseRow {
+  std::string key;
+  std::uint32_t order = 1;
+  std::string value;
+  bool enabled = true;
+
+  bool operator==(const CustomPhraseRow &) const = default;
+};
+
+struct CustomPhraseSnapshot {
+  std::string revision;
+  std::vector<CustomPhraseRow> rows;
+  bool noncanonical = false;
+
+  bool operator==(const CustomPhraseSnapshot &) const = default;
+};
+
 enum class SettingsStatus : std::uint8_t {
   Ok = 0,
   Error = 1,
@@ -106,6 +123,7 @@ enum class SettingsStatus : std::uint8_t {
   // request with overwrite set replaces it. Separate from Invalid so the window can ask
   // instead of reporting a failure.
   Exists = 8,
+  Conflict = 9, // The revision changed before the custom-phrase save.
 };
 
 } // namespace fusion

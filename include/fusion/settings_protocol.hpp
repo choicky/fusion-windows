@@ -17,10 +17,11 @@ namespace fusion::ipc {
 // a client requires a Host at least as new as itself, while a newer Host stays
 // usable because it must keep the older messages intact.
 //
-// 3 adds pinyin dictionary management (list/import/enable/delete/reload). A v2
-// client still works: it never sends the new types, and every message it does send
-// keeps its shape.
-inline constexpr std::uint32_t settings_api_version = 3;
+// Version 3 added pinyin dictionary management. Version 4 adds structured custom phrases.
+inline constexpr std::uint32_t settings_api_version = 4;
+inline constexpr std::uint32_t settings_custom_phrases_api_version = settings_api_version;
+inline constexpr std::size_t max_custom_phrase_rows = 1024;
+inline constexpr std::size_t custom_phrase_revision_length = 65;
 inline constexpr std::uint32_t settings_api_min_version = 1;
 inline constexpr std::size_t max_settings_payload = 60 * 1024;
 inline constexpr std::size_t max_settings_nodes = 4096;
@@ -474,6 +475,80 @@ inline bool deserialize_settings_dictionary_name_request(const std::uint8_t *dat
   return true;
 }
 
+namespace settings_detail {
+
+inline bool write_custom_phrase_rows(std::vector<std::uint8_t> &out,
+                                     const std::vector<CustomPhraseRow> &rows) {
+  if (rows.size() > max_custom_phrase_rows) {
+    return false;
+  }
+  detail::write_u32(out, static_cast<std::uint32_t>(rows.size()));
+  for (const auto &row : rows) {
+    if (!write_string(out, row.key) || !write_string(out, row.value)) {
+      return false;
+    }
+    detail::write_u32(out, row.order);
+    detail::write_u8(out, row.enabled ? 1 : 0);
+    if (out.size() > max_settings_payload) {
+      return false;
+    }
+  }
+  return out.size() <= max_settings_payload;
+}
+
+inline bool read_custom_phrase_rows(detail::Reader &reader, std::vector<CustomPhraseRow> &rows) {
+  const auto count = reader.read_u32();
+  if (!count || *count > max_custom_phrase_rows) {
+    return false;
+  }
+  rows.clear();
+  rows.reserve(*count);
+  for (std::uint32_t index = 0; index < *count; ++index) {
+    auto key = reader.read_string();
+    auto value = reader.read_string();
+    const auto order = reader.read_u32();
+    const auto enabled = reader.read_u8();
+    if (!key || !value || !order || !enabled || *enabled > 1) {
+      return false;
+    }
+    rows.push_back({std::move(*key), *order, std::move(*value), *enabled == 1});
+  }
+  return reader.at_end();
+}
+
+} // namespace settings_detail
+
+inline bool write_custom_phrase_snapshot(std::vector<std::uint8_t> &out,
+                                         const CustomPhraseSnapshot &snapshot) {
+  if (snapshot.revision.size() != custom_phrase_revision_length ||
+      !settings_detail::write_string(out, snapshot.revision)) {
+    return false;
+  }
+  detail::write_u8(out, snapshot.noncanonical ? 1 : 0);
+  return settings_detail::write_custom_phrase_rows(out, snapshot.rows);
+}
+
+struct SaveCustomPhrases {
+  std::string revision;
+  std::vector<CustomPhraseRow> rows;
+};
+
+inline std::optional<SaveCustomPhrases> deserialize_custom_phrase_save(const std::uint8_t *data,
+                                                                      std::size_t size) {
+  if (size > max_settings_payload) {
+    return std::nullopt;
+  }
+  detail::Reader reader{data, size};
+  auto revision = reader.read_string();
+  SaveCustomPhrases request;
+  if (!revision || revision->size() != custom_phrase_revision_length ||
+      !settings_detail::read_custom_phrase_rows(reader, request.rows)) {
+    return std::nullopt;
+  }
+  request.revision = std::move(*revision);
+  return request;
+}
+
 inline std::vector<std::uint8_t> serialize_settings_status(SettingsStatus status,
                                                            const std::string &error) {
   std::vector<std::uint8_t> payload;
@@ -483,10 +558,11 @@ inline std::vector<std::uint8_t> serialize_settings_status(SettingsStatus status
 }
 
 inline std::optional<SettingsReplyPrefix>
-deserialize_settings_status(detail::Reader &reader) {
+deserialize_settings_status(detail::Reader &reader, bool custom_phrases = false) {
   auto status = reader.read_u8();
   auto error = reader.read_string();
-  if (!status || *status > static_cast<std::uint8_t>(SettingsStatus::Exists) || !error) {
+  const auto last = custom_phrases ? SettingsStatus::Conflict : SettingsStatus::Exists;
+  if (!status || *status > static_cast<std::uint8_t>(last) || !error) {
     return std::nullopt;
   }
   return SettingsReplyPrefix{static_cast<SettingsStatus>(*status), std::move(*error)};
