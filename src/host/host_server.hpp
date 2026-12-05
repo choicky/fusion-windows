@@ -234,6 +234,7 @@ private:
     const std::uint64_t id;
     std::map<std::uint64_t, Binding> context_map; // client_context → host binding
     bool settings_capable = false;
+    std::uint32_t settings_client_api = 0;
     bool close_after_settings_request = false;
 
     void run();
@@ -255,6 +256,7 @@ private:
     void handle_settings_set_dictionary_enabled(const std::vector<std::uint8_t> &payload);
     void handle_settings_delete_dictionary(const std::vector<std::uint8_t> &payload);
     void handle_settings_reload_dictionaries(const std::vector<std::uint8_t> &payload);
+    void handle_settings_custom_phrases(bool save, const std::vector<std::uint8_t> &payload);
     void handle_bind(const std::vector<std::uint8_t> &payload);
     void handle_reset(const std::vector<std::uint8_t> &payload);
     void handle_unbind(const std::vector<std::uint8_t> &payload);

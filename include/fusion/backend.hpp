@@ -499,6 +499,17 @@ public:
     return SettingsStatus::Unsupported;
   }
 
+  virtual SettingsStatus settings_read_custom_phrases(CustomPhraseSnapshot &, std::string &error) {
+    error = "custom phrase editing is not supported by this backend";
+    return SettingsStatus::Unsupported;
+  }
+  virtual SettingsStatus settings_save_custom_phrases(const std::string &,
+                                                       const std::vector<CustomPhraseRow> &,
+                                                       CustomPhraseSnapshot &, std::string &error) {
+    error = "custom phrase editing is not supported by this backend";
+    return SettingsStatus::Unsupported;
+  }
+
   // Link lifecycle. Defaults describe a backend with no transport, so every
   // existing implementation (Mock, in-process Fcitx, test fakes) stays valid and
   // keeps exactly the Stage 4A lifecycle: established, no incarnation, one bind.

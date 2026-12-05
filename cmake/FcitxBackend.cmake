@@ -16,11 +16,12 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_library(FusionFcitxHost SHARED
   src/fcitx/backend.cpp
   src/fcitx/candidate_projection.cpp
+  src/fcitx/custom_phrase_settings.cpp
   src/fcitx/file_ops.cpp)
 target_include_directories(FusionFcitxHost PRIVATE include
   # The pinned addon stages its public addon-function declarations here, next to the
-  # Fcitx5/Core and Fcitx5/Utils headers find_package already provides, so the punctuation
-  # checked-save entry point is compiled against the exact signature it is linked with.
+  # core headers provided by find_package. Punctuation and CustomPhraseDict compile
+  # against the declarations at the same pin as their corresponding static libraries.
   "${FUSION_FCITX5_ROOT}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/fcitx-native/compat"
   "${PThreads4W_INCLUDE_DIR}")
@@ -29,7 +30,7 @@ target_compile_definitions(FusionFcitxHost PRIVATE FUSION_FCITX_HOST_BUILD NOMIN
   _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
 target_compile_options(FusionFcitxHost PRIVATE /W4 /WX /utf-8 /Zc:preprocessor /Zc:__cplusplus
   "/FI${CMAKE_CURRENT_SOURCE_DIR}/cmake/fcitx-native/compat/unistd.h")
-target_link_libraries(FusionFcitxHost PRIVATE Fcitx5::Core LibIME::Pinyin PThreads4W::PThreads4W)
+target_link_libraries(FusionFcitxHost PRIVATE Fcitx5::Core LibIME::Pinyin PThreads4W::PThreads4W bcrypt)
 foreach(addon pinyin pinyinhelper punctuation spell quickphrase clipboard)
   add_library(FusionAddon_${addon} STATIC IMPORTED)
   set_target_properties(FusionAddon_${addon} PROPERTIES

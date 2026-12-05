@@ -505,6 +505,15 @@ void HostServer::Connection::run() {
         pipe->disconnect_client();
       }
       break;
+    case MessageType::SettingsReadCustomPhrasesRequest:
+    case MessageType::SettingsSaveCustomPhrasesRequest:
+      if (settings_capable && settings_client_api >= settings_custom_phrases_api_version) {
+        handle_settings_custom_phrases(frame->type == MessageType::SettingsSaveCustomPhrasesRequest,
+                                       frame->payload);
+      } else {
+        pipe->disconnect_client();
+      }
+      break;
     default: {
       const unsigned type = static_cast<unsigned>(static_cast<std::uint8_t>(frame->type));
       std::fprintf(stderr, "[FusionHost] unknown message type 0x%02x, disconnecting\n", type);
@@ -606,6 +615,7 @@ void HostServer::Connection::handle_settings_hello(const std::vector<std::uint8_
   response_payload.insert(response_payload.end(), status_payload.begin(), status_payload.end());
   send_response(MessageType::SettingsHelloResponse, response_payload);
   settings_capable = status == SettingsStatus::Ok;
+  settings_client_api = settings_capable ? hello->api : 0;
   close_after_settings_request = !settings_capable;
 }
 
@@ -850,6 +860,38 @@ void HostServer::Connection::handle_settings_delete_dictionary(
         "before retrying.");
   }
   send_response(MessageType::SettingsDeleteDictionaryResponse, response_payload);
+  close_after_settings_request = true;
+}
+
+void HostServer::Connection::handle_settings_custom_phrases(
+    bool save, const std::vector<std::uint8_t> &payload) {
+  CustomPhraseSnapshot snapshot;
+  std::string error;
+  SettingsStatus status;
+  if (save) {
+    const auto request = deserialize_custom_phrase_save(payload.data(), payload.size());
+    if (request) {
+      status = backend.settings_save_custom_phrases(request->revision, request->rows, snapshot, error);
+    } else {
+      status = SettingsStatus::Invalid;
+      error = "The custom phrase request is malformed or exceeds the settings bounds.";
+    }
+  } else {
+    if (!payload.empty()) {
+      pipe->disconnect_client();
+      return;
+    }
+    status = backend.settings_read_custom_phrases(snapshot, error);
+  }
+
+  auto response = serialize_settings_status(status, error);
+  if (status == SettingsStatus::Ok && !write_custom_phrase_snapshot(response, snapshot)) {
+    response = serialize_settings_status(save ? SettingsStatus::Indeterminate : SettingsStatus::Error,
+                                         "The custom phrase reply exceeds the settings payload bound.");
+  }
+  send_response(save ? MessageType::SettingsSaveCustomPhrasesResponse :
+                       MessageType::SettingsReadCustomPhrasesResponse,
+                response);
   close_after_settings_request = true;
 }
 
