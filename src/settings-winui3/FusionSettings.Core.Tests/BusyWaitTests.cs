@@ -183,12 +183,17 @@ internal static class BusyWaitTests
         Harness.Check(secondary.TrySet(SettingsValue.Text("6")), "secondary edit accepted");
         Harness.CheckEqual("6", observed?.Scalar, "primary observes the edit in the same notification");
         Harness.Check(observedDirty && primary.HasChanges && secondary.HasChanges, "both placements show unsaved");
+        Harness.CheckEqual(1, workspace.PendingChangeCount, "the status counts the shared setting once");
+        Harness.Check(!workspace.SaveConfirmed, "an edit alone has no save confirmation");
         Harness.Check(primary.TrySet(SettingsValue.Text("7")), "primary edit accepted");
         Harness.CheckEqual("7", secondary.Value.Scalar, "secondary reads the latest edit");
         acceptedValue = "7";
         await workspace.SaveAsync(cancellation.Token).ConfigureAwait(false);
         Harness.CheckEqual(1, writes, "one save request after edits through both placements");
         Harness.Check(!primary.HasChanges && !secondary.HasChanges, "one response clears both markers");
+        Harness.CheckEqual(0, workspace.PendingChangeCount, "confirmed save clears the status count");
+        Harness.Check(workspace.SaveConfirmed && workspace.StatusNotice.Length == 0,
+            "the bar receives confirmation without a configuration-name message");
     }
 
     /// <summary>

@@ -54,6 +54,7 @@ internal static class Program
         WireTests.Run();
         ModelTests.Run();
         KeyTests.Run();
+        WindowsKeyDeliveryTests.Run();
         ShortcutPresetTests.Run();
         ImListAndEndpointTests.Run();
 

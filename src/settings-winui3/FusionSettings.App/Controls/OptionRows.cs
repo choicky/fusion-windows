@@ -442,7 +442,7 @@ public static class OptionRows
 public sealed class SingleKeyPicker : UserControl
 {
     private readonly Func<string, bool> _apply;
-    private readonly Button _button = new() { Padding = new Thickness(10, 4, 10, 4) };
+    private readonly Button _button = new() { Padding = new Thickness(10, 4, 10, 4), MinWidth = 112 };
     private string _value;
     private bool _recording;
 

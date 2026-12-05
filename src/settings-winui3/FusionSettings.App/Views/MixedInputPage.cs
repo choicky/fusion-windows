@@ -14,7 +14,7 @@ public sealed class MixedInputPage : SettingsPageBase
         body.Children.Add(new SettingsRow
         {
             Header = "全拼以 i/u/v 开头的字母候选",
-            Description = "这些候选来自小写字母匹配。不需要时可在“输入 → 模糊拼音”中关闭该项。",
+            Description = PresentationMap.MixedLettersHelp,
         });
         AddAdvanced(body, PresentationMap.PageMixed);
         return page;

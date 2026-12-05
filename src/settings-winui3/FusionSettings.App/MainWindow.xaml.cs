@@ -1,3 +1,4 @@
+using Fusion.Settings.Presentation;
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -199,6 +200,7 @@ public sealed partial class MainWindow : Window
             case nameof(SettingsWorkspace.IsBusy):
             case nameof(SettingsWorkspace.HasChanges):
             case nameof(SettingsWorkspace.SaveSummary):
+            case nameof(SettingsWorkspace.StatusNotice):
             case nameof(SettingsWorkspace.IsLoaded):
             case nameof(SettingsWorkspace.IsConnected):
             case nameof(SettingsWorkspace.NeedsRetry):
@@ -212,9 +214,13 @@ public sealed partial class MainWindow : Window
     {
         var waiting = _workspace.IsWaitingForHost;
         var connection = _workspace.IsConnected ? "输入法后台：已连接" : "输入法后台：未连接";
-        StatusLine.Text = _workspace.IsBusy ? connection + " · 正在通信…" : connection;
+        var count = _workspace.PendingChangeCount;
+        var saveState = count > 0 ? PresentationMap.PendingSettings(count)
+            : _workspace.SaveConfirmed ? PresentationMap.SettingsSaved : string.Empty;
+        StatusLine.Text = saveState.Length == 0 ? connection : connection + " · " + saveState;
 
-        var summary = _workspace.SaveSummary;
+        var summary = waiting ? PresentationMap.SettingsWaiting
+            : _workspace.IsBusy ? PresentationMap.SettingsCommunicating : _workspace.StatusNotice;
         SaveLine.Text = summary;
         SaveLine.Visibility = string.IsNullOrEmpty(summary) ? Visibility.Collapsed : Visibility.Visible;
 
@@ -243,15 +249,6 @@ public sealed partial class MainWindow : Window
         ReloadButton.Visibility = _workspace.IsLoaded ? Visibility.Visible : Visibility.Collapsed;
         ReloadButton.IsEnabled = idle;
 
-        if (_workspace.HasChanges && idle)
-        {
-            StatusLine.Text = connection + " · 有未保存的修改";
-        }
-
-        if (waiting)
-        {
-            StatusLine.Text = connection + " · 等待空闲（修改尚未保存）";
-        }
     }
 
     private async void OnSaveClick(object sender, RoutedEventArgs e)

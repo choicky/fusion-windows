@@ -5,7 +5,7 @@ namespace Fusion.Settings.Presentation;
 public static partial class PresentationMap
 {
     private static PresentedOptionKey AltTriggerKeys => new(OptionDomain.Global, "Hotkey/AltTriggerKeys");
-    private const string ShiftPresetLabel = "使用 Shift";
+    private const string ShiftPresetLabel = "使用左 Shift";
     private const string ShiftPresetDescription = "单按左 Shift，在中文和英文输入之间切换。";
 
     private static PrimaryOptionPlacement[] KeyPlacements() =>

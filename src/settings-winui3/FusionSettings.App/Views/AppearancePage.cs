@@ -57,54 +57,107 @@ public sealed class AppearancePage : SettingsPageBase
         var family = WorkspaceOption.Bind(Workspace, new(OptionDomain.Presentation, "FontFamily"));
         var size = WorkspaceOption.Bind(Workspace, new(OptionDomain.Presentation, "FontSize"));
         var pageSize = WorkspaceOption.Bind(Workspace, new(OptionDomain.Pinyin, "PageSize"));
-        var demo = new ScrollViewer
+        var scroller = new ScrollViewer
         {
             HorizontalScrollMode = ScrollMode.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollMode = ScrollMode.Disabled,
         };
-        var row = new SettingsRow { Header = "实时预览候选条", Description = "随下列设置即时变化。", Details = demo };
-
-        string? lastLayout = null;
-        string? lastFont = null;
-        int lastPoints = -1;
-        int lastCount = -1;
-        BoundOptionRow.Follow(row, Workspace, () =>
+        var row = new SettingsRow
         {
-            var direction = layout?.Value.Scalar ?? "Vertical";
-            var font = family?.Value.Scalar ?? string.Empty;
-            var points = ReadNumber(size?.Value, size?.Description.DefaultValue);
-            var count = Math.Clamp(ReadNumber(pageSize?.Value, pageSize?.Description.DefaultValue), 1, Samples.Length);
-            if ((direction, font, points, count) == (lastLayout, lastFont, lastPoints, lastCount))
-                return;
-            (lastLayout, lastFont, lastPoints, lastCount) = (direction, font, points, count);
+            Header = PresentationMap.CandidatePreviewLabel,
+            Description = PresentationMap.CandidatePreviewDescription,
+            Details = scroller,
+        };
 
-            var candidates = new StackPanel
+        (string Layout, string Font, int Points, int Count)? previous = null;
+        bool expanded = false;
+        void Render()
+        {
+            var snapshot = (
+                Layout: layout?.Value.Scalar ?? "Vertical",
+                Font: family?.Value.Scalar ?? string.Empty,
+                Points: ReadNumber(size?.Value, size?.Description.DefaultValue),
+                Count: Math.Clamp(ReadNumber(pageSize?.Value, pageSize?.Description.DefaultValue), 1, Samples.Length));
+            if (snapshot == previous)
+                return;
+
+            expanded = previous?.Layout == snapshot.Layout && expanded;
+            previous = snapshot;
+            Draw(snapshot);
+        }
+
+        // Candidate-window approximation, not the specification. The Settings client
+        // previews values from the Host schema without referencing the TIP renderer.
+        void Draw((string Layout, string Font, int Points, int Count) snapshot)
+        {
+            var sample = new StackPanel { Spacing = 6 };
+            sample.Children.Add(new TextBlock { Text = PresentationMap.CandidatePreviewInput });
+            sample.Children.Add(Candidates(snapshot, 0));
+            if (snapshot.Layout == "AutoScroll")
             {
-                Orientation = direction == "Vertical" ? Orientation.Vertical : Orientation.Horizontal,
-                Spacing = 12,
-            };
-            for (var index = 0; index < count; index++)
-            {
-                var candidate = new TextBlock
+                if (expanded)
+                    sample.Children.Add(Candidates(snapshot, Math.Min(snapshot.Count, Samples.Length - 1)));
+
+                var toggle = new Button
                 {
-                    Text = $"{index + 1}. {Samples[index]}",
-                    FontSize = Math.Clamp(points * 96.0 / 72.0, 6.0, 96.0),
-                    VerticalAlignment = VerticalAlignment.Center,
+                    Content = expanded ? PresentationMap.CandidatePreviewCollapse : PresentationMap.CandidatePreviewExpand,
                 };
-                if (!string.IsNullOrWhiteSpace(font))
-                    candidate.FontFamily = new FontFamily(font);
-                candidates.Children.Add(candidate);
+                toggle.Click += (_, _) =>
+                {
+                    expanded = !expanded;
+                    Draw(snapshot);
+                };
+                sample.Children.Add(toggle);
             }
 
-            var sample = new StackPanel { Spacing = 8 };
-            sample.Children.Add(new TextBlock { Text = "nǐ hǎo" });
-            sample.Children.Add(candidates);
-            if (direction == "AutoScroll")
-                sample.Children.Add(new TextBlock { Text = "翻页后展开" });
-            demo.Content = sample;
-        });
+            scroller.Content = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(8),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                Child = sample,
+            };
+        }
+
+        BoundOptionRow.Follow(row, Workspace, Render);
         return row;
+    }
+
+    private static StackPanel Candidates((string Layout, string Font, int Points, int Count) snapshot, int offset)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = snapshot.Layout == "Vertical" ? Orientation.Vertical : Orientation.Horizontal,
+            Spacing = 3,
+        };
+        for (var index = 0; index < snapshot.Count; index++)
+        {
+            bool selected = offset == 0 && index == 0;
+            var text = new TextBlock
+            {
+                Text = $"{index + 1}. {Samples[(offset + index) % Samples.Length]}",
+                FontSize = Math.Clamp(snapshot.Points * 96.0 / 72.0, 6.0, 96.0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            if (!string.IsNullOrWhiteSpace(snapshot.Font))
+                text.FontFamily = new FontFamily(snapshot.Font);
+            if (selected)
+                text.Foreground = (Brush)Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"];
+
+            panel.Children.Add(new Border
+            {
+                Padding = new Thickness(8, 3, 8, 3),
+                CornerRadius = new CornerRadius(4),
+                Background = selected ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"] : null,
+                Child = text,
+            });
+        }
+
+        return panel;
     }
 
     private static FrameworkElement FontSlider(OptionDescription option, SettingsValue current,

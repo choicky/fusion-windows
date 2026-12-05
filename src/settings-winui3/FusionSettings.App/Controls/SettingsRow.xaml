@@ -20,6 +20,9 @@
                                TextWrapping="Wrap" Visibility="Collapsed"/>
                     <TextBlock x:Name="SecondaryText" Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed"/>
+                    <TextBlock x:Name="CautionText" Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                               TextWrapping="Wrap" Visibility="Collapsed"/>
                     <TextBlock x:Name="AttentionText" Style="{StaticResource CaptionTextBlockStyle}"
                                TextWrapping="Wrap" Visibility="Collapsed"><Run x:Name="AttentionLabel" FontWeight="SemiBold"
                                Foreground="{ThemeResource SystemFillColorCautionBrush}"/><Run x:Name="AttentionDetail"/></TextBlock>

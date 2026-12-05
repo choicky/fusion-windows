@@ -56,6 +56,26 @@ public sealed partial class SettingsRow : UserControl
         AttentionText.Visibility = Shown(label.Length != 0);
     }
 
+    public string Caution
+    {
+        get => CautionText.Text;
+        set
+        {
+            CautionText.Text = value;
+            CautionText.Visibility = Shown(value.Length != 0);
+        }
+    }
+
+    public FrameworkElement? LeadingControl
+    {
+        get => IconHost.Content as FrameworkElement;
+        set
+        {
+            IconHost.Content = value;
+            IconHost.Visibility = Shown(value is not null);
+        }
+    }
+
     public IconElement? LeadingIcon
     {
         get => IconHost.Content as IconElement;

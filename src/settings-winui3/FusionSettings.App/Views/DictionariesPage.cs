@@ -17,13 +17,7 @@ public sealed class DictionariesPage : SettingsPageBase
     protected override UIElement BuildContent()
     {
         session ??= new DictionaryPageSession(Workspace.Endpoint);
-        var page = PageChrome.Create("词库", "用哪些词、怎么学", out var body);
-        page.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        if (page.Content is Microsoft.UI.Xaml.Controls.StackPanel column)
-        {
-            column.HorizontalAlignment = HorizontalAlignment.Stretch;
-            column.MaxWidth = 1100;
-        }
+        var page = PageChrome.Create("词库", "用哪些词、怎么学", out var body, maximumWidth: 1100);
         body.Children.Add(session.CreateResultBar());
         const string entry = PresentationMap.PageDictionaries;
         body.Children.Add(new BaseDictionarySection(PresentationMap.DictionaryBase,

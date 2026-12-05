@@ -102,6 +102,12 @@ internal static class OptionInventoryTests
         foreach (var keyFromHost in keys)
         {
             var unsupportedOption = PresentationMap.Unsupported.Any(item => item.Key == keyFromHost);
+            if (keyFromHost.Domain == OptionDomain.Fuzzy)
+            {
+                var label = PresentationMap.Find(keyFromHost)?.Primary.Label;
+                Harness.Check(label?.Any(character => character is >= '\u4e00' and <= '\u9fff') == true,
+                    $"packaged fuzzy option {keyFromHost.Name} has a Chinese label");
+            }
             Harness.Check(PresentationMap.Covers(keyFromHost), $"packaged Host option is reachable: {keyFromHost}");
             Harness.CheckEqual(unsupportedOption ? 0 : 1, rendered[keyFromHost].Count(row => !row.IsSecondary),
                 $"packaged Host option has one reachable primary or is unsupported: {keyFromHost}");

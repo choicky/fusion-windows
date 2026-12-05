@@ -13,13 +13,15 @@ namespace Fusion.Settings.App.Controls;
 internal static class BoundOptionRow
 {
     internal static SettingsRow Create(SettingsWorkspace workspace, PresentedRow item,
-        WorkspaceOption binding, Func<SettingsValue, Func<SettingsValue, bool>, FrameworkElement>? createEditor = null)
+        WorkspaceOption binding, Func<SettingsValue, Func<SettingsValue, bool>, FrameworkElement>? createEditor = null,
+        SettingsRow? targetRow = null, Action<bool>? renderPending = null)
     {
         var placement = item.Placement;
         var option = binding.Description;
         var name = placement.Label ?? option.Description;
         var help = placement.Help ?? string.Empty;
-        var row = new SettingsRow { Header = string.IsNullOrWhiteSpace(name) ? option.Name : name };
+        var label = string.IsNullOrWhiteSpace(name) ? option.Name : name;
+        var row = targetRow ?? new SettingsRow { Header = label };
         var editor = new ContentControl();
         var dependency = item.Dependency is { } rule
             ? WorkspaceOption.Bind(workspace, rule.Controller)
@@ -57,7 +59,7 @@ internal static class BoundOptionRow
                 var control = createEditor is null
                     ? OptionRows.CreateControl(option, value, Apply, overlap, placement.EnumLabels)
                     : createEditor(value, Apply);
-                AutomationProperties.SetName(control, row.Header);
+                AutomationProperties.SetName(control, label);
                 editor.Content = control;
             }
 
@@ -65,7 +67,11 @@ internal static class BoundOptionRow
                 string.Equals(dependency.Value.Scalar, condition.DisabledValue, StringComparison.OrdinalIgnoreCase);
             editor.IsEnabled = !disabled;
             row.Description = disabled ? (help + " " + item.Dependency!.Reason).Trim() : help;
-            row.SetAttention(binding.HasChanges ? "未保存" : string.Empty, " · 点“保存”后生效");
+            row.Caution = PresentationMap.KeyDeliveryWarning(WindowsKeyDelivery.ForValue(option, value));
+            if (renderPending is null)
+                row.SetAttention(binding.HasChanges ? "未保存" : string.Empty, " · 点“保存”后生效");
+            else
+                renderPending(binding.HasChanges);
         }
 
         bool Apply(SettingsValue next)

@@ -10,13 +10,13 @@ namespace Fusion.Settings.App.Views;
 public static class PageChrome
 {
     /// <summary>A page with a title, a one-line purpose, and a scrollable body.</summary>
-    public static ScrollViewer Create(string title, string subtitle, out StackPanel body)
+    public static ScrollViewer Create(string title, string subtitle, out StackPanel body, double maximumWidth = 880)
     {
         var column = new StackPanel
         {
             Spacing = 16,
-            MaxWidth = 880,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MaxWidth = maximumWidth,
+            HorizontalAlignment = HorizontalAlignment.Left,
         };
 
         column.Children.Add(new TextBlock
@@ -36,9 +36,12 @@ public static class PageChrome
         body = new StackPanel { Spacing = 24 };
         column.Children.Add(body);
 
+        var viewport = new Grid();
+        viewport.Children.Add(column);
+        viewport.SizeChanged += (_, args) => column.Width = Math.Min(args.NewSize.Width, maximumWidth);
         return new ScrollViewer
         {
-            Content = column,
+            Content = viewport,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(32, 24, 32, 32),
             HorizontalScrollMode = ScrollMode.Disabled,
