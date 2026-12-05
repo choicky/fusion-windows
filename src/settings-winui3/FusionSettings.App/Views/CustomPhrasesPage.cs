@@ -139,8 +139,8 @@ public sealed class CustomPhrasesPage : SettingsPageBase
         var value = new TextBox
         {
             Header = PresentationMap.CustomPhraseValue,
-            Text = entry.Value,
             AcceptsReturn = true,
+            Text = entry.Value,
             TextWrapping = TextWrapping.Wrap,
             MinHeight = 100,
             MaxHeight = 260,
