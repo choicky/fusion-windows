@@ -2,6 +2,7 @@
 #include "fusion/settings_protocol.hpp"
 #include "candidate_projection.hpp"
 #include "presentation_config.hpp"
+#include "dictionary_file_ops.hpp"
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/iniparser.h>
 #include <fcitx-config/rawconfig.h>
@@ -81,6 +82,9 @@ constexpr std::size_t candidate_page_bytes = 16384;
 constexpr std::size_t preedit_segment_bound = 16;
 // Engineering bounds for this PoC only; D072 numerical policy remains OPEN.
 constexpr auto request_wait = std::chrono::seconds(2);
+// Reserve half the request deadline for dispatch, marker handling and reload.
+constexpr auto dictionary_retry_budget = request_wait / 2;
+static_assert(dictionary_retry_budget < request_wait);
 constexpr char input_method_config_prefix[] = "fcitx://config/inputmethod/";
 // The official Fcitx global-configuration URI (fcitx5 modules/dbus/dbusmodule.cpp
 // globalConfigPath). It is served here with the same GetConfig/SetConfig messages
@@ -1323,9 +1327,9 @@ public:
               !ensure_dictionary_marker(marker, markerCreated, taskError)) {
             return SettingsStatus::Error;
           }
-          if (!MoveFileExW(staging->path().c_str(), target.c_str(),
-                           replacing ? MOVEFILE_REPLACE_EXISTING : 0)) {
-            taskError = "The dictionary file could not be replaced.";
+          const auto replacement = replace_dictionary_file(
+              staging->path(), target, replacing, dictionary_retry_budget, taskError);
+          if (replacement != SettingsStatus::Ok) {
             std::error_code rollbackError;
             if (markerCreated) {
               fs::remove(marker, rollbackError);
@@ -1335,7 +1339,7 @@ public:
                            rollbackError.message();
               return SettingsStatus::Indeterminate;
             }
-            return SettingsStatus::Error;
+            return replacement;
           }
           staging->keep();
           return SettingsStatus::Ok;
@@ -1471,16 +1475,9 @@ public:
           if (reload_dictionaries_now(taskError) != SettingsStatus::Ok) {
             return restore(SettingsStatus::Error);
           }
-          // One Host operation, bounded below the existing settings deadline.
-          const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(750);
-          while (!DeleteFileW(file.c_str())) {
-            const DWORD reason = GetLastError();
-            if (reason != ERROR_SHARING_VIOLATION || std::chrono::steady_clock::now() >= deadline) {
-              taskError = "The dictionary file could not be deleted: " +
-                          std::error_code(static_cast<int>(reason), std::system_category()).message();
-              return restore(SettingsStatus::Error);
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+          if (const auto deleted = delete_dictionary_file(file, dictionary_retry_budget, taskError);
+              deleted != SettingsStatus::Ok) {
+            return restore(deleted);
           }
           // Only now that the dictionary itself is gone does the marker go. It is a stale
           // marker for a file that no longer exists if this fails, so the result is reported

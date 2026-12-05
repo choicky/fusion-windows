@@ -34,6 +34,18 @@ internal static class Program
             return Harness.Report();
         }
 
+        if (args is ["--dictionary-only"])
+        {
+            if (!TryIsolatedEndpoint(out _) ||
+                string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FUSION_SETTINGS_GLOBAL_PROFILE")))
+            {
+                Console.Error.WriteLine("Set the isolated dictionary Host endpoint and profile.");
+                return 2;
+            }
+            await DictionarySectionAsync().ConfigureAwait(false);
+            return Harness.Report();
+        }
+
         // A post-restart check is a different run on purpose: the Host has been stopped and
         // started again against the same profile, and all this run does is read what the
         // previous one wrote. Nothing is edited, so nothing is overwritten.
@@ -205,6 +217,7 @@ internal static class Program
 
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await DictionaryTests.RunAsync(endpoint, profile, cancellation.Token).ConfigureAwait(false);
+        await DictionaryReplacementTests.RunAsync(endpoint, profile, cancellation.Token).ConfigureAwait(false);
     }
 
     private static async Task PartialSaveSectionAsync()
