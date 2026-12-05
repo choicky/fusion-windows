@@ -821,6 +821,45 @@ void test_protocol() {
             "settings messages carry their own version, not the TIP protocol's");
   }
 
+  {
+    const std::string revision(custom_phrase_revision_length, 'a');
+    const std::vector<CustomPhraseRow> rows{
+        {"ni", 2147483647, "Line 1\n\"line 2\"", false},
+        {"ni", 2147483647, "Line 1\n\"line 2\"", false},
+        {"ni", 101, "same key", true},
+    };
+    std::vector<std::uint8_t> payload;
+    require(settings_detail::write_string(payload, revision), "phrase request writes revision");
+    require(settings_detail::write_custom_phrase_rows(payload, rows), "phrase request fits payload");
+    const auto request = deserialize_custom_phrase_save(payload.data(), payload.size());
+    require(request && request->revision == revision && request->rows == rows,
+            "structured rows, disabled state, high order and duplicates round-trip");
+    const auto frame = frame_message(MessageType::SettingsSaveCustomPhrasesResponse, payload);
+    const auto decoded_frame = parse_header(frame.data(), frame.size());
+    require(decoded_frame && decoded_frame->type == MessageType::SettingsSaveCustomPhrasesResponse,
+            "final phrase message is accepted by frame parser");
+
+    payload.back() = 2;
+    require(!deserialize_custom_phrase_save(payload.data(), payload.size()), "invalid enabled flag rejected");
+    payload.back() = 1;
+    payload.push_back(0);
+    require(!deserialize_custom_phrase_save(payload.data(), payload.size()), "trailing payload rejected");
+
+    std::vector<std::uint8_t> oversized(max_settings_payload + 1);
+    require(!deserialize_custom_phrase_save(oversized.data(), oversized.size()), "over-bound payload rejected");
+    auto reply = serialize_settings_status(SettingsStatus::Ok, {});
+    require(!write_custom_phrase_snapshot(reply, {revision, std::vector<CustomPhraseRow>(max_custom_phrase_rows + 1), false}),
+            "too many reply rows rejected");
+
+    auto conflict = serialize_settings_status(SettingsStatus::Conflict, "Changed");
+    detail::Reader phrase_reader{conflict.data(), conflict.size()};
+    detail::Reader settings_reader{conflict.data(), conflict.size()};
+    const auto prefix = deserialize_settings_status(phrase_reader, true);
+    require(prefix && prefix->status == SettingsStatus::Conflict, "phrase decoder accepts Conflict");
+    require(!deserialize_settings_status(settings_reader), "old settings replies still reject Conflict");
+    std::cout << "Custom phrase protocol: 10 checks passed\n";
+  }
+
   // The page's presentation half (the popup font) round-trips with the page it is drawn
   // on, and a size outside any usable range is rejected rather than clamped.
   {
@@ -3261,6 +3300,113 @@ void test_integration() {
 // this selects Shuangpin through the existing settings protocol, then checks the
 // first candidate for two Ziranma words. The package and the Host log are prepared
 // and checked by the driver; this mode asserts the engine result over IPC.
+void test_custom_phrase_typing() {
+  const char *configured = std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+  if (configured == nullptr || !std::string_view(configured).starts_with("phrase-r66-") ||
+      is_production_endpoint(wide_from_utf8(configured))) {
+    throw std::runtime_error("custom phrase typing requires a writable isolated test endpoint");
+  }
+  const std::wstring device = std::wstring(pipe_device_path_prefix) + wide_from_utf8(configured);
+  auto backend = make_ipc_backend(device, std::chrono::milliseconds(2000));
+  require(backend && backend->healthy(), "custom phrase typing uses the packaged Host");
+  const auto before = backend->link_status().host_incarnation;
+
+  const auto request = [&](MessageType type, MessageType response,
+                           const std::vector<std::uint8_t> &payload, SettingsStatus expected) {
+    PipeClient client(device);
+    std::uint64_t incarnation = 0;
+    SettingsStatus handshake = SettingsStatus::Error;
+    require(connect_settings_client(client, protocol_version, settings_api_version, incarnation, handshake) &&
+                handshake == SettingsStatus::Ok && incarnation == before,
+            "custom phrase settings handshake uses the same Host as typing");
+    auto reply = settings_request(client, type, payload, incarnation);
+    require(reply && reply->type == response, "Host returned the custom phrase response");
+    detail::Reader reader{reply->payload.data(), reply->payload.size()};
+    const auto status = deserialize_settings_status(reader, true);
+    require(status && status->status == expected,
+            status ? status->error.c_str() : "custom phrase response has no status");
+    CustomPhraseSnapshot snapshot;
+    if (expected == SettingsStatus::Ok) {
+      const auto revision = reader.read_string();
+      const auto noncanonical = reader.read_u8();
+      require(revision && noncanonical && settings_detail::read_custom_phrase_rows(reader, snapshot.rows),
+              "Host returned a structured phrase snapshot");
+      snapshot.revision = *revision;
+    }
+    return snapshot;
+  };
+
+  const auto load = [&] {
+    return request(MessageType::SettingsReadCustomPhrasesRequest, MessageType::SettingsReadCustomPhrasesResponse,
+                   {}, SettingsStatus::Ok);
+  };
+  const auto save = [&](const std::string &revision, const CustomPhraseRow &row,
+                        SettingsStatus expected = SettingsStatus::Ok) {
+    std::vector<std::uint8_t> payload;
+    require(settings_detail::write_string(payload, revision) &&
+                settings_detail::write_custom_phrase_rows(payload, {row}),
+            "fixture request fits the phrase bounds");
+    return request(MessageType::SettingsSaveCustomPhrasesRequest, MessageType::SettingsSaveCustomPhrasesResponse,
+                   payload, expected);
+  };
+  const auto initial = load();
+  require(initial.rows.empty(), "typing fixture starts with no phrases");
+  CustomPhraseRow phrase{"nihao", 1, "云舟短语验收", true};
+  const auto saved = save(initial.revision, phrase);
+
+  SemanticController controller(906, 64, *backend);
+  const auto dispatch = [&](const KeyAction &key) {
+    const auto result = controller.begin_key(key, true);
+    require(result.eaten && result.backend_session_id, "typing fixture reached the backend");
+    std::string committed;
+    for (const auto &work : result.frontend) {
+      if (work.operation.type == BackendOperation::Type::SetPreedit) {
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+      } else if (work.operation.type == BackendOperation::Type::CommitText) {
+        committed += work.operation.text;
+        if (const auto ticket = controller.open_effect(work.key))
+          controller.settle_effect(*ticket, EditResult::AppliedReadback);
+      }
+    }
+    return committed;
+  };
+  const auto type = [&] {
+    for (const auto character : std::string_view("nihao"))
+      dispatch(physical(character));
+  };
+  const auto space = translate_key(0x20, false, false, false);
+  type();
+  auto page = controller.displayed_page();
+  require(page && !page->entries.empty() && page->entries.front().text == phrase.value,
+          "an enabled custom phrase appears as the first candidate");
+  const auto committed = dispatch(space);
+  require(committed == phrase.value, "the first candidate commits the exact saved phrase");
+
+  type();
+  phrase.enabled = false;
+  (void)save(saved.revision, phrase, SettingsStatus::Busy);
+  require(load().revision == saved.revision, "Busy keeps the committed file revision");
+  dispatch(translate_key(0x1b, false, false, false));
+  require(save(saved.revision, phrase).rows == std::vector<CustomPhraseRow>{phrase},
+          "the same draft succeeds after the composition ends");
+
+  type();
+  page = controller.displayed_page();
+  require(page && !page->entries.empty(), "ordinary Pinyin still produces candidates");
+  require(std::ranges::none_of(page->entries, [&](const auto &entry) { return entry.text == phrase.value; }),
+          "disabled custom phrase disappears from the candidate page");
+  const auto disabled_commit = dispatch(space);
+  require(disabled_commit != phrase.value, "a disabled phrase is not committed");
+  const auto after = backend->link_status().host_incarnation;
+  require(before != 0 && before == after, "the packaged Host incarnation did not change");
+  controller.destroy();
+
+  std::cout << "Custom phrase typing: 9 behavior checks passed\n"
+            << "host incarnation before=" << before << " after=" << after
+            << "\nenabled candidate and commit=" << committed
+            << "\ndisabled absent; ordinary commit=" << disabled_commit << "\n";
+}
+
 void test_relocated() {
   if (std::getenv("FUSION_STAGE4A_SKIP_INTEGRATION")) {
     std::cout << "SKIP relocated (FUSION_STAGE4A_SKIP_INTEGRATION set)\n";
@@ -4075,6 +4221,13 @@ int main(int argc, char *argv[]) {
       test_integration();
 #else
       std::fprintf(stderr, "integration mode requires the FUSION_WITH_FCITX5 build\n");
+      return 1;
+#endif
+    } else if (mode == "custom-phrase-typing") {
+#ifdef FUSION_WITH_FCITX5
+      test_custom_phrase_typing();
+#else
+      std::fprintf(stderr, "custom-phrase-typing requires the FUSION_WITH_FCITX5 build\n");
       return 1;
 #endif
     } else if (mode == "relocated") {

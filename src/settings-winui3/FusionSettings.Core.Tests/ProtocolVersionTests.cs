@@ -51,6 +51,43 @@ internal static class ProtocolVersionTests
         Console.WriteLine($"   C++ {cpp} ({header}) vs C# {WireLimits.ProtocolVersion}");
         Harness.CheckEqual(WireLimits.ProtocolVersion, cpp,
             "WireLimits.ProtocolVersion matches fusion::ipc::protocol_version");
+
+        var settingsHeader = FindSource("include", "fusion", "settings_protocol.hpp");
+        Harness.Check(settingsHeader is not null, "the C++ settings protocol header is reachable");
+        if (settingsHeader is null)
+            return;
+
+        var settings = File.ReadAllText(settingsHeader);
+        CheckLiteral(settings, "settings_api_version", WireLimits.SettingsApiVersion);
+        CheckLiteral(settings, "settings_api_min_version", WireLimits.SettingsApiMinVersion);
+        CheckLiteral(settings, "max_custom_phrase_rows", WireLimits.MaxCustomPhraseRows);
+        CheckLiteral(settings, "custom_phrase_revision_length", WireLimits.CustomPhraseRevisionLength);
+        foreach (var type in new[] { MessageType.SettingsReadCustomPhrasesRequest,
+            MessageType.SettingsReadCustomPhrasesResponse, MessageType.SettingsSaveCustomPhrasesRequest,
+            MessageType.SettingsSaveCustomPhrasesResponse })
+        {
+            CheckLiteral(text, type.ToString(), (uint)type);
+        }
+
+        Harness.Check(Regex.IsMatch(text, @"max_message_type\s*=\s*static_cast<std::uint8_t>\(MessageType::SettingsSaveCustomPhrasesResponse\)"),
+            "native frame ceiling includes the final phrase response");
+        var modelHeader = FindSource("include", "fusion", "settings.hpp");
+        Harness.Check(modelHeader is not null, "the C++ settings model header is reachable");
+        if (modelHeader is not null)
+            CheckLiteral(File.ReadAllText(modelHeader), "Conflict", (uint)Fusion.Settings.Model.SettingsStatus.Conflict);
+    }
+
+    private static void CheckLiteral(string text, string name, uint expected)
+    {
+        var match = Regex.Match(text, $@"\b{Regex.Escape(name)}\s*=\s*(0x[0-9a-fA-F]+|\d+)\s*[,;]");
+        Harness.Check(match.Success, $"C++ declares {name}");
+        if (match.Success)
+        {
+            var digits = match.Groups[1].Value;
+            uint value = digits.StartsWith("0x", StringComparison.Ordinal)
+                ? Convert.ToUInt32(digits[2..], 16) : Convert.ToUInt32(digits, 10);
+            Harness.CheckEqual(expected, value, $"{name} matches the C# value");
+        }
     }
 
     /// <summary>
