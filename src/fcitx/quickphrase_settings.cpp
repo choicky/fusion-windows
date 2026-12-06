@@ -561,13 +561,53 @@ bool write_backup(const fs::path &directory, const std::string &set_name,
   return false;
 }
 
+bool all_digits(std::wstring_view text) {
+  return !text.empty() && std::ranges::all_of(text, [](wchar_t c) {
+    return c >= L'0' && c <= L'9';
+  });
+}
+
+// A backup of this exact set: the set stem, ".", an eight-six-three digit stamp, an
+// optional "-<attempt>" and ".bak". The stamp shape matters: the set "foo" must not
+// prune the backups of a set named "foo.bar", whose names also start with "foo.".
+bool is_backup_of(std::wstring_view stem, std::wstring_view filename) {
+  constexpr std::wstring_view suffix = L".bak";
+  if (!filename.starts_with(stem) || !filename.ends_with(suffix)) {
+    return false;
+  }
+  filename.remove_prefix(stem.size());
+  filename.remove_suffix(suffix.size());
+  if (!filename.starts_with(L".")) {
+    return false;
+  }
+  filename.remove_prefix(1);
+  const auto take_digits = [&filename](std::size_t count) {
+    if (filename.size() < count || !all_digits(filename.substr(0, count))) {
+      return false;
+    }
+    filename.remove_prefix(count);
+    return true;
+  };
+  const auto take_dash = [&filename]() {
+    if (!filename.starts_with(L"-")) {
+      return false;
+    }
+    filename.remove_prefix(1);
+    return true;
+  };
+  if (!take_digits(8) || !take_dash() || !take_digits(6) || !take_dash() || !take_digits(3)) {
+    return false;
+  }
+  return filename.empty() || (take_dash() && all_digits(filename));
+}
+
 // Keep the newest five backups of this set; the others are removed as housekeeping.
 void prune_backups(const fs::path &directory, const std::string &set_name) {
   const auto stem = path_from_utf8(set_name);
   if (stem.empty()) {
     return;
   }
-  const auto prefix = stem.wstring() + L".";
+  const auto stem_text = stem.wstring();
   std::vector<std::wstring> names;
   std::error_code ec;
   fs::directory_iterator iterator(directory, ec);
@@ -579,8 +619,7 @@ void prune_backups(const fs::path &directory, const std::string &set_name) {
       break;
     }
     const auto filename = iterator->path().filename().wstring();
-    if (filename.size() > prefix.size() + 4 && filename.starts_with(prefix) &&
-        filename.ends_with(L".bak")) {
+    if (is_backup_of(stem_text, filename)) {
       names.push_back(filename);
     }
   }
