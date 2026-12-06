@@ -161,7 +161,8 @@ internal static class CustomPhraseTests
             new byte[WireLimits.MaxSettingsPayload + 1], token).ConfigureAwait(false);
         Harness.CheckEqual(SettingsStatus.Invalid, oversized, "real Host rejects an over-bound frame before saving");
         Harness.CheckEqual(noncanonicalHash, Hash(path), "all rejections leave the bytes unchanged");
-        await workspace.SaveWithCustomPhraseConfirmationAsync(true, token).ConfigureAwait(false);
+        await workspace.SaveWithCustomPhraseConfirmationAsync(true, cancellationToken: token)
+            .ConfigureAwait(false);
         Harness.Check(workspace.CustomPhrases is { HasChanges: false, Noncanonical: false },
             "a confirmed save rewrites the file in canonical form");
         Harness.CheckEqual(PresentationMap.CustomPhraseSaved, workspace.CustomPhraseNotice, "the save is confirmed");
