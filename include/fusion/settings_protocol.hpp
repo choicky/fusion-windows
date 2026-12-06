@@ -18,10 +18,21 @@ namespace fusion::ipc {
 // usable because it must keep the older messages intact.
 //
 // Version 3 added pinyin dictionary management. Version 4 adds structured custom phrases.
-inline constexpr std::uint32_t settings_api_version = 4;
-inline constexpr std::uint32_t settings_custom_phrases_api_version = settings_api_version;
+// Version 5 adds QuickPhrase set management. A v5 client requires a v5 Host (the handshake
+// refuses a v4 Host with VersionMismatch); a v5 Host keeps serving v1-v4 messages and
+// serves the new ones only after a v5 handshake.
+inline constexpr std::uint32_t settings_api_version = 5;
+inline constexpr std::uint32_t settings_custom_phrases_api_version = 4;
+inline constexpr std::uint32_t settings_quick_phrase_api_version = settings_api_version;
 inline constexpr std::size_t max_custom_phrase_rows = 1024;
 inline constexpr std::size_t custom_phrase_revision_length = 65;
+// QuickPhrase bounds, set from the largest shipped set (emoji-eac.mb: 1,957 records,
+// 40,280 bytes, longest keyword 45 bytes, longest phrase 28 bytes, ~52 KiB encoded).
+// Entries and encoded bytes are both enforced, and neither truncates: a set that does not
+// fit is refused, never shortened. 524288 is 512 KiB.
+inline constexpr std::size_t max_quickphrase_entries = 8192;
+inline constexpr std::size_t max_quickphrase_payload = 524288;
+inline constexpr std::size_t quickphrase_revision_length = 65;
 inline constexpr std::uint32_t settings_api_min_version = 1;
 inline constexpr std::size_t max_settings_payload = 60 * 1024;
 inline constexpr std::size_t max_settings_nodes = 4096;
@@ -549,6 +560,225 @@ inline std::optional<SaveCustomPhrases> deserialize_custom_phrase_save(const std
   return request;
 }
 
+namespace settings_detail {
+
+// One QuickPhrase record. Both strings are bounded by max_string_length; the phrase may be
+// empty because the upstream loader keeps `key ""` as a record.
+inline bool write_quick_phrase_entries(std::vector<std::uint8_t> &out,
+                                       const std::vector<QuickPhraseEntry> &entries) {
+  if (entries.size() > max_quickphrase_entries) {
+    return false;
+  }
+  detail::write_u32(out, static_cast<std::uint32_t>(entries.size()));
+  for (const auto &entry : entries) {
+    if (!write_string(out, entry.keyword) || !write_string(out, entry.phrase) ||
+        out.size() > max_quickphrase_payload) {
+      return false;
+    }
+  }
+  return out.size() <= max_quickphrase_payload;
+}
+
+inline bool read_quick_phrase_entries(detail::Reader &reader,
+                                      std::vector<QuickPhraseEntry> &entries) {
+  const auto count = reader.read_u32();
+  if (!count || *count > max_quickphrase_entries) {
+    return false;
+  }
+  entries.clear();
+  entries.reserve(*count);
+  for (std::uint32_t index = 0; index < *count; ++index) {
+    auto keyword = reader.read_string();
+    auto phrase = reader.read_string();
+    if (!keyword || !phrase) {
+      return false;
+    }
+    entries.push_back({std::move(*keyword), std::move(*phrase)});
+  }
+  return true;
+}
+
+// Flags: user copy, installed copy, enabled, toggleable. Bits outside these four are a
+// payload from a build this one does not implement and are refused.
+inline constexpr std::uint8_t quick_phrase_flags = 0x0F;
+
+inline bool write_quick_phrase_set(std::vector<std::uint8_t> &out, const QuickPhraseSet &set) {
+  std::uint8_t flags = 0;
+  if (set.user_copy) {
+    flags |= 0x01;
+  }
+  if (set.installed) {
+    flags |= 0x02;
+  }
+  if (set.enabled) {
+    flags |= 0x04;
+  }
+  if (set.toggleable) {
+    flags |= 0x08;
+  }
+  if (!write_string(out, set.name)) {
+    return false;
+  }
+  detail::write_u8(out, flags);
+  detail::write_u32(out, set.entries);
+  return true;
+}
+
+inline bool read_quick_phrase_set(detail::Reader &reader, QuickPhraseSet &set) {
+  auto name = reader.read_string();
+  auto flags = reader.read_u8();
+  auto entries = reader.read_u32();
+  if (!name || !flags || (*flags & ~quick_phrase_flags) != 0 || !entries) {
+    return false;
+  }
+  set = QuickPhraseSet{std::move(*name), (*flags & 0x01) != 0, (*flags & 0x02) != 0,
+                       (*flags & 0x04) != 0, (*flags & 0x08) != 0, *entries};
+  return true;
+}
+
+} // namespace settings_detail
+
+inline bool write_quick_phrase_set_list(std::vector<std::uint8_t> &out,
+                                        const QuickPhraseSetList &list) {
+  if (list.sets.size() > max_settings_map_entries) {
+    return false;
+  }
+  detail::write_u32(out, static_cast<std::uint32_t>(list.sets.size()));
+  for (const auto &set : list.sets) {
+    if (!settings_detail::write_quick_phrase_set(out, set)) {
+      return false;
+    }
+  }
+  return out.size() <= max_settings_payload;
+}
+
+inline bool read_quick_phrase_set_list(detail::Reader &reader, QuickPhraseSetList &list) {
+  auto count = reader.read_u32();
+  if (!count || *count > max_settings_map_entries) {
+    return false;
+  }
+  list.sets.clear();
+  list.sets.reserve(*count);
+  for (std::uint32_t index = 0; index < *count; ++index) {
+    QuickPhraseSet set;
+    if (!settings_detail::read_quick_phrase_set(reader, set)) {
+      return false;
+    }
+    list.sets.push_back(std::move(set));
+  }
+  return true;
+}
+
+inline bool write_quick_phrase_snapshot(std::vector<std::uint8_t> &out,
+                                        const QuickPhraseSnapshot &snapshot) {
+  if (snapshot.revision.size() != quickphrase_revision_length ||
+      !settings_detail::write_string(out, snapshot.revision)) {
+    return false;
+  }
+  detail::write_u8(out, snapshot.noncanonical ? 1 : 0);
+  detail::write_u8(out, snapshot.user_copy ? 1 : 0);
+  detail::write_u32(out, snapshot.skipped_lines);
+  return settings_detail::write_quick_phrase_entries(out, snapshot.entries);
+}
+
+inline bool read_quick_phrase_snapshot(detail::Reader &reader, QuickPhraseSnapshot &snapshot) {
+  auto revision = reader.read_string();
+  auto noncanonical = reader.read_u8();
+  auto user_copy = reader.read_u8();
+  auto skipped = reader.read_u32();
+  if (!revision || revision->size() != quickphrase_revision_length || !noncanonical ||
+      *noncanonical > 1 || !user_copy || *user_copy > 1 || !skipped) {
+    return false;
+  }
+  QuickPhraseSnapshot parsed;
+  if (!settings_detail::read_quick_phrase_entries(reader, parsed.entries)) {
+    return false;
+  }
+  parsed.revision = std::move(*revision);
+  parsed.noncanonical = *noncanonical == 1;
+  parsed.user_copy = *user_copy == 1;
+  parsed.skipped_lines = *skipped;
+  snapshot = std::move(parsed);
+  return true;
+}
+
+// The set name is a request field only. The Host resolves it against the set list it
+// enumerated, so a name can never be joined into a path.
+inline std::vector<std::uint8_t> serialize_settings_quick_phrase_name_request(
+    const std::string &name) {
+  std::vector<std::uint8_t> payload;
+  if (!settings_detail::write_string(payload, name)) {
+    payload.clear();
+  }
+  return payload;
+}
+
+inline bool deserialize_settings_quick_phrase_name_request(const std::uint8_t *data,
+                                                           std::size_t size, std::string &name) {
+  if (size > max_settings_payload) {
+    return false;
+  }
+  detail::Reader reader{data, size};
+  auto read_name = reader.read_string();
+  if (!read_name || !reader.at_end()) {
+    return false;
+  }
+  name = std::move(*read_name);
+  return true;
+}
+
+inline std::vector<std::uint8_t> serialize_settings_quick_phrase_enabled_request(
+    const std::string &name, bool enabled) {
+  std::vector<std::uint8_t> payload;
+  if (!settings_detail::write_string(payload, name)) {
+    payload.clear();
+    return payload;
+  }
+  detail::write_u8(payload, enabled ? 1 : 0);
+  return payload;
+}
+
+inline bool deserialize_settings_quick_phrase_enabled_request(const std::uint8_t *data,
+                                                              std::size_t size, std::string &name,
+                                                              bool &enabled) {
+  if (size > max_settings_payload) {
+    return false;
+  }
+  detail::Reader reader{data, size};
+  auto read_name = reader.read_string();
+  auto flag = reader.read_u8();
+  if (!read_name || !flag || *flag > 1 || !reader.at_end()) {
+    return false;
+  }
+  name = std::move(*read_name);
+  enabled = *flag == 1;
+  return true;
+}
+
+struct SaveQuickPhraseSet {
+  std::string name;
+  std::string revision;
+  std::vector<QuickPhraseEntry> entries;
+};
+
+inline std::optional<SaveQuickPhraseSet> deserialize_quick_phrase_save(const std::uint8_t *data,
+                                                                       std::size_t size) {
+  if (size > max_quickphrase_payload) {
+    return std::nullopt;
+  }
+  detail::Reader reader{data, size};
+  auto name = reader.read_string();
+  auto revision = reader.read_string();
+  SaveQuickPhraseSet request;
+  if (!name || !revision || revision->size() != quickphrase_revision_length ||
+      !settings_detail::read_quick_phrase_entries(reader, request.entries) || !reader.at_end()) {
+    return std::nullopt;
+  }
+  request.name = std::move(*name);
+  request.revision = std::move(*revision);
+  return request;
+}
+
 inline std::vector<std::uint8_t> serialize_settings_status(SettingsStatus status,
                                                            const std::string &error) {
   std::vector<std::uint8_t> payload;
@@ -558,10 +788,10 @@ inline std::vector<std::uint8_t> serialize_settings_status(SettingsStatus status
 }
 
 inline std::optional<SettingsReplyPrefix>
-deserialize_settings_status(detail::Reader &reader, bool custom_phrases = false) {
+deserialize_settings_status(detail::Reader &reader, bool allow_conflict = false) {
   auto status = reader.read_u8();
   auto error = reader.read_string();
-  const auto last = custom_phrases ? SettingsStatus::Conflict : SettingsStatus::Exists;
+  const auto last = allow_conflict ? SettingsStatus::Conflict : SettingsStatus::Exists;
   if (!status || *status > static_cast<std::uint8_t>(last) || !error) {
     return std::nullopt;
   }

@@ -110,6 +110,51 @@ struct CustomPhraseSnapshot {
   bool operator==(const CustomPhraseSnapshot &) const = default;
 };
 
+// QuickPhrase set management (settings_api_version 5). The format has no order or enabled
+// field: one record is a keyword and a phrase, duplicates keep their file order, and an
+// empty phrase is a record the upstream loader keeps.
+struct QuickPhraseEntry {
+  std::string keyword;
+  std::string phrase;
+
+  bool operator==(const QuickPhraseEntry &) const = default;
+};
+
+// One set as the engine sees it. `name` is "QuickPhrase" for the main file and the file
+// stem for a `quickphrase.d/<stem>.mb` set. The user copy, when present, overrides the
+// installed one; `toggleable` is false for the main set only because upstream has no
+// disable marker for it.
+struct QuickPhraseSet {
+  std::string name;
+  bool user_copy = false;
+  bool installed = false;
+  bool enabled = true;
+  bool toggleable = true;
+  std::uint32_t entries = 0;
+
+  bool operator==(const QuickPhraseSet &) const = default;
+};
+
+struct QuickPhraseSetList {
+  std::vector<QuickPhraseSet> sets;
+
+  bool operator==(const QuickPhraseSetList &) const = default;
+};
+
+struct QuickPhraseSnapshot {
+  std::string revision;
+  std::vector<QuickPhraseEntry> entries;
+  // Lines the upstream loader would skip: blank, invalid UTF-8, no separating whitespace,
+  // no phrase, or an unescapable quoted value.
+  std::uint32_t skipped_lines = 0;
+  // The effective bytes are not the writer's own canonical form (formatting only).
+  bool noncanonical = false;
+  // The effective source is the user's own copy.
+  bool user_copy = false;
+
+  bool operator==(const QuickPhraseSnapshot &) const = default;
+};
+
 enum class SettingsStatus : std::uint8_t {
   Ok = 0,
   Error = 1,
@@ -123,7 +168,7 @@ enum class SettingsStatus : std::uint8_t {
   // request with overwrite set replaces it. Separate from Invalid so the window can ask
   // instead of reporting a failure.
   Exists = 8,
-  Conflict = 9, // The revision changed before the custom-phrase save.
+  Conflict = 9, // The revision changed before a custom or quick phrase save.
 };
 
 } // namespace fusion

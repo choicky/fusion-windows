@@ -12,7 +12,7 @@ public sealed partial class SettingsClient
     public Task<SettingsResult<CustomPhraseSnapshot>> ReadCustomPhrasesAsync(CancellationToken cancellationToken = default) =>
         RunAsync<CustomPhraseSnapshot>(MessageType.SettingsReadCustomPhrasesRequest, Array.Empty<byte>(),
             MessageType.SettingsReadCustomPhrasesResponse, CustomPhraseCodec.TryDecodeSnapshot,
-            isMutation: false, cancellationToken, customPhrases: true);
+            isMutation: false, cancellationToken, allowConflict: true);
 
     public Task<SettingsResult<CustomPhraseSnapshot>> SaveCustomPhrasesAsync(string revision,
         IReadOnlyList<CustomPhraseRow> rows, CancellationToken cancellationToken = default)
@@ -30,6 +30,6 @@ public sealed partial class SettingsClient
 
         return RunAsync<CustomPhraseSnapshot>(MessageType.SettingsSaveCustomPhrasesRequest, payload,
             MessageType.SettingsSaveCustomPhrasesResponse, CustomPhraseCodec.TryDecodeSnapshot,
-            isMutation: true, cancellationToken, customPhrases: true);
+            isMutation: true, cancellationToken, allowConflict: true);
     }
 }

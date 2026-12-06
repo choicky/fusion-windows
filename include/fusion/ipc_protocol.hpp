@@ -79,7 +79,10 @@ inline constexpr std::uint32_t protocol_version = 10;
 // Size of the Stage 4B response envelope (one host_incarnation field).
 inline constexpr std::size_t response_envelope_size = 8;
 
-inline constexpr std::size_t max_message_payload = 65536;
+// 1048576 (1 MiB): the Stage 4A/4B/5 messages never approach this, but a QuickPhrase set
+// reply (settings_api_version 5) carries a whole text file and is bounded separately by
+// max_quickphrase_payload; its frame must still fit here.
+inline constexpr std::size_t max_message_payload = 1048576;
 inline constexpr std::size_t max_string_length = 8192;
 inline constexpr std::size_t max_vector_length = 64;
 // The largest global candidate index a stimulus may name: a bound, not a page size. The
@@ -148,13 +151,27 @@ enum class MessageType : std::uint8_t {
   SettingsReadCustomPhrasesResponse = 0x24,
   SettingsSaveCustomPhrasesRequest = 0x25,
   SettingsSaveCustomPhrasesResponse = 0x26,
+  // QuickPhrase set management (settings_api_version 5). The sets are the upstream
+  // quickphrase module's own files: `data/QuickPhrase.mb` and `data/quickphrase.d/*.mb`,
+  // with the user copy overriding the installed one and `<name>.mb.disable` toggling a
+  // set. Each mutating call answers with the state it left behind.
+  SettingsListQuickPhraseSetsRequest = 0x27,
+  SettingsListQuickPhraseSetsResponse = 0x28,
+  SettingsReadQuickPhraseSetRequest = 0x29,
+  SettingsReadQuickPhraseSetResponse = 0x2A,
+  SettingsSaveQuickPhraseSetRequest = 0x2B,
+  SettingsSaveQuickPhraseSetResponse = 0x2C,
+  SettingsRestoreQuickPhraseSetRequest = 0x2D,
+  SettingsRestoreQuickPhraseSetResponse = 0x2E,
+  SettingsSetQuickPhraseSetEnabledRequest = 0x2F,
+  SettingsSetQuickPhraseSetEnabledResponse = 0x30,
 };
 
 // The transport admits frames up to the last message type it defines. Adding a type
 // without raising this bound makes the frame unreadable ("invalid data") rather than
 // unknown, which is why the two move together.
 inline constexpr std::uint8_t max_message_type =
-    static_cast<std::uint8_t>(MessageType::SettingsSaveCustomPhrasesResponse);
+    static_cast<std::uint8_t>(MessageType::SettingsSetQuickPhraseSetEnabledResponse);
 
 struct WireFrame {
   MessageType type{};

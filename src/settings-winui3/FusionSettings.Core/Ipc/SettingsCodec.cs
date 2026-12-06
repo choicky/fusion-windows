@@ -47,11 +47,11 @@ public static class SettingsCodec
     }
 
     public static bool TryDecodeStatus(ProtoReader reader, out SettingsStatus status, out string error,
-                                       bool customPhrases = false)
+                                       bool allowConflict = false)
     {
         status = SettingsStatus.Error;
         error = string.Empty;
-        var last = customPhrases ? SettingsStatus.Conflict : SettingsStatus.Exists;
+        var last = allowConflict ? SettingsStatus.Conflict : SettingsStatus.Exists;
         if (!reader.TryU8(out var raw) || raw > (byte)last)
         {
             return false;

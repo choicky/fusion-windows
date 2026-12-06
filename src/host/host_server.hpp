@@ -257,6 +257,9 @@ private:
     void handle_settings_delete_dictionary(const std::vector<std::uint8_t> &payload);
     void handle_settings_reload_dictionaries(const std::vector<std::uint8_t> &payload);
     void handle_settings_custom_phrases(bool save, const std::vector<std::uint8_t> &payload);
+    // QuickPhrase set management (settings_api_version 5). One entry point for the five
+    // request types; each reply carries the state the Host left behind.
+    void handle_settings_quick_phrase(MessageType type, const std::vector<std::uint8_t> &payload);
     void handle_bind(const std::vector<std::uint8_t> &payload);
     void handle_reset(const std::vector<std::uint8_t> &payload);
     void handle_unbind(const std::vector<std::uint8_t> &payload);

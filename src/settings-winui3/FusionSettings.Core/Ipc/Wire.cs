@@ -38,6 +38,16 @@ public enum MessageType : byte
     SettingsReadCustomPhrasesResponse = 0x24,
     SettingsSaveCustomPhrasesRequest = 0x25,
     SettingsSaveCustomPhrasesResponse = 0x26,
+    SettingsListQuickPhraseSetsRequest = 0x27,
+    SettingsListQuickPhraseSetsResponse = 0x28,
+    SettingsReadQuickPhraseSetRequest = 0x29,
+    SettingsReadQuickPhraseSetResponse = 0x2A,
+    SettingsSaveQuickPhraseSetRequest = 0x2B,
+    SettingsSaveQuickPhraseSetResponse = 0x2C,
+    SettingsRestoreQuickPhraseSetRequest = 0x2D,
+    SettingsRestoreQuickPhraseSetResponse = 0x2E,
+    SettingsSetQuickPhraseSetEnabledRequest = 0x2F,
+    SettingsSetQuickPhraseSetEnabledResponse = 0x30,
 }
 
 /// <summary>
@@ -52,11 +62,12 @@ public static class WireLimits
     public const uint ProtocolVersion = 10;
 
     // Version 3 added dictionary management. Version 4 adds structured custom phrases.
-    public const uint SettingsApiVersion = 4;
+    // Version 5 adds QuickPhrase set management.
+    public const uint SettingsApiVersion = 5;
     public const uint SettingsApiMinVersion = 1;
 
     public const int HeaderSize = 5;
-    public const int MaxMessagePayload = 65536;
+    public const int MaxMessagePayload = 1024 * 1024;
     public const int MaxStringLength = 8192;
     public const int MaxVectorLength = 64;
 
@@ -68,6 +79,9 @@ public static class WireLimits
     public const int MaxSettingsDepth = 16;
     public const int MaxCustomPhraseRows = 1024;
     public const int CustomPhraseRevisionLength = 65;
+    public const int MaxQuickPhraseEntries = 8192;
+    public const int MaxQuickPhrasePayload = 512 * 1024;
+    public const int QuickPhraseRevisionLength = 65;
 }
 
 /// <summary>Little-endian writer with the same bounds as the Host encoder.</summary>

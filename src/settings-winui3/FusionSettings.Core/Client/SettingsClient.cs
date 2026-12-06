@@ -143,7 +143,8 @@ public sealed partial class SettingsClient
         Decoder<T> decode,
         bool isMutation,
         CancellationToken cancellationToken,
-        bool customPhrases = false)
+        int replyLimit = WireLimits.MaxSettingsPayload,
+        bool allowConflict = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(_timeout);
@@ -182,8 +183,8 @@ public sealed partial class SettingsClient
             }
 
             var reader = new ProtoReader(payload);
-            if ((customPhrases && payload.Length > WireLimits.MaxSettingsPayload) ||
-                !SettingsCodec.TryDecodeStatus(reader, out var status, out var error, customPhrases))
+            if (payload.Length > replyLimit ||
+                !SettingsCodec.TryDecodeStatus(reader, out var status, out var error, allowConflict))
             {
                 return Failed<T>(phase, isMutation, transmission, timedOut: false, incarnation,
                     "The Host reply could not be decoded.");

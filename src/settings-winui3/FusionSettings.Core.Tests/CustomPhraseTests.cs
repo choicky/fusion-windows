@@ -311,7 +311,7 @@ internal static class CustomPhraseTests
             throw new InvalidOperationException("The isolated test Host did not accept the Settings handshake.");
         await pipe.WriteAsync(Frame.Encode(request, data), token).ConfigureAwait(false);
         var reply = await ReadFrameAsync(pipe, response, token).ConfigureAwait(false);
-        return reply is not null && SettingsCodec.TryDecodeStatus(reply, out status, out _, customPhrases: true)
+        return reply is not null && SettingsCodec.TryDecodeStatus(reply, out status, out _, allowConflict: true)
             ? status : null;
     }
 

@@ -62,6 +62,16 @@ internal static class ProtocolVersionTests
         CheckLiteral(settings, "settings_api_min_version", WireLimits.SettingsApiMinVersion);
         CheckLiteral(settings, "max_custom_phrase_rows", WireLimits.MaxCustomPhraseRows);
         CheckLiteral(settings, "custom_phrase_revision_length", WireLimits.CustomPhraseRevisionLength);
+        // settings_api_version 5: QuickPhrase set management. The bounds come from the
+        // largest shipped set, and the revision length is the same SHA-256 token shape.
+        Harness.Check(Regex.IsMatch(settings,
+                @"settings_quick_phrase_api_version\s*=\s*settings_api_version\s*;"),
+            "the quick phrase API version follows settings_api_version");
+        CheckLiteral(settings, "max_quickphrase_entries", WireLimits.MaxQuickPhraseEntries);
+        CheckLiteral(settings, "max_quickphrase_payload", WireLimits.MaxQuickPhrasePayload);
+        CheckLiteral(settings, "quickphrase_revision_length", WireLimits.QuickPhraseRevisionLength);
+        // The transport ceiling a QuickPhrase reply must fit inside; both ends check it.
+        CheckLiteral(text, "max_message_payload", WireLimits.MaxMessagePayload);
         foreach (var type in new[] { MessageType.SettingsReadCustomPhrasesRequest,
             MessageType.SettingsReadCustomPhrasesResponse, MessageType.SettingsSaveCustomPhrasesRequest,
             MessageType.SettingsSaveCustomPhrasesResponse })
@@ -69,8 +79,21 @@ internal static class ProtocolVersionTests
             CheckLiteral(text, type.ToString(), (uint)type);
         }
 
-        Harness.Check(Regex.IsMatch(text, @"max_message_type\s*=\s*static_cast<std::uint8_t>\(MessageType::SettingsSaveCustomPhrasesResponse\)"),
-            "native frame ceiling includes the final phrase response");
+        foreach (var type in new[] { MessageType.SettingsListQuickPhraseSetsRequest,
+            MessageType.SettingsListQuickPhraseSetsResponse, MessageType.SettingsReadQuickPhraseSetRequest,
+            MessageType.SettingsReadQuickPhraseSetResponse, MessageType.SettingsSaveQuickPhraseSetRequest,
+            MessageType.SettingsSaveQuickPhraseSetResponse, MessageType.SettingsRestoreQuickPhraseSetRequest,
+            MessageType.SettingsRestoreQuickPhraseSetResponse,
+            MessageType.SettingsSetQuickPhraseSetEnabledRequest,
+            MessageType.SettingsSetQuickPhraseSetEnabledResponse })
+        {
+            CheckLiteral(text, type.ToString(), (uint)type);
+        }
+
+        Harness.Check(Regex.IsMatch(text, @"max_message_type\s*=\s*static_cast<std::uint8_t>\(MessageType::SettingsSetQuickPhraseSetEnabledResponse\)"),
+            "native frame ceiling includes the final quick phrase response");
+        Harness.Check((uint)WireLimits.MaxMessagePayload > (uint)WireLimits.MaxQuickPhrasePayload,
+            "the quick phrase payload bound fits inside the frame bound");
         var modelHeader = FindSource("include", "fusion", "settings.hpp");
         Harness.Check(modelHeader is not null, "the C++ settings model header is reachable");
         if (modelHeader is not null)
