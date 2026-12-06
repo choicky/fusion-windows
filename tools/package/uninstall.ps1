@@ -100,11 +100,12 @@ try {
   $currentStep = 'unregister'
   Write-Step 'unregistering the TIP'
   $registered = Get-FusionRegisteredDll
-  # A per-user COM class shadows HKLM for normal desktop processes. Uninstall does
-  # not delete it (the installer does, after a backup); it must not go unreported.
+  # A per-user COM class shadows HKLM for normal desktop processes. Neither this
+  # uninstall nor the installer deletes it - a per-user key belongs to the account
+  # that has it - so it must not go unreported.
   $effective = Get-FusionEffectiveDll
   if (Test-FusionStaleUserComOverride -Effective $effective) {
-    Write-Host ("  WARNING: a per-user COM class points at {0}, not the HKLM registration {1}; normal desktop applications load the per-user DLL. The installer removes it after a backup; this uninstall leaves it." -f
+    Write-Host ("  WARNING: a per-user COM class points at {0}, not the HKLM registration {1}; normal desktop applications load the per-user DLL. This uninstall leaves it. Back it up and delete it as the signed-in user, then sign out and back in (fusion-controller docs/windows-daily-use.md#1-install-upgrade-uninstall)." -f
       $(if ($effective.HkcuDll) { $effective.HkcuDll } else { '(no DLL value)' }),
       $(if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' })) -ForegroundColor Yellow
   }

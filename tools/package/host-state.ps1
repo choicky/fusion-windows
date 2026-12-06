@@ -4,9 +4,10 @@
 # asks a running Host for an *orderly* stop through the product's own named stop
 # event, and Stop-FusionTray asks the tray to exit through its window, force-stopping
 # only a verified tray that does not answer. Both act only on processes whose user,
-# session and product path this file has verified. Remove-FusionStaleUserComOverride
-# deletes one per-user COM class, after reg.exe has exported it; it never touches
-# HKLM or CTF\TIP. Nothing here writes user data.
+# session and product path this file has verified. The per-user COM class is only
+# ever read here: a stale one is reported, never removed (the R57 cleanup was retired
+# 2026-12-06 because HKCU belongs to the account that has it). Nothing here writes
+# user data.
 
 Set-StrictMode -Version 2.0
 
@@ -347,6 +348,9 @@ function Get-FusionEffectiveDll {
 # A stale per-user COM override: our CLSID has a per-user class whose DLL is not
 # the machine (product) DLL. A per-user class equal to the machine DLL is not
 # stale - it shadows it with the same value and there is nothing to clean up.
+# Read-only by design: the product never writes a per-user class (src/tsf/register.cpp
+# writes HKLM only), so only the signed-in user can remove one that an old or
+# development build left behind.
 function Test-FusionStaleUserComOverride {
   param([hashtable]$Roots, $Effective)
   if (-not $Effective) { $Effective = Get-FusionEffectiveDll -Roots $Roots }
@@ -354,84 +358,10 @@ function Test-FusionStaleUserComOverride {
   return ([string]$Effective.HkcuDll -ne [string]$Effective.HklmDll)
 }
 
-# Removes a stale per-user COM override, after a successful reg.exe export of the
-# whole CLSID key. It never touches HKLM or CTF\TIP, and it deletes nothing unless
-# the backup file exists, is non-empty and contains this CLSID. The caller supplies
-# the backup directory (install.ps1 uses %LOCALAPPDATA%\fusion-installer).
-function Remove-FusionStaleUserComOverride {
-  param(
-    [Parameter(Mandatory = $true)][string]$BackupDir,
-    [hashtable]$Roots
-  )
-  if (-not $Roots) { $Roots = Get-FusionRegistrationRoots }
-  if ($Roots.HkcuClasses -match '^HKLM:') {
-    throw "refusing to remove a per-user COM class from HKLM: $($Roots.HkcuClasses)"
-  }
-  $effective = Get-FusionEffectiveDll -Roots $Roots
-  $result = [pscustomobject]@{
-    Removed    = $false
-    BackupPath = $null
-    RemovedDll = $null
-    ClassesKey = $null
-    Failure    = $null
-    Reason     = ''
-  }
-  if (-not $effective.HkcuKey) {
-    $result.Reason = 'no per-user COM class'
-    return $result
-  }
-  if (-not (Test-FusionStaleUserComOverride -Effective $effective)) {
-    $result.Reason = 'the per-user COM class points at the machine DLL'
-    return $result
-  }
-  $identity = Get-FusionTsfIdentity
-  $classesKey = Join-Path (Join-Path $Roots.HkcuClasses 'CLSID') $identity.Clsid
-  $result.ClassesKey = $classesKey
-  $result.RemovedDll = $effective.HkcuDll
-  $regKey = $classesKey -replace '^([A-Za-z]+):\\', '$1\'
-  $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss-fff')
-  $backup = Join-Path $BackupDir ("fusion-user-com-override-$stamp.reg")
-
-  try {
-    if (-not (Test-Path -LiteralPath $BackupDir)) {
-      New-Item -ItemType Directory -Force $BackupDir | Out-Null
-    }
-    $reg = Join-Path $env:SystemRoot 'System32\reg.exe'
-    if (-not (Test-Path -LiteralPath $reg)) { $reg = 'reg.exe' }
-    $output = & $reg export $regKey $backup /y 2>&1
-    if ($LASTEXITCODE -ne 0) {
-      throw ("reg.exe export failed (exit {0}): {1}" -f $LASTEXITCODE, (@($output) -join ' '))
-    }
-    if (-not (Test-Path -LiteralPath $backup)) { throw 'reg.exe export did not create the backup file' }
-    if ((Get-Item -LiteralPath $backup).Length -eq 0) { throw 'reg.exe export created an empty backup file' }
-    $text = Get-Content -LiteralPath $backup -Raw
-    if ($text -notmatch [regex]::Escape($identity.Clsid)) {
-      throw 'the backup file does not contain this CLSID'
-    }
-  } catch {
-    $result.Failure = "cannot back up $regKey`: $($_.Exception.Message.Trim())"
-    return $result
-  }
-
-  $result.BackupPath = $backup
-  try {
-    Remove-Item -LiteralPath $classesKey -Recurse -Force -ErrorAction Stop
-  } catch {
-    $result.Failure = "the backup is at ${backup}, but $classesKey could not be removed: $($_.Exception.Message.Trim())"
-    return $result
-  }
-  if (Test-Path -LiteralPath $classesKey) {
-    $result.Failure = "the backup is at ${backup}, but $classesKey still exists"
-    return $result
-  }
-  $result.Removed = $true
-  $result.Reason = 'removed a stale per-user COM class'
-  return $result
-}
-
 # The display lines host-diagnostics.ps1 -Status prints for the TIP registration:
 # the machine DLL, the per-user DLL (or none) and the DLL a desktop process
-# resolves. When a stale override exists the warning carries the fix. Read-only.
+# resolves. When a stale override exists the warning says who has to clean it up and
+# where the steps are. Read-only.
 function Get-FusionRegistrationStatus {
   param([hashtable]$Roots)
   if (-not $Roots) { $Roots = Get-FusionRegistrationRoots }
@@ -455,15 +385,14 @@ function Get-FusionRegistrationStatus {
   if ($stale) {
     $identity = Get-FusionTsfIdentity
     $classesKey = Join-Path (Join-Path $Roots.HkcuClasses 'CLSID') $identity.Clsid
-    $regKey = $classesKey -replace '^([A-Za-z]+):\\', '$1\'
     $warnings = @(
       ("WARNING: a per-user COM class at {0} points at {1}, not the machine DLL {2}." -f
         $classesKey, $(if ($effective.HkcuDll) { $effective.HkcuDll } else { '(no DLL value)' }), $hklm),
       '  Normal desktop applications load the per-user DLL; the taskbar search box (an AppContainer) uses the machine one.',
-      '  Fix: re-run the installer as this user, or run:',
-      ('    reg.exe export "{0}" "%USERPROFILE%\fusion-user-com.reg" /y' -f $regKey),
-      ('    reg.exe delete "{0}" /f' -f $regKey),
-      '  then sign out and back in.'
+      '  Nothing in the package removes it: a per-user class belongs to the account that has it, so another',
+      '  administrator cannot clean it up for this user. The signed-in user has to back the key up and delete',
+      '  it, then sign out and back in. The steps are in the install section of the daily-use guide:',
+      '  fusion-controller docs/windows-daily-use.md#1-install-upgrade-uninstall'
     )
   }
   return [pscustomobject]@{

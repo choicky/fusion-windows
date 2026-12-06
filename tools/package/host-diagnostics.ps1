@@ -18,7 +18,8 @@
 #
 # -Status also reports the TIP registration: the machine (HKLM) DLL, the per-user
 # (HKCU) DLL or "none", and the DLL a normal desktop process resolves. A stale
-# per-user class is a warning with the fix; -Status never changes anything.
+# per-user class is a warning that names who has to clean it up and where the steps
+# are; -Status never changes anything.
 
 param(
   [switch]$Enable,
