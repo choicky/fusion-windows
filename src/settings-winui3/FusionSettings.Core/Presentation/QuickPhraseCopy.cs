@@ -24,8 +24,10 @@ public static partial class PresentationMap
     public const string QuickPhraseSaveAndDrop = "保存并丢弃";
     public const string QuickPhraseFormattingNote = "保存将规范化文件格式。";
     public const string QuickPhraseEmpty = "这个短语集还没有短语。";
+    public const string QuickPhraseBlankPhrase = "空短语";
     public const string QuickPhraseUserCopy = "你的副本";
     public const string QuickPhraseInstalledCopy = "安装的短语集";
+    public const string QuickPhraseNotCreated = "尚未创建";
     public const string QuickPhraseSaved = SettingsSaved + "。";
     public const string QuickPhraseNeedsReload = "短语文件需要重新读取，请重新加载。";
     public const string QuickPhraseConflict = "短语文件已被修改。草稿已保留，请重新加载后再保存。";

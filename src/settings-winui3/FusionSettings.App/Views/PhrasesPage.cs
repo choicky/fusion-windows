@@ -12,7 +12,9 @@ public sealed class PhrasesPage : SettingsPageBase
     protected override UIElement BuildContent()
     {
         var page = PageChrome.Create("短语与符号", "自己定义的内容", out var body);
-        AddGroup(body, Entry, PresentationMap.PhraseQuick);
+        var quick = Placements(Entry, PresentationMap.PhraseQuick)
+            .Select(mapped => Setting(mapped, QuickPhrasesPage.PageTag)).OfType<SettingsRow>();
+        PageChrome.AddSection(body, PresentationMap.PhraseQuick, null, quick);
         var custom = Placements(Entry, PresentationMap.PhraseCustom)
             .Select(mapped => Setting(mapped, CustomPhrasesPage.PageTag)).OfType<SettingsRow>();
         PageChrome.AddSection(body, PresentationMap.PhraseCustom, null, custom);
