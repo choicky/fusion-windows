@@ -5,6 +5,7 @@ using System.IO.Pipes;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Fusion.Settings.Client;
@@ -174,6 +175,31 @@ internal static class QuickPhraseTests
         Harness.CheckEqual(5, Directory.GetFiles(backups, "QuickPhrase.*.bak").Length,
             "only the newest five backups are kept");
 
+        Harness.Section("quick phrase backup retention stays with the exact set");
+        Directory.CreateDirectory(sets);
+        string fooPath = Path.Combine(sets, "foo.mb");
+        string fooBarPath = Path.Combine(sets, "foo.bar.mb");
+        for (int round = 1; round <= 5; ++round)
+        {
+            File.WriteAllBytes(fooBarPath, Encoding.UTF8.GetBytes("qb\tb\n"));
+            Harness.Check(await workspace.ReloadQuickPhrasesAsync(discardEdits: true, cancellationToken: token)
+                .ConfigureAwait(false), $"round {round}: the list finds foo.bar");
+            Harness.Check(await workspace.OpenQuickPhraseSetAsync("foo.bar", discardEdits: true,
+                cancellationToken: token).ConfigureAwait(false), $"round {round}: foo.bar opens");
+            Harness.Check(await workspace.RestoreQuickPhraseSetAsync(token).ConfigureAwait(false),
+                $"round {round}: foo.bar restores");
+        }
+        Harness.CheckEqual(5, CountBackups(backups, "foo.bar"), "foo.bar keeps five backups");
+        File.WriteAllBytes(fooPath, Encoding.UTF8.GetBytes("qa\ta\n"));
+        Harness.Check(await workspace.ReloadQuickPhrasesAsync(discardEdits: true, cancellationToken: token)
+            .ConfigureAwait(false), "the list finds foo");
+        Harness.Check(await workspace.OpenQuickPhraseSetAsync("foo", discardEdits: true,
+            cancellationToken: token).ConfigureAwait(false), "foo opens");
+        Harness.Check(await workspace.RestoreQuickPhraseSetAsync(token).ConfigureAwait(false), "foo restores");
+        Harness.CheckEqual(1, CountBackups(backups, "foo"), "foo keeps its new backup");
+        Harness.CheckEqual(5, CountBackups(backups, "foo.bar"),
+            "foo's pruning leaves a same-prefix set's backups alone");
+
         Harness.Section("quick phrase enable and disable");
         if (toggleable is not null)
         {
@@ -212,6 +238,24 @@ internal static class QuickPhraseTests
         Harness.CheckEqual<SettingsStatus?>(SettingsStatus.Invalid, oversized,
             "the Host rejects an over-bound frame before saving");
         Harness.Check(!File.Exists(path), "the rejected requests write nothing");
+
+        Harness.Section("quick phrase failed set switch keeps the open set");
+        string bigPath = Path.Combine(sets, "big.mb");
+        File.WriteAllText(bigPath, "big\t" + new string('x', 9000) + "\n");
+        Harness.Check(await workspace.ReloadQuickPhrasesAsync(discardEdits: true, cancellationToken: token)
+            .ConfigureAwait(false), "the list finds the oversized set");
+        string? openName = workspace.SelectedQuickPhraseSetName;
+        var openDraft = workspace.QuickPhrases;
+        Harness.Check(openName is not null && openDraft is not null, "a set is open before the switch");
+        Harness.Check(!await workspace.OpenQuickPhraseSetAsync("big", cancellationToken: token)
+            .ConfigureAwait(false), "a set that cannot be read is not opened");
+        Harness.CheckEqual(openName, workspace.SelectedQuickPhraseSetName,
+            "the failed switch keeps the open set's name");
+        Harness.Check(ReferenceEquals(openDraft, workspace.QuickPhrases),
+            "the failed switch keeps the open draft");
+        Harness.Check(workspace.QuickPhraseNotice.StartsWith("无法加载快捷短语", StringComparison.Ordinal),
+            $"the failed switch reports the load failure ({workspace.QuickPhraseNotice})");
+        File.Delete(bigPath);
 
         await CheckOlderClientsAsync(endpoint, token).ConfigureAwait(false);
     }
@@ -342,6 +386,15 @@ internal static class QuickPhraseTests
 
     private static string BackupDirectory(string profile) =>
         Path.Combine(profile, "AppData", "Local", "fusion-settings", "backups", "quickphrase");
+
+    private static int CountBackups(string directory, string set)
+    {
+        if (!Directory.Exists(directory))
+            return 0;
+        var pattern = "^" + Regex.Escape(set) + @"\.\d{8}-\d{6}-\d{3}(?:-\d+)?\.bak$";
+        return Directory.GetFiles(directory)
+            .Count(file => Regex.IsMatch(Path.GetFileName(file), pattern));
+    }
 
     private static string Hash(string path)
     {
