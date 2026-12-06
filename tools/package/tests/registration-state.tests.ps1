@@ -122,25 +122,87 @@ try {
       (Get-Content -LiteralPath (Join-Path $packageDir $_) -Raw) -match 'Remove-FusionStaleUserComOverride'
     })
   Assert-Equal $mentions.Count 0 ('retired: no packaging script mentions the helper' + $(if ($mentions.Count) { ": $($mentions -join ', ')" } else { '' }))
-  # install.ps1 must have no way to write a registry key: no registry write cmdlet,
-  # no key-creating New-Item (its three uses are -ItemType Directory), no reg.exe and
-  # no Remove-Item naming a registry path. This is a source-level check: running the
-  # real installer is out of scope for a tooling test.
-  $writeShapes = @(
-    'Set-ItemProperty', 'New-ItemProperty', 'Remove-ItemProperty', 'Clear-ItemProperty',
-    'Set-Item\s', 'New-Item\s+-Path', 'reg\.exe', 'regedit', 'Set-WinUserLanguageList',
-    'RegistryKey', 'Microsoft\.Win32\.Registry', 'Remove-Item.{0,80}(HKCU|HKLM|Classes|Key)'
-  )
-  $offenders = @()
-  $lineNumber = 0
-  foreach ($line in @(Get-Content -LiteralPath (Join-Path $packageDir 'install.ps1'))) {
-    $lineNumber++
-    foreach ($shape in $writeShapes) {
-      if ($line -match $shape) { $offenders += ("{0}: {1} (matched {2})" -f $lineNumber, $line.Trim(), $shape) }
+  # install.ps1 must have no way to write a registry key. A plain per-line text scan cannot
+  # prove that: `New-Item -Force -Path $key` evades an adjacent `-Path` pattern and
+  # `Remove-Item -LiteralPath $p` evades a path-text pattern when $p holds a registry path.
+  # So the item-writing commands are taken from the script's own syntax tree, independent of
+  # argument order, and matched against the only sites allowed to exist: three directory
+  # creates (transcript parent, version directory, Start-Menu shortcut directory) and one
+  # rollback Remove-Item of a DirectoryInfo.FullName. A registry-capable cmdlet, a New-Item
+  # that is not a directory create, or any registry-shaped token in one of these invocations
+  # fails here. This is a source-level check: running the real installer is out of scope for
+  # a tooling test.
+  $installPath = Join-Path $packageDir 'install.ps1'
+  $toolText = Get-Content -LiteralPath $installPath -Raw
+  $installTokens = $null
+  $installErrors = $null
+  $installAst = [System.Management.Automation.Language.Parser]::ParseFile(
+    $installPath, [ref]$installTokens, [ref]$installErrors)
+  Assert-Equal @($installErrors).Count 0 'install.ps1 parses without syntax errors'
+  $registryShape = 'HKCU|HKLM|HKEY_|Classes|CLSID|Software\\|CTF'
+  $allowedCreates = 3
+  $allowedDeletes = 1
+  $creates = @()
+  $deletes = @()
+  $otherWrites = @()
+  if ($installAst) {
+    $writeCmdlets = @('Set-Item', 'Set-ItemProperty', 'New-Item', 'New-ItemProperty', 'Remove-Item',
+      'Remove-ItemProperty', 'Clear-Item', 'Clear-ItemProperty')
+    $commands = @($installAst.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.CommandAst] -and
+        ($writeCmdlets -contains $node.GetCommandName())
+      }, $true))
+    foreach ($command in $commands) {
+      $name = $command.GetCommandName()
+      $text = $command.Extent.Text
+      if ($name -eq 'New-Item') { $creates += @{ Text = $text; Command = $command } }
+      elseif ($name -eq 'Remove-Item') { $deletes += @{ Text = $text; Command = $command } }
+      else { $otherWrites += ("{0} at line {1}: {2}" -f $name, $command.Extent.StartLineNumber, $text) }
     }
   }
-  Assert-Equal $offenders.Count 0 ('install.ps1 modifies no registry key' +
-    $(if ($offenders.Count) { ":`n  " + ($offenders -join "`n  ") } else { '' }))
+  Assert-Equal $otherWrites.Count 0 ('install.ps1 uses no property-setting or clearing item cmdlet' +
+    $(if ($otherWrites.Count) { ":`n  " + ($otherWrites -join "`n  ") } else { '' }))
+  Assert-Equal $creates.Count $allowedCreates ('install.ps1 creates exactly the ' + $allowedCreates +
+    ' known directories, no key' + $(if ($creates.Count -ne $allowedCreates) {
+      ":`n  " + (($creates | ForEach-Object { $_.Text }) -join "`n  ") } else { '' }))
+  Assert-Equal $deletes.Count $allowedDeletes ('install.ps1 deletes exactly the ' + $allowedDeletes +
+    ' known directory tree, no key' + $(if ($deletes.Count -ne $allowedDeletes) {
+      ":`n  " + (($deletes | ForEach-Object { $_.Text }) -join "`n  ") } else { '' }))
+  $nonDirectory = @($creates | Where-Object { $_.Text -notmatch '-ItemType\s+Directory' } |
+    ForEach-Object { "line $($_.Command.Extent.StartLineNumber): $($_.Text)" })
+  Assert-Equal $nonDirectory.Count 0 ('every New-Item is a directory create' +
+    $(if ($nonDirectory.Count) { ":`n  " + ($nonDirectory -join "`n  ") } else { '' }))
+  $registryTargets = @(($creates + $deletes) | Where-Object { $_.Text -match $registryShape } |
+    ForEach-Object { "line $($_.Command.Extent.StartLineNumber): $($_.Text)" })
+  Assert-Equal $registryTargets.Count 0 ('no item write names a registry path' +
+    $(if ($registryTargets.Count) { ":`n  " + ($registryTargets -join "`n  ") } else { '' }))
+  # The one delete site reaches its target through a loop variable, so its own text says
+  # nothing about what it removes. Bind that variable back to its source and require the
+  # source to be the installed-versions enumeration under Program Files.
+  $unbound = @()
+  foreach ($delete in $deletes) {
+    $site = ("line {0}: {1}" -f $delete.Command.Extent.StartLineNumber, $delete.Text)
+    if ($delete.Text -notmatch '-LiteralPath\s+\$([A-Za-z_][A-Za-z0-9_]*)\.FullName') {
+      $unbound += $site
+      continue
+    }
+    $name = [regex]::Match($delete.Text, '-LiteralPath\s+\$([A-Za-z_][A-Za-z0-9_]*)\.FullName').Groups[1].Value
+    $loop = @($toolText -split "`r?`n" | Where-Object { $_ -match ('foreach\s+\(\$' + $name + '\s+in\s+@\(') })
+    if ($loop.Count -ne 1 -or $loop[0] -notmatch 'Get-ChildItem\s+-LiteralPath\s+\$installRoot\s+-Directory') {
+      $unbound += ($site + ': $' + $name + ' is not bound to the installed-versions enumeration (' + ($loop -join ' | ') + ')')
+    }
+  }
+  Assert-Equal $unbound.Count 0 ('every Remove-Item targets a version directory' +
+    $(if ($unbound.Count) { ":`n  " + ($unbound -join "`n  ") } else { '' }))
+  Assert-True ($toolText -match "\[Environment\]::GetFolderPath\('ProgramFiles'\)") 'the delete root comes from Program Files, not a registry hive'
+
+  # The remaining ways to touch the registry are not order-dependent, so text suffices.
+  $escapeHatches = @('reg\.exe', 'regedit', 'Microsoft\.Win32\.Registry', 'RegistryKey',
+    '\[Registry\]::', 'Set-WinUserLanguageList')
+  $escapes = @($escapeHatches | Where-Object { $toolText -match $_ })
+  Assert-Equal $escapes.Count 0 ('install.ps1 contains no registry tool, .NET registry API or ' +
+    'user-language-list call' + $(if ($escapes.Count) { ": $($escapes -join ', ')" } else { '' }))
   # The kept failure path still reads the effective DLL and points at the guide.
   $installText = Get-Content -LiteralPath (Join-Path $packageDir 'install.ps1') -Raw
   Assert-True ($installText -match 'Get-FusionEffectiveDll') 'install.ps1 still checks the effective DLL'
