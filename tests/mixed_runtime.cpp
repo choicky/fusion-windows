@@ -21,6 +21,7 @@
 #include <crtdbg.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -239,6 +240,11 @@ void section_mixed_ziranma_trailing() {
 
 int main() {
   try {
+    // These checks use the untranslated gettext labels. Pin the message locale
+    // in this test process before the first Fcitx instance is created.
+    require(_putenv_s("LANGUAGE", "") == 0 && _putenv_s("LC_MESSAGES", "") == 0 &&
+                _putenv_s("LC_ALL", "C.UTF-8") == 0 && _putenv_s("LANG", "C.UTF-8") == 0,
+            "could not set the test message locale");
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
     section_english_candidate();
     section_chinese_candidate();

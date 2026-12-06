@@ -16,6 +16,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -177,6 +178,11 @@ void section_spell_disabled() {
 
 int main() {
   try {
+    // These checks use the untranslated gettext labels. Pin the message locale
+    // in this test process before the first Fcitx instance is created.
+    require(_putenv_s("LANGUAGE", "") == 0 && _putenv_s("LC_MESSAGES", "") == 0 &&
+                _putenv_s("LC_ALL", "C.UTF-8") == 0 && _putenv_s("LANG", "C.UTF-8") == 0,
+            "could not set the test message locale");
     const auto profile = prepare_profile("AuxiliaryFilter=MoQi\n");
     section_moqi(profile);
 
