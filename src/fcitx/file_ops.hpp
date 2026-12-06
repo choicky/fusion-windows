@@ -23,5 +23,11 @@ SettingsStatus replace_settings_file(const std::filesystem::path &staged,
                                      std::chrono::milliseconds retry_budget,
                                      const ReplaceGuard &recheck, const char *failure,
                                      std::string &error);
+// The bounded-wait deletion counterpart, for a user file the engine may still have
+// open until a reload closes it. `recheck` runs before each attempt.
+SettingsStatus delete_settings_file(const std::filesystem::path &file,
+                                    std::chrono::milliseconds retry_budget,
+                                    const ReplaceGuard &recheck, const char *failure,
+                                    std::string &error);
 
 } // namespace fusion

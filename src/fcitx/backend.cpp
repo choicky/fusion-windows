@@ -4,6 +4,7 @@
 #include "presentation_config.hpp"
 #include "file_ops.hpp"
 #include "custom_phrase_settings.hpp"
+#include "quickphrase_settings.hpp"
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/iniparser.h>
 #include <fcitx-config/rawconfig.h>
@@ -1540,6 +1541,95 @@ public:
         error, SettingsStatus::Indeterminate);
     if (status == SettingsStatus::Ok) {
       snapshot = std::move(*result);
+    }
+    return status;
+  }
+
+  SettingsStatus settings_list_quick_phrase_sets(QuickPhraseSetList &list,
+                                                 std::string &error) override {
+    auto result = std::make_shared<QuickPhraseSetList>();
+    const auto status = invoke_settings(
+        [result](std::string &message) { return list_quick_phrase_sets(*result, message); },
+        error, SettingsStatus::Timeout);
+    if (status == SettingsStatus::Ok) {
+      list = std::move(*result);
+    }
+    return status;
+  }
+
+  SettingsStatus settings_read_quick_phrase_set(const std::string &name,
+                                                QuickPhraseSnapshot &snapshot,
+                                                std::string &error) override {
+    auto result = std::make_shared<QuickPhraseSnapshot>();
+    const auto status = invoke_settings(
+        [name, result](std::string &message) {
+          return read_quick_phrase_set(name, *result, message);
+        },
+        error, SettingsStatus::Timeout);
+    if (status == SettingsStatus::Ok) {
+      snapshot = std::move(*result);
+    }
+    return status;
+  }
+
+  SettingsStatus settings_save_quick_phrase_set(const std::string &name,
+                                                const std::string &revision,
+                                                const std::vector<QuickPhraseEntry> &entries,
+                                                QuickPhraseSnapshot &snapshot,
+                                                std::string &error) override {
+    auto result = std::make_shared<QuickPhraseSnapshot>();
+    const auto status = invoke_settings(
+        [this, name, revision, entries, result](std::string &message) {
+          if (has_active_composition_on_loop()) {
+            message = "Finish or cancel the current composition before saving quick phrases.";
+            return SettingsStatus::Busy;
+          }
+          return save_quick_phrase_set(*instance_, name, revision, entries,
+                                       dictionary_retry_budget, *result, message);
+        },
+        error, SettingsStatus::Indeterminate);
+    if (status == SettingsStatus::Ok) {
+      snapshot = std::move(*result);
+    }
+    return status;
+  }
+
+  SettingsStatus settings_restore_quick_phrase_set(const std::string &name,
+                                                   QuickPhraseSnapshot &snapshot,
+                                                   std::string &error) override {
+    auto result = std::make_shared<QuickPhraseSnapshot>();
+    const auto status = invoke_settings(
+        [this, name, result](std::string &message) {
+          if (has_active_composition_on_loop()) {
+            message = "Finish or cancel the current composition before restoring quick phrases.";
+            return SettingsStatus::Busy;
+          }
+          return restore_quick_phrase_set(*instance_, name, dictionary_retry_budget, *result,
+                                          message);
+        },
+        error, SettingsStatus::Indeterminate);
+    if (status == SettingsStatus::Ok) {
+      snapshot = std::move(*result);
+    }
+    return status;
+  }
+
+  SettingsStatus settings_set_quick_phrase_set_enabled(const std::string &name, bool enabled,
+                                                       QuickPhraseSetList &list,
+                                                       std::string &error) override {
+    auto result = std::make_shared<QuickPhraseSetList>();
+    const auto status = invoke_settings(
+        [this, name, enabled, result](std::string &message) {
+          if (has_active_composition_on_loop()) {
+            message =
+                "Finish or cancel the current composition before enabling or disabling quick phrases.";
+            return SettingsStatus::Busy;
+          }
+          return set_quick_phrase_set_enabled(*instance_, name, enabled, *result, message);
+        },
+        error, SettingsStatus::Indeterminate);
+    if (status == SettingsStatus::Ok) {
+      list = std::move(*result);
     }
     return status;
   }

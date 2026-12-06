@@ -89,4 +89,16 @@ SettingsStatus replace_settings_file(const std::filesystem::path &staged,
   return status;
 }
 
+SettingsStatus delete_settings_file(const std::filesystem::path &file,
+                                    std::chrono::milliseconds retry_budget,
+                                    const ReplaceGuard &recheck, const char *failure,
+                                    std::string &error) {
+  return run_file_operation(
+      [&] { return DeleteFileW(file.c_str()); },
+      [](DWORD reason) {
+        return reason == ERROR_ACCESS_DENIED || reason == ERROR_SHARING_VIOLATION;
+      },
+      retry_budget, failure, error, recheck);
+}
+
 } // namespace fusion
