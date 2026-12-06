@@ -25,20 +25,23 @@ internal sealed class DictionaryPageSession
     {
         Client = new SettingsClient(endpoint, TimeSpan.FromSeconds(60));
         string catalogPath = Path.Combine(AppContext.BaseDirectory, "dictionary-catalog", "index.json");
-        Catalog = DictionaryCatalog.Load(catalogPath, typeof(DictionaryPageSession).Assembly.GetName().Version!);
-        if (Catalog.Error != CatalogError.None)
-            return;
-
         try
         {
             using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(PackageRoot, "package.json")));
             var release = manifest.RootElement.GetProperty("dictionaryRelease");
+            string pin = release.GetProperty("indexSha256").GetString() ??
+                throw new InvalidOperationException("The package does not specify the catalog SHA-256.");
+            Catalog = DictionaryCatalog.Load(catalogPath, typeof(DictionaryPageSession).Assembly.GetName().Version!, pin);
+            if (Catalog.Error != CatalogError.None)
+                return;
+
             Downloader = new DictionaryDownloader(Http, release.GetProperty("repository").GetString()!,
                 release.GetProperty("tag").GetString()!, cacheRoot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
             or InvalidOperationException or System.Collections.Generic.KeyNotFoundException or UriFormatException)
         {
+            Catalog = new(Array.Empty<DictionaryCatalogEntry>(), CatalogError.Unreadable, ex.Message);
             Report("无法读取词库下载配置。", InfoBarSeverity.Error);
         }
     }

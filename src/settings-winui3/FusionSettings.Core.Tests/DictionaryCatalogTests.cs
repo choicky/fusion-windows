@@ -21,14 +21,18 @@ internal static class DictionaryCatalogTests
         var root = Directory.CreateTempSubdirectory("fusion-catalog-test-");
         try
         {
+            DictionaryCatalogConformance.Run(root.FullName);
             var payload = new byte[100000];
-            string hash = Convert.ToHexString(SHA256.HashData(payload));
+            string hash = Convert.ToHexStringLower(SHA256.HashData(payload));
             var index = JsonNode.Parse("""
                 {
-                  "schema":"fcitx5-moqi-dictionary-index-v3",
-                  "min_client_versions":{"windows":"1.2.3"},
-                  "build":{"converter":"convert","rule_version":"v1","fcitx5_commit":"a",
-                    "kenlm_commit":"b","libime_commit":"c","pinyindict_sha256":"TEST_HASH",
+                  "schema":"fcitx5-moqi-dictionary-index-v4",
+                  "min_client_versions":{"windows":"1.2.3","android":"0.1.3.18"},
+                  "categories":{
+                    "general":{"recommendation_zh":"建议","recommendation_en":"recommendation","short_recommendation_zh":"通用建议"},
+                    "proper_noun":{"recommendation_zh":"补充","recommendation_en":"supplement","short_recommendation_zh":"专名建议"}},
+                  "build":{"converter":"convert","rule_version":"v1","fcitx5_commit":"TEST_REVISION",
+                    "kenlm_commit":"TEST_REVISION","libime_commit":"TEST_REVISION","pinyindict_sha256":"TEST_HASH",
                     "official":{"url":"https://example.com","file":"official","revision":"r",
                       "normalization":"example","sha256":"TEST_HASH","sha256_unpacked":"TEST_HASH"}},
                   "dictionaries":[{
@@ -39,24 +43,26 @@ internal static class DictionaryCatalogTests
                     "notice_file":"sample.NOTICE","notice_sha256":"TEST_HASH","license_url":"https://example.com/license",
                     "version":"r","source_repository":"https://example.com","source_revision":"1234567890123456789012345678901234567890",
                     "attribution":"authors","limitations":"sample only","modification_statement":"converted",
+                    "attribution_zh":"作者","limitations_zh":"仅供测试","modification_statement_zh":"已转换",
                     "technical_approved":true,"distribution_approved":true,
                     "compatibility":{"format":"LibIME pinyindict","official_dictionary":"official","converter_rule":"v1"}
                   }]
                 }
-                """.Replace("TEST_HASH", hash, StringComparison.Ordinal))!;
+                """.Replace("TEST_HASH", hash, StringComparison.Ordinal)
+                   .Replace("TEST_REVISION", new string('a', 40), StringComparison.Ordinal))!;
             string indexPath = Path.Combine(root.FullName, "index.json");
             CatalogResult Load(JsonNode value, Version? productVersion = null)
             {
                 File.WriteAllText(indexPath, value.ToJsonString());
                 return DictionaryCatalog.Load(indexPath, productVersion ?? new Version(1, 2, 3));
             }
-            void CheckInvalid(CatalogResult result, string description)
+            void CheckInvalid(CatalogResult result, string description, CatalogError expected = CatalogError.Invalid)
             {
-                Harness.CheckEqual(CatalogError.Invalid, result.Error, description);
+                Harness.CheckEqual(expected, result.Error, description);
                 Harness.CheckEqual(0, result.Entries.Count, "invalid catalog exposes no entries");
             }
             var valid = Load(index);
-            Harness.CheckEqual(CatalogError.None, valid.Error, "valid v3 index");
+            Harness.CheckEqual(CatalogError.None, valid.Error, "valid v4 index");
             Harness.CheckEqual(1, valid.Entries.Count, "approved entry");
             if (valid.Entries.Count != 1)
                 return;
@@ -81,11 +87,12 @@ internal static class DictionaryCatalogTests
             {
                 var invalid = index.DeepClone();
                 invalid["dictionaries"]![0]![field] = value;
-                CheckInvalid(Load(invalid), "bad " + field);
+                CheckInvalid(Load(invalid), "bad " + field,
+                    field is "artifact" or "license_file" or "notice_file" ? CatalogError.InvalidSemantics : CatalogError.Invalid);
             }
             var duplicate = index.DeepClone();
             duplicate["dictionaries"]!.AsArray().Add(duplicate["dictionaries"]![0]!.DeepClone());
-            CheckInvalid(Load(duplicate), "duplicate id");
+            CheckInvalid(Load(duplicate), "duplicate id", CatalogError.InvalidSemantics);
             foreach (string flag in new[] { "technical_approved", "distribution_approved" })
             {
                 var excluded = index.DeepClone();
@@ -96,7 +103,7 @@ internal static class DictionaryCatalogTests
                 excluded["dictionaries"]![0]!.AsObject().Remove("notice_sha256");
                 CheckInvalid(Load(excluded), "unapproved entries also require notice checksums");
             }
-            CheckInvalid(Load(index, new Version(1, 2, 2)), "Windows client below minimum");
+            CheckInvalid(Load(index, new Version(1, 2, 2)), "Windows client below minimum", CatalogError.Incompatible);
             var badMinimum = index.DeepClone();
             badMinimum["min_client_versions"]!["windows"] = "1.x";
             CheckInvalid(Load(badMinimum), "malformed Windows minimum");
@@ -108,7 +115,11 @@ internal static class DictionaryCatalogTests
                 "proper noun category is supported");
 
             var entry = valid.Entries[0];
-            Harness.CheckEqual("converted", entry.ModificationStatement, "catalog modification statement exposed to Settings");
+            Harness.CheckEqual("已转换", entry.ModificationStatementZh, "catalog modification statement exposed to Settings");
+            Harness.CheckEqual("作者", entry.AttributionZh, "catalog attribution exposed to Settings");
+            Harness.CheckEqual("仅供测试", entry.LimitationsZh, "catalog limitations exposed to Settings");
+            Harness.CheckEqual("通用建议", valid.GeneralRecommendationZh, "catalog general short recommendation");
+            Harness.CheckEqual("专名建议", valid.ProperNounRecommendationZh, "catalog proper noun short recommendation");
             using var handler = new FakeHttp(payload);
             using var http = new HttpClient(handler);
             var downloader = new DictionaryDownloader(http, "choicky/fusion-dictionaries", "dictionary-v1.2.0", root.FullName);
@@ -216,6 +227,17 @@ internal static class DictionaryCatalogTests
         }
 
         await PauseAsync();
+        var upgraded = new DictionaryDownloader(http, repository, "dictionary-v2.0.0", cache);
+        Harness.CheckEqual(0L, upgraded.GetPausedBytes(entry), "v2.0 catalog does not offer a v1.2 paused download");
+        requests = handler.Requests;
+        using (var result = await upgraded.DownloadAsync(entry, null, default))
+        {
+            Harness.CheckEqual(DownloadError.None, result.Error, "v2.0 download replaces the old partial");
+            Harness.CheckEqual(requests + 1, handler.Requests, "v2.0 sends one full request");
+            Harness.Check(handler.LastRange is null, "v2.0 does not send the old release's Range");
+        }
+
+        await PauseAsync();
         Harness.CheckEqual(DownloadError.None, restarted.CancelCached(entry), "cancel saved partial");
         Harness.Check(!File.Exists(Path.Combine(cache, entry.Id + ".part"))
             && !File.Exists(Path.Combine(cache, entry.Id + ".json")), "cancel removes partial and sidecar");
@@ -227,7 +249,7 @@ internal static class DictionaryCatalogTests
         const string repository = "choicky/fusion-dictionaries";
         var part = Path.Combine(cache, entry.Id + ".part");
         var sidecar = Path.Combine(cache, entry.Id + ".json");
-        var restarted = new DictionaryDownloader(http, repository, "dictionary-v1.3.0", cache);
+        var restarted = new DictionaryDownloader(http, repository, "dictionary-v2.0.0", cache);
 
         async Task KeepAsync(bool overwrite)
         {
