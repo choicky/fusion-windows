@@ -113,11 +113,26 @@ public sealed partial class SettingsWorkspace
 
         try
         {
+            // The selection follows the draft, never the other way round: a failed read
+            // leaves the open set and its draft untouched instead of pairing them with
+            // the new name.
+            var result = await _client.ReadQuickPhraseSetAsync(name, cancellationToken)
+                .ConfigureAwait(true);
+            if (!result.IsOk)
+            {
+                NoteIfConnectionLost(result);
+                QuickPhraseNotice = PresentationMap.QuickPhraseLoadFailed(
+                    Describe(result.Status, result.Error));
+                return false;
+            }
+
+            MarkConnected();
             SelectedQuickPhraseSetName = name;
             QuickPhraseNotice = string.Empty;
+            AdoptQuickPhrases(result.Value!);
             Raise(nameof(SelectedQuickPhraseSetName));
             Raise(nameof(SelectedQuickPhraseSet));
-            return await ReadQuickPhraseDraftAsync(name, cancellationToken).ConfigureAwait(true);
+            return true;
         }
         finally
         {
@@ -189,7 +204,10 @@ public sealed partial class SettingsWorkspace
 
                 case SettingsStatus.Indeterminate:
                     NoteIfConnectionLost(result);
-                    var reread = await ReadQuickPhraseSetsAsync(cancellationToken).ConfigureAwait(true);
+                    // Only the list is reconciled here: the toggle may have landed, but the
+                    // open draft and its unsaved edits must survive as they do on success.
+                    var reread = await ReadQuickPhraseSetListOnlyAsync(cancellationToken)
+                        .ConfigureAwait(true);
                     if (reread)
                         QuickPhraseNotice = PresentationMap.QuickPhraseToggleUncertain(name);
                     return reread;
@@ -222,6 +240,22 @@ public sealed partial class SettingsWorkspace
         return SelectedQuickPhraseSetName is { } name
             ? await ReadQuickPhraseDraftAsync(name, cancellationToken).ConfigureAwait(true)
             : true;
+    }
+
+    /// <summary>Re-reads only the set list; the open draft and its unsaved edits stay.</summary>
+    private async Task<bool> ReadQuickPhraseSetListOnlyAsync(CancellationToken cancellationToken)
+    {
+        var result = await _client.ListQuickPhraseSetsAsync(cancellationToken).ConfigureAwait(true);
+        if (!result.IsOk)
+        {
+            NoteIfConnectionLost(result);
+            QuickPhraseNotice = PresentationMap.QuickPhraseLoadFailed(Describe(result.Status, result.Error));
+            return false;
+        }
+
+        MarkConnected();
+        AdoptQuickPhraseSets(result.Value!);
+        return true;
     }
 
     private async Task<bool> ReadQuickPhraseDraftAsync(string name, CancellationToken cancellationToken)
