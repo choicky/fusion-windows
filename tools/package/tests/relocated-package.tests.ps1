@@ -89,18 +89,23 @@ try {
   $psi.UseShellExecute = $false
   $psi.RedirectStandardError = $true
   $psi.RedirectStandardOutput = $true
-  $psi.EnvironmentVariables['FUSION_FCITX_SKIP_USER_PATH'] = '1'
-  $psi.EnvironmentVariables['FUSION_HOST_DIAGNOSTICS'] = '1'
-  $psi.EnvironmentVariables['LOCALAPPDATA'] = $localAppData
-  $psi.EnvironmentVariables['APPDATA'] = $roamingAppData
-  $psi.EnvironmentVariables['USERPROFILE'] = $profileRoot
+  # Two shapes exist for this table: EnvironmentVariables on the .NET Framework
+  # surface, Environment on the newer one, where the former is null. Bind whichever
+  # exists so the Host still receives its isolated profile on either runtime.
+  $vars = $psi.EnvironmentVariables
+  if ($null -eq $vars) { $vars = $psi.Environment }
+  $vars['FUSION_FCITX_SKIP_USER_PATH'] = '1'
+  $vars['FUSION_HOST_DIAGNOSTICS'] = '1'
+  $vars['LOCALAPPDATA'] = $localAppData
+  $vars['APPDATA'] = $roamingAppData
+  $vars['USERPROFILE'] = $profileRoot
   # The Host must not inherit this shell's locale overrides; each run states its
   # own. The real-locale run reports what gettext answered with no variables.
   foreach ($name in @('LANGUAGE', 'LANG', 'LC_ALL', 'LC_MESSAGES')) {
-    $psi.EnvironmentVariables.Remove($name)
+    $vars.Remove($name)
   }
   if ($Language) {
-    $psi.EnvironmentVariables['LANGUAGE'] = $Language
+    $vars['LANGUAGE'] = $Language
   }
   $script:process = [System.Diagnostics.Process]::Start($psi)
   $stderrTask = $script:process.StandardError.ReadToEndAsync()
