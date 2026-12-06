@@ -67,7 +67,10 @@ public static class WireLimits
     public const uint SettingsApiMinVersion = 1;
 
     public const int HeaderSize = 5;
-    public const int MaxMessagePayload = 1024 * 1024;
+    // The general frame bound, matching `fusion::ipc::max_message_payload`; it stays at
+    // its original value because the Host sizes its pipe buffers from it. The two
+    // QuickPhrase messages that carry a whole set use MaxQuickPhraseFramePayload instead.
+    public const int MaxMessagePayload = 64 * 1024;
     public const int MaxStringLength = 8192;
     public const int MaxVectorLength = 64;
 
@@ -82,6 +85,20 @@ public static class WireLimits
     public const int MaxQuickPhraseEntries = 8192;
     public const int MaxQuickPhrasePayload = 512 * 1024;
     public const int QuickPhraseRevisionLength = 65;
+
+    // The frame bound for the QuickPhrase messages that carry a whole set: the read
+    // reply, the save request, and the save/restore replies. The quickphrase payload
+    // bound plus the 8-byte Host incarnation envelope; matches
+    // `fusion::ipc::max_quick_phrase_frame_payload`.
+    public const int MaxQuickPhraseFramePayload = MaxQuickPhrasePayload + 8;
+
+    public static int MaxPayloadFor(MessageType type) =>
+        type == MessageType.SettingsReadQuickPhraseSetResponse ||
+        type == MessageType.SettingsSaveQuickPhraseSetRequest ||
+        type == MessageType.SettingsSaveQuickPhraseSetResponse ||
+        type == MessageType.SettingsRestoreQuickPhraseSetResponse
+            ? MaxQuickPhraseFramePayload
+            : MaxMessagePayload;
 }
 
 /// <summary>Little-endian writer with the same bounds as the Host encoder.</summary>
@@ -206,7 +223,7 @@ public static class Frame
     public static byte[] Encode(MessageType type, byte[] payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        if (payload.Length > WireLimits.MaxMessagePayload)
+        if (payload.Length > WireLimits.MaxPayloadFor(type))
         {
             throw new ArgumentOutOfRangeException(nameof(payload), "payload exceeds the wire bound");
         }
@@ -227,20 +244,23 @@ public static class Frame
             return false;
         }
 
-        var length = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(0, 4));
-        if (length > WireLimits.MaxMessagePayload)
-        {
-            return false;
-        }
-
+        // The type byte decides which bound applies, so it is validated before the
+        // length: a bound peer must not be able to name a large QuickPhrase frame and
+        // then re-type it to something the reader would have rejected.
         var typeByte = header[4];
         if (!Enum.IsDefined(typeof(MessageType), typeByte))
         {
             return false;
         }
 
-        payloadLength = (int)length;
         type = (MessageType)typeByte;
+        var length = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(0, 4));
+        if (length > WireLimits.MaxPayloadFor(type))
+        {
+            return false;
+        }
+
+        payloadLength = (int)length;
         return true;
     }
 }

@@ -723,6 +723,51 @@ void test_protocol() {
     require(!parsed, "incomplete frame rejected");
   }
 
+  // Type-specific frame bound: the QuickPhrase messages that carry a whole set are
+  // admitted past the general bound up to max_quick_phrase_frame_payload; every other
+  // message, including the TIP keystroke path, keeps max_message_payload. Acceptance
+  // needs the complete frame, rejection is decided from the 5-byte header alone.
+  {
+    const auto parses = [](MessageType type, std::size_t length) {
+      std::vector<std::uint8_t> frame(header_size + length, 0);
+      const auto wire_length = static_cast<std::uint32_t>(length);
+      std::memcpy(frame.data(), &wire_length, 4);
+      frame[4] = static_cast<std::uint8_t>(type);
+      return parse_header(frame.data(), frame.size()).has_value();
+    };
+    require(parses(MessageType::SendRequest, max_message_payload),
+            "a full-bound TIP frame parses");
+    require(!parses(MessageType::SendRequest, max_message_payload + 1),
+            "a TIP frame over the general bound is rejected");
+    require(!parses(MessageType::SettingsListQuickPhraseSetsResponse,
+                    max_message_payload + 1),
+            "the set-list reply keeps the general bound");
+    require(parses(MessageType::SettingsSaveQuickPhraseSetRequest,
+                   max_message_payload + 1),
+            "a whole-set save request past the general bound parses");
+    require(parses(MessageType::SettingsReadQuickPhraseSetResponse,
+                   max_quick_phrase_frame_payload),
+            "a whole-set read reply at its type-specific bound parses");
+    require(parses(MessageType::SettingsSaveQuickPhraseSetResponse,
+                   max_quick_phrase_frame_payload),
+            "a whole-set save reply at its type-specific bound parses");
+    require(parses(MessageType::SettingsRestoreQuickPhraseSetResponse,
+                   max_quick_phrase_frame_payload),
+            "a whole-set restore reply at its type-specific bound parses");
+    require(!parses(MessageType::SettingsReadQuickPhraseSetResponse,
+                    max_quick_phrase_frame_payload + 1),
+            "a whole-set read reply over its type-specific bound is rejected");
+    require(!parses(MessageType::SettingsSaveQuickPhraseSetRequest,
+                    max_quick_phrase_frame_payload + 1),
+            "a whole-set save request over its type-specific bound is rejected");
+    require(!parses(MessageType::SettingsSaveQuickPhraseSetResponse,
+                    max_quick_phrase_frame_payload + 1),
+            "a whole-set save reply over its type-specific bound is rejected");
+    require(!parses(MessageType::SettingsRestoreQuickPhraseSetResponse,
+                    max_quick_phrase_frame_payload + 1),
+            "a whole-set restore reply over its type-specific bound is rejected");
+  }
+
   // Truncated message
   {
     auto decoded = deserialize_binding(nullptr, 0);
@@ -1777,6 +1822,186 @@ void test_loopback() {
     require(envelope_incarnation && *envelope_incarnation == kTestIncarnation,
             "every response carries the Host incarnation envelope");
     require(server_version && *server_version == 0, "version mismatch → version=0");
+  }
+
+  // Frame bounds on the transport. Both pipe ends read the 5-byte header and check
+  // the type before the length, so a non-QuickPhrase frame over the general bound is
+  // rejected on either end while a whole-set QuickPhrase frame up to its type-specific
+  // bound streams through the existing read loop.
+  {
+    // Server end: a TIP SendRequest frame past the general bound is rejected.
+    {
+      const auto pipe_name = test_pipe_name(L"frame-bound-server-tip");
+      RawPipeServer server(pipe_name);
+      require(server.create(), "frame-bound server create");
+      std::atomic<bool> rejected{false};
+      std::atomic<std::uint32_t> error_code{0};
+      server.serve([&](RawPipeServer &s) {
+        if (!s.server().wait_for_client(kWait))
+          return;
+        const auto frame = s.server().recv_frame(kWait);
+        rejected = !frame;
+        error_code = s.server().last_error();
+        s.server().disconnect_client();
+      });
+
+      PipeClient raw(pipe_name);
+      require(raw.connect(kWait), "frame-bound TIP client connect");
+      WireFrame oversized;
+      oversized.type = MessageType::SendRequest;
+      oversized.payload.assign(max_message_payload + 1, 0);
+      raw.send_frame(oversized); // the outcome is the server's to decide; not asserted
+      require(wait_until([&] { return rejected.load(); }, kWait),
+              "the server rejects a TIP frame over the general bound");
+      require(error_code.load() == ERROR_INVALID_DATA,
+              "the rejection reports ERROR_INVALID_DATA");
+    }
+
+    // Server end: a whole-set QuickPhrase save request streams through intact, and
+    // the same type one byte past its type-specific bound is rejected.
+    {
+      const auto pipe_name = test_pipe_name(L"frame-bound-server-qp");
+      RawPipeServer server(pipe_name);
+      require(server.create(), "frame-bound quickphrase server create");
+      std::atomic<bool> accepted{false};
+      std::atomic<bool> rejected{false};
+      std::atomic<std::size_t> payload_size{0};
+      server.serve([&](RawPipeServer &s) {
+        if (!s.server().wait_for_client(kWait))
+          return;
+        const auto frame = s.server().recv_frame(kWait);
+        if (frame && frame->type == MessageType::SettingsSaveQuickPhraseSetRequest) {
+          accepted = true;
+          payload_size = frame->payload.size();
+          const auto over = s.server().recv_frame(kWait);
+          rejected = !over && s.server().last_error() == ERROR_INVALID_DATA;
+        }
+        s.server().disconnect_client();
+      });
+
+      PipeClient raw(pipe_name);
+      require(raw.connect(kWait), "frame-bound quickphrase client connect");
+      WireFrame big;
+      big.type = MessageType::SettingsSaveQuickPhraseSetRequest;
+      big.payload.assign(max_quickphrase_payload, 0);
+      require(raw.send_frame(big) == WriteOutcome::Written,
+              "a whole-set save request within its bound is accepted");
+      require(wait_until([&] { return accepted.load(); }, kWait),
+              "the server accepted the whole-set frame");
+      require(payload_size.load() == max_quickphrase_payload, "the payload arrives intact");
+      WireFrame over;
+      over.type = MessageType::SettingsSaveQuickPhraseSetRequest;
+      over.payload.assign(max_quick_phrase_frame_payload + 1, 0);
+      raw.send_frame(over); // the rejection may also fail the write; not asserted
+      require(wait_until([&] { return rejected.load(); }, kWait),
+              "the server rejects a whole-set frame over its type-specific bound");
+    }
+
+    // Server end: a non-set QuickPhrase frame (the set list) over the general bound is
+    // rejected even though its sibling types are wide.
+    {
+      const auto pipe_name = test_pipe_name(L"frame-bound-server-qp-list");
+      RawPipeServer server(pipe_name);
+      require(server.create(), "frame-bound list server create");
+      std::atomic<bool> rejected{false};
+      std::atomic<std::uint32_t> error_code{0};
+      server.serve([&](RawPipeServer &s) {
+        if (!s.server().wait_for_client(kWait))
+          return;
+        const auto frame = s.server().recv_frame(kWait);
+        rejected = !frame;
+        error_code = s.server().last_error();
+        s.server().disconnect_client();
+      });
+
+      PipeClient raw(pipe_name);
+      require(raw.connect(kWait), "frame-bound list client connect");
+      WireFrame oversized;
+      oversized.type = MessageType::SettingsListQuickPhraseSetsResponse;
+      oversized.payload.assign(max_message_payload + 1, 0);
+      raw.send_frame(oversized); // the outcome is the server's to decide; not asserted
+      require(wait_until([&] { return rejected.load(); }, kWait),
+              "the server rejects a set-list frame over the general bound");
+      require(error_code.load() == ERROR_INVALID_DATA,
+              "the set-list rejection reports ERROR_INVALID_DATA");
+    }
+
+    // Client end: the same non-set type over the general bound is rejected by the client.
+    {
+      const auto pipe_name = test_pipe_name(L"frame-bound-client-qp-list");
+      RawPipeServer server(pipe_name);
+      require(server.create(), "frame-bound list reply server create");
+      std::atomic<bool> sent{false};
+      server.serve([&](RawPipeServer &s) {
+        if (!s.server().wait_for_client(kWait))
+          return;
+        WireFrame oversized;
+        oversized.type = MessageType::SettingsListQuickPhraseSetsResponse;
+        oversized.payload.assign(max_message_payload + 1, 0);
+        sent = s.server().send_frame(oversized);
+        s.server().disconnect_client();
+      });
+
+      PipeClient raw(pipe_name);
+      require(raw.connect(kWait), "frame-bound list reply client connect");
+      const auto frame = raw.recv_frame(kWait);
+      require(!frame, "the client rejects a set-list frame over the general bound");
+      require(!raw.connected(), "the set-list rejection disconnects the client");
+      require(wait_until([&] { return sent.load(); }, kWait),
+              "the list reply server finished its write");
+    }
+
+    // Client end: a TIP SendResponse frame past the general bound is rejected and
+    // disconnects the client.
+    {
+      const auto pipe_name = test_pipe_name(L"frame-bound-client-tip");
+      RawPipeServer server(pipe_name);
+      require(server.create(), "frame-bound reply server create");
+      std::atomic<bool> sent{false};
+      server.serve([&](RawPipeServer &s) {
+        if (!s.server().wait_for_client(kWait))
+          return;
+        WireFrame oversized;
+        oversized.type = MessageType::SendResponse;
+        oversized.payload.assign(max_message_payload + 1, 0);
+        sent = s.server().send_frame(oversized);
+        s.server().disconnect_client();
+      });
+
+      PipeClient raw(pipe_name);
+      require(raw.connect(kWait), "frame-bound reply client connect");
+      const auto frame = raw.recv_frame(kWait);
+      require(!frame, "the client rejects a TIP frame over the general bound");
+      require(!raw.connected(), "the rejection disconnects the client");
+      require(wait_until([&] { return sent.load(); }, kWait),
+              "the server finished its write");
+    }
+
+    // Client end: a whole-set read reply at its type-specific bound streams through.
+    {
+      const auto pipe_name = test_pipe_name(L"frame-bound-client-qp");
+      RawPipeServer server(pipe_name);
+      require(server.create(), "frame-bound quickphrase reply server create");
+      std::atomic<bool> sent{false};
+      server.serve([&](RawPipeServer &s) {
+        if (!s.server().wait_for_client(kWait))
+          return;
+        WireFrame big;
+        big.type = MessageType::SettingsReadQuickPhraseSetResponse;
+        big.payload.assign(max_quick_phrase_frame_payload, 0);
+        sent = s.server().send_frame(big);
+        s.server().disconnect_client();
+      });
+
+      PipeClient raw(pipe_name);
+      require(raw.connect(kWait), "frame-bound quickphrase reply client connect");
+      const auto frame = raw.recv_frame(kWait);
+      require(frame && frame->type == MessageType::SettingsReadQuickPhraseSetResponse &&
+                  frame->payload.size() == max_quick_phrase_frame_payload,
+              "the client accepts a whole-set reply within its bound");
+      require(wait_until([&] { return sent.load(); }, kWait),
+              "the server finished its write");
+    }
   }
 
   // SemanticController over IPC loopback

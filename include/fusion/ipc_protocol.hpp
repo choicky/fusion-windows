@@ -79,10 +79,10 @@ inline constexpr std::uint32_t protocol_version = 10;
 // Size of the Stage 4B response envelope (one host_incarnation field).
 inline constexpr std::size_t response_envelope_size = 8;
 
-// 1048576 (1 MiB): the Stage 4A/4B/5 messages never approach this, but a QuickPhrase set
-// reply (settings_api_version 5) carries a whole text file and is bounded separately by
-// max_quickphrase_payload; its frame must still fit here.
-inline constexpr std::size_t max_message_payload = 1048576;
+// The original bound. It also sizes the named-pipe buffers and governs the TIP keystroke
+// path, so it stays at 64 KiB; the QuickPhrase messages that carry a whole set get a
+// wider type-specific bound instead (see max_quick_phrase_frame_payload below).
+inline constexpr std::size_t max_message_payload = 65536;
 inline constexpr std::size_t max_string_length = 8192;
 inline constexpr std::size_t max_vector_length = 64;
 // The largest global candidate index a stimulus may name: a bound, not a page size. The
@@ -172,6 +172,26 @@ enum class MessageType : std::uint8_t {
 // unknown, which is why the two move together.
 inline constexpr std::uint8_t max_message_type =
     static_cast<std::uint8_t>(MessageType::SettingsSetQuickPhraseSetEnabledResponse);
+
+// The frame bound for the QuickPhrase messages that carry a whole set: the read reply,
+// the save request, and the save/restore replies, each of which carries the full
+// snapshot. 524288 is the quickphrase payload bound (max_quickphrase_payload in
+// fusion/settings_protocol.hpp, which includes this header, so the number is stated
+// here rather than shared); a response adds the envelope on top. Every other message
+// keeps max_message_payload.
+inline constexpr std::size_t max_quick_phrase_frame_payload = 524296;
+
+inline constexpr bool carries_whole_quick_phrase_set(MessageType type) {
+  return type == MessageType::SettingsReadQuickPhraseSetResponse ||
+         type == MessageType::SettingsSaveQuickPhraseSetRequest ||
+         type == MessageType::SettingsSaveQuickPhraseSetResponse ||
+         type == MessageType::SettingsRestoreQuickPhraseSetResponse;
+}
+
+inline constexpr std::size_t max_payload_for(MessageType type) {
+  return carries_whole_quick_phrase_set(type) ? max_quick_phrase_frame_payload
+                                              : max_message_payload;
+}
 
 struct WireFrame {
   MessageType type{};
@@ -665,14 +685,14 @@ inline std::vector<std::uint8_t> frame_message(MessageType type,
 inline std::optional<WireFrame> parse_header(const std::uint8_t *data, std::size_t size) {
   if (size < header_size)
     return std::nullopt;
-  std::uint32_t payload_len = 0;
-  std::memcpy(&payload_len, data, 4);
-  if (payload_len > max_message_payload)
-    return std::nullopt;
-  if (size < header_size + payload_len)
-    return std::nullopt;
   auto type_byte = data[4];
   if (type_byte < 0x01 || type_byte > max_message_type)
+    return std::nullopt;
+  std::uint32_t payload_len = 0;
+  std::memcpy(&payload_len, data, 4);
+  if (payload_len > max_payload_for(static_cast<MessageType>(type_byte)))
+    return std::nullopt;
+  if (size < header_size + payload_len)
     return std::nullopt;
   WireFrame frame;
   frame.type = static_cast<MessageType>(type_byte);
