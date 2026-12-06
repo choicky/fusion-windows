@@ -255,15 +255,15 @@ std::optional<WireFrame> PipeClient::recv_frame(std::chrono::milliseconds timeou
     return std::nullopt;
   }
 
-  std::uint32_t payload_len = 0;
-  std::memcpy(&payload_len, header_buf, 4);
-  if (payload_len > max_message_payload) {
+  auto type_byte = header_buf[4];
+  if (type_byte < 0x01 || type_byte > max_message_type) {
     connected_ = false;
     return std::nullopt;
   }
 
-  auto type_byte = header_buf[4];
-  if (type_byte < 0x01 || type_byte > max_message_type) {
+  std::uint32_t payload_len = 0;
+  std::memcpy(&payload_len, header_buf, 4);
+  if (payload_len > max_payload_for(static_cast<MessageType>(type_byte))) {
     connected_ = false;
     return std::nullopt;
   }

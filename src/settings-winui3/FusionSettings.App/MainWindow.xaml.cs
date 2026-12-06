@@ -123,7 +123,7 @@ public sealed partial class MainWindow : Window
     {
         if (_currentTag == InputPage.FuzzyTag)
             Navigate("input");
-        else if (_currentTag is "punctuation" or CustomPhrasesPage.PageTag)
+        else if (_currentTag is "punctuation" or CustomPhrasesPage.PageTag or QuickPhrasesPage.PageTag)
             Navigate("phrases");
     }
 
@@ -155,7 +155,8 @@ public sealed partial class MainWindow : Window
         }
 
         _currentTag = tag;
-        bool secondLevel = tag is InputPage.FuzzyTag or "punctuation" or CustomPhrasesPage.PageTag;
+        bool secondLevel = tag is InputPage.FuzzyTag or "punctuation" or CustomPhrasesPage.PageTag
+            or QuickPhrasesPage.PageTag;
         Navigation.IsBackEnabled = secondLevel;
         Navigation.IsBackButtonVisible = secondLevel ? NavigationViewBackButtonVisible.Visible :
             NavigationViewBackButtonVisible.Collapsed;
@@ -181,6 +182,7 @@ public sealed partial class MainWindow : Window
                 "dictionaries" => new DictionariesPage(),
                 "punctuation" => new PunctuationPage(),
                 CustomPhrasesPage.PageTag => new CustomPhrasesPage(),
+                QuickPhrasesPage.PageTag => new QuickPhrasesPage(),
                 "about" => new AboutPage(),
                 _ => (SettingsPageBase)new InputPage(),
             };
@@ -275,7 +277,27 @@ public sealed partial class MainWindow : Window
                 return;
         }
 
-        await _workspace.SaveWithCustomPhraseConfirmationAsync(confirmRewrite).ConfigureAwait(true);
+        // Only unreadable lines would be lost, so that is the one save the user is asked about;
+        // a formatting-only difference is a one-line note on the page.
+        bool confirmSkipLoss = false;
+        if (_workspace.QuickPhrases is { HasChanges: true, RequiresReload: false, SkippedLines: > 0 } quickPhrases)
+        {
+            confirmSkipLoss = true;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = PageHost.XamlRoot,
+                Title = PresentationMap.QuickPhraseConfirmLossTitle,
+                Content = PageChrome.Note(PresentationMap.QuickPhraseSkippedWarning(quickPhrases.SkippedLines)),
+                PrimaryButtonText = PresentationMap.QuickPhraseSaveAndDrop,
+                CloseButtonText = PresentationMap.QuickPhraseCancel,
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+                return;
+        }
+
+        await _workspace.SaveWithCustomPhraseConfirmationAsync(confirmRewrite, confirmSkipLoss)
+            .ConfigureAwait(true);
         UpdateStatus();
         RefreshCurrentPage();
     }

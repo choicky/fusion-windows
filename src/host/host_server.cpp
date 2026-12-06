@@ -514,6 +514,17 @@ void HostServer::Connection::run() {
         pipe->disconnect_client();
       }
       break;
+    case MessageType::SettingsListQuickPhraseSetsRequest:
+    case MessageType::SettingsReadQuickPhraseSetRequest:
+    case MessageType::SettingsSaveQuickPhraseSetRequest:
+    case MessageType::SettingsRestoreQuickPhraseSetRequest:
+    case MessageType::SettingsSetQuickPhraseSetEnabledRequest:
+      if (settings_capable && settings_client_api >= settings_quick_phrase_api_version) {
+        handle_settings_quick_phrase(frame->type, frame->payload);
+      } else {
+        pipe->disconnect_client();
+      }
+      break;
     default: {
       const unsigned type = static_cast<unsigned>(static_cast<std::uint8_t>(frame->type));
       std::fprintf(stderr, "[FusionHost] unknown message type 0x%02x, disconnecting\n", type);
@@ -893,6 +904,115 @@ void HostServer::Connection::handle_settings_custom_phrases(
                        MessageType::SettingsReadCustomPhrasesResponse,
                 response);
   close_after_settings_request = true;
+}
+
+void HostServer::Connection::handle_settings_quick_phrase(
+    MessageType type, const std::vector<std::uint8_t> &payload) {
+  switch (type) {
+  case MessageType::SettingsListQuickPhraseSetsRequest: {
+    if (!payload.empty()) {
+      pipe->disconnect_client();
+      return;
+    }
+    QuickPhraseSetList list;
+    std::string error;
+    const auto status = backend.settings_list_quick_phrase_sets(list, error);
+    auto response = serialize_settings_status(status, error);
+    if (status == SettingsStatus::Ok && !write_quick_phrase_set_list(response, list)) {
+      response = serialize_settings_status(
+          SettingsStatus::Error, "The quick phrase set list exceeds the response bound.");
+    }
+    send_response(MessageType::SettingsListQuickPhraseSetsResponse, response);
+    close_after_settings_request = true;
+    return;
+  }
+  case MessageType::SettingsReadQuickPhraseSetRequest: {
+    std::string name;
+    if (!deserialize_settings_quick_phrase_name_request(payload.data(), payload.size(), name)) {
+      pipe->disconnect_client();
+      return;
+    }
+    QuickPhraseSnapshot snapshot;
+    std::string error;
+    const auto status = backend.settings_read_quick_phrase_set(name, snapshot, error);
+    auto response = serialize_settings_status(status, error);
+    if (status == SettingsStatus::Ok && !write_quick_phrase_snapshot(response, snapshot)) {
+      response = serialize_settings_status(
+          SettingsStatus::Error, "The quick phrase set exceeds the response bound.");
+    }
+    send_response(MessageType::SettingsReadQuickPhraseSetResponse, response);
+    close_after_settings_request = true;
+    return;
+  }
+  case MessageType::SettingsSaveQuickPhraseSetRequest: {
+    const auto request = deserialize_quick_phrase_save(payload.data(), payload.size());
+    QuickPhraseSnapshot snapshot;
+    std::string error;
+    SettingsStatus status;
+    if (request) {
+      status = backend.settings_save_quick_phrase_set(request->name, request->revision,
+                                                      request->entries, snapshot, error);
+    } else {
+      status = SettingsStatus::Invalid;
+      error = "The quick phrase request is malformed or exceeds the settings bounds.";
+    }
+    auto response = serialize_settings_status(status, error);
+    if (status == SettingsStatus::Ok && !write_quick_phrase_snapshot(response, snapshot)) {
+      response = serialize_settings_status(
+          SettingsStatus::Indeterminate,
+          "The quick phrase set was saved, but the Host could not return the result. Reload "
+          "before retrying.");
+    }
+    send_response(MessageType::SettingsSaveQuickPhraseSetResponse, response);
+    close_after_settings_request = true;
+    return;
+  }
+  case MessageType::SettingsRestoreQuickPhraseSetRequest: {
+    std::string name;
+    if (!deserialize_settings_quick_phrase_name_request(payload.data(), payload.size(), name)) {
+      pipe->disconnect_client();
+      return;
+    }
+    QuickPhraseSnapshot snapshot;
+    std::string error;
+    const auto status = backend.settings_restore_quick_phrase_set(name, snapshot, error);
+    auto response = serialize_settings_status(status, error);
+    if (status == SettingsStatus::Ok && !write_quick_phrase_snapshot(response, snapshot)) {
+      response = serialize_settings_status(
+          SettingsStatus::Indeterminate,
+          "The quick phrase set was restored, but the Host could not return the result. Reload "
+          "before retrying.");
+    }
+    send_response(MessageType::SettingsRestoreQuickPhraseSetResponse, response);
+    close_after_settings_request = true;
+    return;
+  }
+  case MessageType::SettingsSetQuickPhraseSetEnabledRequest: {
+    std::string name;
+    bool enabled = true;
+    if (!deserialize_settings_quick_phrase_enabled_request(payload.data(), payload.size(), name,
+                                                           enabled)) {
+      pipe->disconnect_client();
+      return;
+    }
+    QuickPhraseSetList list;
+    std::string error;
+    const auto status = backend.settings_set_quick_phrase_set_enabled(name, enabled, list, error);
+    auto response = serialize_settings_status(status, error);
+    if (status == SettingsStatus::Ok && !write_quick_phrase_set_list(response, list)) {
+      response = serialize_settings_status(
+          SettingsStatus::Indeterminate,
+          "The quick phrase set was toggled, but the Host could not return the resulting list. "
+          "Reload before retrying.");
+    }
+    send_response(MessageType::SettingsSetQuickPhraseSetEnabledResponse, response);
+    close_after_settings_request = true;
+    return;
+  }
+  default:
+    pipe->disconnect_client();
+    return;
+  }
 }
 
 void HostServer::Connection::handle_settings_reload_dictionaries(

@@ -17,7 +17,8 @@ add_library(FusionFcitxHost SHARED
   src/fcitx/backend.cpp
   src/fcitx/candidate_projection.cpp
   src/fcitx/custom_phrase_settings.cpp
-  src/fcitx/file_ops.cpp)
+  src/fcitx/file_ops.cpp
+  src/fcitx/quickphrase_settings.cpp)
 target_include_directories(FusionFcitxHost PRIVATE include
   # The pinned addon stages its public addon-function declarations here, next to the
   # core headers provided by find_package. Punctuation and CustomPhraseDict compile

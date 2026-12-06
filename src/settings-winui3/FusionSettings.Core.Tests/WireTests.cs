@@ -164,6 +164,65 @@ internal static class WireTests
             () => Frame.Encode(MessageType.SettingsGetConfigRequest,
                                new byte[WireLimits.MaxMessagePayload + 1]),
             "encoding an oversize payload is refused");
+
+        // The bound is type-specific: the four whole-set QuickPhrase messages may reach
+        // MaxQuickPhraseFramePayload, and every other type — the set list, the read
+        // request, the restore request and the stage 4 TIP messages — is refused one
+        // byte past MaxMessagePayload. The type byte is read before the length, so a
+        // large frame cannot be re-typed into a narrower one after the fact.
+        foreach (var wide in new[]
+                 {
+                     MessageType.SettingsReadQuickPhraseSetResponse,
+                     MessageType.SettingsSaveQuickPhraseSetRequest,
+                     MessageType.SettingsSaveQuickPhraseSetResponse,
+                     MessageType.SettingsRestoreQuickPhraseSetResponse,
+                 })
+        {
+            var atBound = new byte[WireLimits.HeaderSize];
+            BinaryPrimitives.WriteUInt32LittleEndian(atBound.AsSpan(0, 4),
+                (uint)WireLimits.MaxQuickPhraseFramePayload);
+            atBound[4] = (byte)wide;
+            Harness.Check(Frame.TryParseHeader(atBound, out var wideLength, out var wideType),
+                $"a whole-set {wide} frame at its type-specific bound parses");
+            Harness.CheckEqual(WireLimits.MaxQuickPhraseFramePayload, wideLength,
+                $"{wide} keeps its payload length");
+            Harness.CheckEqual(wide, wideType, $"{wide} keeps its type");
+
+            var wideOver = new byte[WireLimits.HeaderSize];
+            BinaryPrimitives.WriteUInt32LittleEndian(wideOver.AsSpan(0, 4),
+                (uint)WireLimits.MaxQuickPhraseFramePayload + 1u);
+            wideOver[4] = (byte)wide;
+            Harness.Check(!Frame.TryParseHeader(wideOver, out _, out _),
+                $"a whole-set {wide} frame over its type-specific bound is refused");
+        }
+
+        foreach (var narrow in new[]
+                 {
+                     MessageType.SettingsListQuickPhraseSetsResponse,
+                     MessageType.SettingsReadQuickPhraseSetRequest,
+                     MessageType.SettingsRestoreQuickPhraseSetRequest,
+                 })
+        {
+            var narrowOver = new byte[WireLimits.HeaderSize];
+            BinaryPrimitives.WriteUInt32LittleEndian(narrowOver.AsSpan(0, 4),
+                (uint)WireLimits.MaxMessagePayload + 1u);
+            narrowOver[4] = (byte)narrow;
+            Harness.Check(!Frame.TryParseHeader(narrowOver, out _, out _),
+                $"{narrow} over the general bound is refused");
+        }
+
+        var wideFrame = Frame.Encode(MessageType.SettingsSaveQuickPhraseSetRequest,
+                                     new byte[WireLimits.MaxMessagePayload + 1]);
+        Harness.CheckEqual(WireLimits.HeaderSize + WireLimits.MaxMessagePayload + 1,
+            wideFrame.Length, "encoding a whole-set payload past the general bound is allowed");
+        Harness.Throws<ArgumentOutOfRangeException>(
+            () => Frame.Encode(MessageType.SettingsSaveQuickPhraseSetRequest,
+                               new byte[WireLimits.MaxQuickPhraseFramePayload + 1]),
+            "encoding a whole-set payload over its type-specific bound is refused");
+        Harness.Throws<ArgumentOutOfRangeException>(
+            () => Frame.Encode(MessageType.SettingsListQuickPhraseSetsResponse,
+                               new byte[WireLimits.MaxMessagePayload + 1]),
+            "encoding a set-list payload over the general bound is refused");
     }
 
     private static void SnapshotDecoding()

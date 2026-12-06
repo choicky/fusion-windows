@@ -374,7 +374,8 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         (PinyinDraft?.PendingPaths.Count ?? 0) + (GlobalDraft?.PendingPaths.Count ?? 0) +
         (PresentationDraft?.PendingPaths.Count ?? 0) +
         Math.Max(PunctuationRowsDirty ? 1 : 0, PunctuationDraft?.PendingPaths.Count ?? 0) +
-        (Methods?.HasChanges == true ? 1 : 0) + (CustomPhrases?.HasChanges == true ? 1 : 0);
+        (Methods?.HasChanges == true ? 1 : 0) + (CustomPhrases?.HasChanges == true ? 1 : 0) +
+        (QuickPhrases?.HasChanges == true ? 1 : 0);
 
     public bool HasChanges => PendingChangeCount != 0;
 
@@ -446,6 +447,9 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
                 .ConfigureAwait(true);
             if (loaded && CustomPhrases is not null && (!preserveEdits || !CustomPhrases.HasChanges))
                 await ReadCustomPhraseDraftAsync(cancellationToken).ConfigureAwait(true);
+            if (loaded)
+                await RefreshQuickPhrasesAfterReloadAsync(preserveEdits, cancellationToken)
+                    .ConfigureAwait(true);
             return loaded;
         }
         finally
@@ -761,6 +765,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         ResetPunctuationRowsFromDraft();
         Methods?.Revert();
         DiscardCustomPhraseEdits();
+        DiscardQuickPhraseEdits();
         Report("已放弃未保存的修改。");
         Raise(nameof(HasChanges));
     }
@@ -840,9 +845,10 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
     /// </para>
     /// </remarks>
     public Task SaveAsync(CancellationToken cancellationToken = default) =>
-        SaveWithCustomPhraseConfirmationAsync(false, cancellationToken);
+        SaveWithCustomPhraseConfirmationAsync(false, cancellationToken: cancellationToken);
 
     public async Task SaveWithCustomPhraseConfirmationAsync(bool confirmCustomPhraseRewrite,
+                                                             bool confirmQuickPhraseLoss = false,
                                                              CancellationToken cancellationToken = default)
     {
         if (!TryBeginOperation())
@@ -866,8 +872,8 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
             // The first pass is the user's save: every changed page is submitted once. Later
             // passes exist for one reason only — a page that answered `Busy` — so they are
             // given that set and touch nothing else.
-            await SavePassAsync(reports, busy, only: null, confirmCustomPhraseRewrite, cancellationToken)
-                .ConfigureAwait(true);
+            await SavePassAsync(reports, busy, only: null, confirmCustomPhraseRewrite,
+                confirmQuickPhraseLoss, cancellationToken).ConfigureAwait(true);
             var attempts = 0;
             while (busy.Count > 0)
             {
@@ -910,8 +916,8 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
                 // A snapshot, because this pass rewrites `busy` as it goes: a page that answers
                 // something other than Busy leaves the set, and one that is still busy stays.
                 var retry = new HashSet<string>(busy, StringComparer.Ordinal);
-                await SavePassAsync(reports, busy, retry, confirmCustomPhraseRewrite, cancellationToken)
-                    .ConfigureAwait(true);
+                await SavePassAsync(reports, busy, retry, confirmCustomPhraseRewrite,
+                    confirmQuickPhraseLoss, cancellationToken).ConfigureAwait(true);
                 if (_hostChangedDuringSave)
                 {
                     // A different Host answered. Writing to it would apply an intent formed
@@ -952,7 +958,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
     /// </remarks>
     private async Task SavePassAsync(List<SaveReport> reports, HashSet<string> busy,
                                      IReadOnlySet<string>? only, bool confirmCustomPhraseRewrite,
-                                     CancellationToken cancellationToken)
+                                     bool confirmQuickPhraseLoss, CancellationToken cancellationToken)
     {
         await SavePinyinFamilyAsync(reports, busy, only, cancellationToken).ConfigureAwait(true);
 
@@ -997,6 +1003,12 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         {
             Record(reports, busy, CustomPhraseSavePage, await SaveCustomPhraseDraftAsync(
                 phrases, confirmCustomPhraseRewrite, cancellationToken).ConfigureAwait(true));
+        }
+
+        if (Wants(only, QuickPhraseSavePage) && QuickPhrases is { HasChanges: true } quickPhrases)
+        {
+            Record(reports, busy, QuickPhraseSavePage, await SaveQuickPhraseDraftAsync(
+                quickPhrases, confirmQuickPhraseLoss, cancellationToken).ConfigureAwait(true));
         }
 
         if (Wants(only, SavePage.Methods) && Methods is { HasChanges: true } methods)

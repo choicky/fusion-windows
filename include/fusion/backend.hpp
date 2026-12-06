@@ -510,6 +510,35 @@ public:
     return SettingsStatus::Unsupported;
   }
 
+  // QuickPhrase set management (settings_api_version 5). The sets are the upstream
+  // quickphrase module's own files (`data/QuickPhrase.mb` and `data/quickphrase.d/*.mb`),
+  // read with the pinned loader's rules. Every call answers with the state it left behind.
+  virtual SettingsStatus settings_list_quick_phrase_sets(QuickPhraseSetList &, std::string &error) {
+    error = "quick phrase editing is not supported by this backend";
+    return SettingsStatus::Unsupported;
+  }
+  virtual SettingsStatus settings_read_quick_phrase_set(const std::string &,
+                                                        QuickPhraseSnapshot &, std::string &error) {
+    error = "quick phrase editing is not supported by this backend";
+    return SettingsStatus::Unsupported;
+  }
+  virtual SettingsStatus settings_save_quick_phrase_set(const std::string &, const std::string &,
+                                                        const std::vector<QuickPhraseEntry> &,
+                                                        QuickPhraseSnapshot &, std::string &error) {
+    error = "quick phrase editing is not supported by this backend";
+    return SettingsStatus::Unsupported;
+  }
+  virtual SettingsStatus settings_restore_quick_phrase_set(const std::string &,
+                                                           QuickPhraseSnapshot &, std::string &error) {
+    error = "quick phrase editing is not supported by this backend";
+    return SettingsStatus::Unsupported;
+  }
+  virtual SettingsStatus settings_set_quick_phrase_set_enabled(const std::string &, bool,
+                                                               QuickPhraseSetList &, std::string &error) {
+    error = "quick phrase editing is not supported by this backend";
+    return SettingsStatus::Unsupported;
+  }
+
   // Link lifecycle. Defaults describe a backend with no transport, so every
   // existing implementation (Mock, in-process Fcitx, test fakes) stays valid and
   // keeps exactly the Stage 4A lifecycle: established, no incarnation, one bind.

@@ -19,7 +19,6 @@ public static partial class PresentationMap
         new("云拼音", "安装包未包含云拼音组件。"),
         new("搜狗 .scel 导入", "安装包未包含搜狗词库转换工具。"),
         new("Ctrl/Alt/Win 组合与单按其他修饰键", ShortcutLimitations, Guide: LoneShiftGuide),
-        new("快捷短语编辑器", "Windows 编辑器尚未提供。"),
     ];
 
     private static bool IsUnsupported(PresentedOptionKey key) => Unsupported.Any(option => option.Key == key);

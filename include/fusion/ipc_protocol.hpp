@@ -79,6 +79,9 @@ inline constexpr std::uint32_t protocol_version = 10;
 // Size of the Stage 4B response envelope (one host_incarnation field).
 inline constexpr std::size_t response_envelope_size = 8;
 
+// The original bound. It also sizes the named-pipe buffers and governs the TIP keystroke
+// path, so it stays at 64 KiB; the QuickPhrase messages that carry a whole set get a
+// wider type-specific bound instead (see max_quick_phrase_frame_payload below).
 inline constexpr std::size_t max_message_payload = 65536;
 inline constexpr std::size_t max_string_length = 8192;
 inline constexpr std::size_t max_vector_length = 64;
@@ -148,13 +151,47 @@ enum class MessageType : std::uint8_t {
   SettingsReadCustomPhrasesResponse = 0x24,
   SettingsSaveCustomPhrasesRequest = 0x25,
   SettingsSaveCustomPhrasesResponse = 0x26,
+  // QuickPhrase set management (settings_api_version 5). The sets are the upstream
+  // quickphrase module's own files: `data/QuickPhrase.mb` and `data/quickphrase.d/*.mb`,
+  // with the user copy overriding the installed one and `<name>.mb.disable` toggling a
+  // set. Each mutating call answers with the state it left behind.
+  SettingsListQuickPhraseSetsRequest = 0x27,
+  SettingsListQuickPhraseSetsResponse = 0x28,
+  SettingsReadQuickPhraseSetRequest = 0x29,
+  SettingsReadQuickPhraseSetResponse = 0x2A,
+  SettingsSaveQuickPhraseSetRequest = 0x2B,
+  SettingsSaveQuickPhraseSetResponse = 0x2C,
+  SettingsRestoreQuickPhraseSetRequest = 0x2D,
+  SettingsRestoreQuickPhraseSetResponse = 0x2E,
+  SettingsSetQuickPhraseSetEnabledRequest = 0x2F,
+  SettingsSetQuickPhraseSetEnabledResponse = 0x30,
 };
 
 // The transport admits frames up to the last message type it defines. Adding a type
 // without raising this bound makes the frame unreadable ("invalid data") rather than
 // unknown, which is why the two move together.
 inline constexpr std::uint8_t max_message_type =
-    static_cast<std::uint8_t>(MessageType::SettingsSaveCustomPhrasesResponse);
+    static_cast<std::uint8_t>(MessageType::SettingsSetQuickPhraseSetEnabledResponse);
+
+// The frame bound for the QuickPhrase messages that carry a whole set: the read reply,
+// the save request, and the save/restore replies, each of which carries the full
+// snapshot. 524288 is the quickphrase payload bound (max_quickphrase_payload in
+// fusion/settings_protocol.hpp, which includes this header, so the number is stated
+// here rather than shared); a response adds the envelope on top. Every other message
+// keeps max_message_payload.
+inline constexpr std::size_t max_quick_phrase_frame_payload = 524296;
+
+inline constexpr bool carries_whole_quick_phrase_set(MessageType type) {
+  return type == MessageType::SettingsReadQuickPhraseSetResponse ||
+         type == MessageType::SettingsSaveQuickPhraseSetRequest ||
+         type == MessageType::SettingsSaveQuickPhraseSetResponse ||
+         type == MessageType::SettingsRestoreQuickPhraseSetResponse;
+}
+
+inline constexpr std::size_t max_payload_for(MessageType type) {
+  return carries_whole_quick_phrase_set(type) ? max_quick_phrase_frame_payload
+                                              : max_message_payload;
+}
 
 struct WireFrame {
   MessageType type{};
@@ -648,14 +685,14 @@ inline std::vector<std::uint8_t> frame_message(MessageType type,
 inline std::optional<WireFrame> parse_header(const std::uint8_t *data, std::size_t size) {
   if (size < header_size)
     return std::nullopt;
-  std::uint32_t payload_len = 0;
-  std::memcpy(&payload_len, data, 4);
-  if (payload_len > max_message_payload)
-    return std::nullopt;
-  if (size < header_size + payload_len)
-    return std::nullopt;
   auto type_byte = data[4];
   if (type_byte < 0x01 || type_byte > max_message_type)
+    return std::nullopt;
+  std::uint32_t payload_len = 0;
+  std::memcpy(&payload_len, data, 4);
+  if (payload_len > max_payload_for(static_cast<MessageType>(type_byte)))
+    return std::nullopt;
+  if (size < header_size + payload_len)
     return std::nullopt;
   WireFrame frame;
   frame.type = static_cast<MessageType>(type_byte);
