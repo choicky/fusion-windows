@@ -178,22 +178,47 @@ try {
   Assert-Equal $registryTargets.Count 0 ('no item write names a registry path' +
     $(if ($registryTargets.Count) { ":`n  " + ($registryTargets -join "`n  ") } else { '' }))
   # The one delete site reaches its target through a loop variable, so its own text says
-  # nothing about what it removes. Bind that variable back to its source and require the
-  # source to be the installed-versions enumeration under Program Files.
+  # nothing about what it removes. Read the target out of the syntax tree: it must be exactly
+  # one argument, of the form <variable>.FullName, with no additional target expression after
+  # it, and that variable must be bound to the installed-versions enumeration under Program
+  # Files. `-LiteralPath $directory.FullName, $p` therefore fails, as does a positional or
+  # renamed second path argument.
   $unbound = @()
+  $pathParameterNames = @('LiteralPath', 'Path')
+  $valueParameters = '^(ErrorAction|WarningAction|InformationAction|ProgressAction|OutBuffer|PipelineVariable|ErrorVariable|WarningVariable|InformationVariable)$'
   foreach ($delete in $deletes) {
     $site = ("line {0}: {1}" -f $delete.Command.Extent.StartLineNumber, $delete.Text)
-    if ($delete.Text -notmatch '-LiteralPath\s+\$([A-Za-z_][A-Za-z0-9_]*)\.FullName') {
-      $unbound += $site
-      continue
+    $elements = @($delete.Command.CommandElements)
+    $parameter = @($elements | Where-Object {
+        $_ -is [System.Management.Automation.Language.CommandParameterAst] -and
+        $pathParameterNames -contains $_.ParameterName
+      })
+    if ($parameter.Count -ne 1) { $unbound += ($site + ' (path parameters: ' + $parameter.Count + ')'); continue }
+    $index = [Array]::IndexOf($elements, $parameter[0])
+    $target = $null
+    if ($index + 1 -lt $elements.Count) { $target = $elements[$index + 1] }
+    if ($target -isnot [System.Management.Automation.Language.MemberExpressionAst] -or
+        $target.Member.Extent.Text -ne 'FullName' -or
+        $target.Expression -isnot [System.Management.Automation.Language.VariableExpressionAst]) {
+      $unbound += ($site + ' (the target is not exactly one <variable>.FullName)'); continue
     }
-    $name = [regex]::Match($delete.Text, '-LiteralPath\s+\$([A-Za-z_][A-Za-z0-9_]*)\.FullName').Groups[1].Value
+    $stray = @()
+    for ($k = $index + 2; $k -lt $elements.Count; $k++) {
+      $element = $elements[$k]
+      if ($element -is [System.Management.Automation.Language.CommandParameterAst]) { continue }
+      $previous = $elements[$k - 1]
+      $isValueOfKnownParameter = ($previous -is [System.Management.Automation.Language.CommandParameterAst] -and
+        $previous.ParameterName -match $valueParameters)
+      if (-not $isValueOfKnownParameter) { $stray += $element.Extent.Text }
+    }
+    if ($stray.Count) { $unbound += ($site + ' (additional target expressions: ' + ($stray -join ', ') + ')'); continue }
+    $name = $target.Expression.VariablePath.UserPath
     $loop = @($toolText -split "`r?`n" | Where-Object { $_ -match ('foreach\s+\(\$' + $name + '\s+in\s+@\(') })
     if ($loop.Count -ne 1 -or $loop[0] -notmatch 'Get-ChildItem\s+-LiteralPath\s+\$installRoot\s+-Directory') {
       $unbound += ($site + ': $' + $name + ' is not bound to the installed-versions enumeration (' + ($loop -join ' | ') + ')')
     }
   }
-  Assert-Equal $unbound.Count 0 ('every Remove-Item targets a version directory' +
+  Assert-Equal $unbound.Count 0 ('every Remove-Item names exactly one version directory' +
     $(if ($unbound.Count) { ":`n  " + ($unbound -join "`n  ") } else { '' }))
   Assert-True ($toolText -match "\[Environment\]::GetFolderPath\('ProgramFiles'\)") 'the delete root comes from Program Files, not a registry hive'
 
