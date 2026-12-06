@@ -33,6 +33,12 @@ inline constexpr std::size_t custom_phrase_revision_length = 65;
 inline constexpr std::size_t max_quickphrase_entries = 8192;
 inline constexpr std::size_t max_quickphrase_payload = 524288;
 inline constexpr std::size_t quickphrase_revision_length = 65;
+// The wide frame bound beside the message IDs is the payload bound plus the response
+// envelope. Keep the two in step: a literal that drifts would silently reject a set the
+// serializer accepts, or admit a frame the payload bound refuses.
+static_assert(max_quick_phrase_frame_payload ==
+                  max_quickphrase_payload + response_envelope_size,
+              "the QuickPhrase frame bound must be max_quickphrase_payload plus the response envelope");
 inline constexpr std::uint32_t settings_api_min_version = 1;
 inline constexpr std::size_t max_settings_payload = 60 * 1024;
 inline constexpr std::size_t max_settings_nodes = 4096;
