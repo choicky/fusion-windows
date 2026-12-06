@@ -278,8 +278,8 @@ internal static class CustomPhraseTests
 
     private static async Task CheckOlderClientsAsync(string endpoint, CancellationToken token)
     {
-        Harness.Section("custom phrase v4 Host preserves older Settings APIs");
-        for (uint api = 1; api <= 3; ++api)
+        Harness.Section("custom phrase v5 Host preserves older Settings APIs");
+        for (uint api = 1; api <= 4; ++api)
         {
             Harness.CheckEqual(SettingsStatus.Ok, await ExchangeAsync(endpoint, api,
                 MessageType.SettingsGetConfigRequest, MessageType.SettingsGetConfigResponse,
@@ -293,9 +293,19 @@ internal static class CustomPhraseTests
                 Harness.CheckEqual(SettingsStatus.Ok, await ExchangeAsync(endpoint, api,
                     MessageType.SettingsListDictionariesRequest, MessageType.SettingsListDictionariesResponse, [], token)
                     .ConfigureAwait(false), $"v{api} can list dictionaries");
-            Harness.CheckEqual<SettingsStatus?>(null, await ExchangeAsync(endpoint, api,
+            var phrases = await ExchangeAsync(endpoint, api,
                 MessageType.SettingsReadCustomPhrasesRequest, MessageType.SettingsReadCustomPhrasesResponse, [], token)
-                .ConfigureAwait(false), $"the phrase request is rejected after a v{api} handshake");
+                .ConfigureAwait(false);
+            if (api >= 4)
+                Harness.CheckEqual<SettingsStatus?>(SettingsStatus.Ok, phrases,
+                    $"v{api} can read custom phrases");
+            else
+                Harness.CheckEqual<SettingsStatus?>(null, phrases,
+                    $"the phrase request is rejected after a v{api} handshake");
+            Harness.CheckEqual<SettingsStatus?>(null, await ExchangeAsync(endpoint, api,
+                MessageType.SettingsListQuickPhraseSetsRequest, MessageType.SettingsListQuickPhraseSetsResponse,
+                [], token).ConfigureAwait(false),
+                $"the quick phrase request is rejected after a v{api} handshake");
         }
     }
 

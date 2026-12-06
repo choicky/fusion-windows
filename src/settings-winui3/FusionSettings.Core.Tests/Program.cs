@@ -34,7 +34,8 @@ internal static class Program
             return Harness.Report();
         }
 
-        if (args is ["--phrases-only"] or ["--phrases-v3"] or ["--phrase-busy"])
+        if (args is ["--phrases-only"] or ["--phrases-v3"] or ["--phrase-busy"]
+            or ["--quick-phrases"] or ["--quick-phrases-v4"])
         {
             if (!TryIsolatedEndpoint(out var endpoint) ||
                 Environment.GetEnvironmentVariable("FUSION_SETTINGS_GLOBAL_PROFILE") is not { Length: > 0 } profile)
@@ -44,6 +45,10 @@ internal static class Program
                 await CustomPhraseTests.CheckVersion3HostAsync(endpoint, deadline.Token).ConfigureAwait(false);
             else if (args[0] == "--phrase-busy")
                 await CustomPhraseTests.CheckBusyHostAsync(endpoint, profile, deadline.Token).ConfigureAwait(false);
+            else if (args[0] == "--quick-phrases-v4")
+                await QuickPhraseTests.CheckVersion4HostAsync(endpoint, deadline.Token).ConfigureAwait(false);
+            else if (args[0] == "--quick-phrases")
+                await QuickPhraseTests.RunAsync(endpoint, profile, deadline.Token).ConfigureAwait(false);
             else
                 await CustomPhraseTests.RunAsync(endpoint, profile, deadline.Token).ConfigureAwait(false);
             return Harness.Report();
@@ -134,6 +139,16 @@ internal static class Program
         {
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(120));
             await CustomPhraseTests.RunAsync(phraseEndpoint, phraseProfile, cancellation.Token).ConfigureAwait(false);
+        }
+
+        // The quick phrase editor: set list, draft rules, the skipped-line confirmation, the
+        // conflict path, a locked file, restore backups and enable/disable.
+        if (TryIsolatedEndpoint(out var quickPhraseEndpoint) &&
+            Environment.GetEnvironmentVariable("FUSION_SETTINGS_GLOBAL_PROFILE") is { Length: > 0 } quickPhraseProfile)
+        {
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            await QuickPhraseTests.RunAsync(quickPhraseEndpoint, quickPhraseProfile, cancellation.Token)
+                .ConfigureAwait(false);
         }
 
         // The real-Host checks run only when an isolated endpoint is supplied; they never

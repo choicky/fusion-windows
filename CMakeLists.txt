@@ -275,6 +275,27 @@ if(BUILD_TESTING)
     set_tests_properties(punctuation_editor PROPERTIES
       SKIP_REGULAR_EXPRESSION "SKIP punctuation_editor")
 
+    # The R67 QuickPhrase editor: the same fixture bytes decoded by the Host reader and by
+    # the running pinned quickphrase addon, observed only through the product path (pinyin
+    # v-mode -> IQuickPhrase::trigger/setBuffer -> panel candidates -> commitString), plus the
+    # writer's round-trip, a disabled set's disappearance, Conflict, a locked file, Busy while
+    # composing, backup retention and the largest shipped set. It needs a throwaway profile
+    # whose StandardPaths user directories contain it (FUSION_TEST_QUICKPHRASE_PROFILE);
+    # otherwise it prints SKIP and touches nothing.
+    add_executable(quickphrase_editor tests/quickphrase_editor.cpp)
+    target_include_directories(quickphrase_editor PRIVATE include cmake/fcitx-native/compat)
+    target_compile_features(quickphrase_editor PRIVATE cxx_std_20)
+    target_compile_definitions(quickphrase_editor PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+      _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(quickphrase_editor PRIVATE /W4 /WX /utf-8)
+    # Fcitx5::Utils: the test asks StandardPaths where the addon's own directories are, so it
+    # can refuse to run unless both are inside the throwaway profile. bcrypt: the packaged
+    # set files are hashed before and after.
+    target_link_libraries(quickphrase_editor PRIVATE FusionFcitxHost Fcitx5::Utils bcrypt)
+    add_test(NAME quickphrase_editor COMMAND quickphrase_editor)
+    set_tests_properties(quickphrase_editor PROPERTIES
+      SKIP_REGULAR_EXPRESSION "SKIP quickphrase_editor")
+
     # The candidate/preedit/panel outputFilter contract against the real pinned
     # Fcitx5 core: same projection source FusionHost.exe compiles, built with the
     # Host's own compiler settings, driven with engine-side OutputFilter consumers.
