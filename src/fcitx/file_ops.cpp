@@ -65,14 +65,15 @@ SettingsStatus replace_dictionary_file(const std::filesystem::path &staged,
       "The dictionary file could not be replaced: ", error);
 }
 
-SettingsStatus replace_custom_phrase_file(const std::filesystem::path &staged,
-                                          const std::filesystem::path &installed, bool replacing,
-                                          std::chrono::milliseconds retry_budget,
-                                          const ReplaceGuard &recheck, std::string &error) {
+SettingsStatus replace_settings_file(const std::filesystem::path &staged,
+                                     const std::filesystem::path &installed, bool replacing,
+                                     std::chrono::milliseconds retry_budget,
+                                     const ReplaceGuard &recheck, const char *failure,
+                                     std::string &error) {
   const auto status = run_file_operation(
       [&] { return MoveFileExW(staged.c_str(), installed.c_str(), replacing ? MOVEFILE_REPLACE_EXISTING : 0); },
       [](DWORD reason) { return reason == ERROR_ACCESS_DENIED || reason == ERROR_SHARING_VIOLATION; },
-      retry_budget, "The custom phrase file could not be replaced: ", error, recheck);
+      retry_budget, failure, error, recheck);
   if (status != SettingsStatus::Error) {
     return status;
   }

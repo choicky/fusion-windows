@@ -331,8 +331,9 @@ SettingsStatus save_custom_phrases(fcitx::Instance &instance, const std::string 
   if (!staged.write(file->target.parent_path(), bytes, error)) {
     return SettingsStatus::Error;
   }
-  auto status = replace_custom_phrase_file(staged.path, file->target, file->user_file,
-                                           retry_budget, guard, error);
+  auto status = replace_settings_file(staged.path, file->target, file->user_file,
+                                      retry_budget, guard,
+                                      "The custom phrase file could not be replaced: ", error);
   if (status != SettingsStatus::Ok) {
     return status;
   }
