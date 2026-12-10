@@ -20,6 +20,12 @@ Parent directory for new run roots, logs and result files.
 Full path to the .NET SDK executable. An unavailable SDK fails its dependent suites.
 .PARAMETER ExpectedCommit
 Full release commit SHA. If supplied, any mismatch or dirty worktree refuses the run.
+.PARAMETER FullKeyMatrix
+Run the existing full key matrix after the baseline.
+.PARAMETER Soak
+Run the existing one-minute, four-client soak after the baseline.
+.PARAMETER RelocatedMatrix
+Run the pinned Pinyin and Shuangpin profile matrix after the baseline.
 .OUTPUTS
 A console summary plus an isolated run directory containing environment, suite
 and Host logs, CTest JSON and JUnit, and all scratch state.
@@ -39,7 +45,10 @@ param(
     [Parameter(Mandatory = $true)][string]$UpstreamRoot,
     [Parameter(Mandatory = $true)][string]$OutputRoot,
     [Parameter(Mandatory = $true)][string]$DotnetExe,
-    [string]$ExpectedCommit = ''
+    [string]$ExpectedCommit = '',
+    [switch]$FullKeyMatrix,
+    [switch]$Soak,
+    [switch]$RelocatedMatrix
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -512,6 +521,44 @@ try {
         } catch {
             Add-Failure $suite.Name $_.Exception.Message 'Not Run'
             $summary.Add("$($suite.Name) Not Run")
+        }
+    }
+
+    if ($FullKeyMatrix) {
+        try {
+            $profile = New-Profile 'full-key-matrix'
+            $exe = Resolve-Input (Join-Path $mirror 'bin\key_matrix.exe') 'Leaf'
+            $result = Invoke-Child 'full-key-matrix' $exe @($profile.USERPROFILE) $profile
+            Assert-ChildPassed $result 'full-key-matrix'
+            $summary.Add('full-key-matrix PASS')
+        } catch { Add-Failure 'full-key-matrix' $_.Exception.Message }
+    }
+    if ($Soak) {
+        try {
+            $profile = New-Profile 'soak'
+            $exe = Resolve-Input (Join-Path $mirror 'bin\soak.exe') 'Leaf'
+            $result = Invoke-Child 'soak' $exe @('1', '4', $profile.USERPROFILE, (New-PrivatePipe 'soak')) $profile
+            Assert-ChildPassed $result 'soak'
+            $summary.Add('soak PASS')
+        } catch { Add-Failure 'soak' $_.Exception.Message }
+    }
+    if ($RelocatedMatrix) {
+        $matrix = @('Pinyin', 'Ziranma', 'MS', 'Ziguang', 'ABC', 'Zhongwenzhixing', 'PinyinJiajia', 'Xiaohe', 'GB Standard', 'Custom')
+        foreach ($case in $matrix) {
+            $label = 'relocated-' + $case.Replace(' ', '-')
+            try {
+                if (!$packageOK) { throw 'The package is unavailable.' }
+                $profile = New-Profile $label
+                $script = Join-Path $repo 'tools\package\tests\relocated-package.tests.ps1'
+                $method = if ($case -eq 'Pinyin') { 'pinyin' } else { 'shuangpin' }
+                $args = @($script, '-PackageZip', $PackageZip, '-Stage4a', (Join-Path $mirror 'bin\stage4a.exe'),
+                    '-EvidenceDir', (Join-Path $runRoot "$label-evidence"), '-InputMethod', $method, '-ShuangpinProfile', $case)
+                if ($case -eq 'Custom') {
+                    $args += @('-CustomProfile', (Resolve-Input (Join-Path $UpstreamRoot 'fcitx5-chinese-addons\im\pinyin\sp.dat.example') 'Leaf'))
+                }
+                $result = Invoke-Child $label $winPS ($powerShellArgs + $args) $profile
+                Read-PackageResults $label $result 2
+            } catch { Add-Failure $label $_.Exception.Message 'Not Run' }
         }
     }
 } catch { Add-Failure 'runner setup or evidence' $_.Exception.Message }
