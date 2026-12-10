@@ -112,9 +112,9 @@ inline void observe_transport_loss(IpcBackend &client, const Binding &binding) {
 
 #ifdef FUSION_WITH_FCITX5
 // Each scenario owns its Host process and IPC connection. An unmet assertion throws.
-void test_host_process();
-void test_silent_death_sequence();
-void test_stale_cache_across_host_change();
+int test_host_process();
+int test_silent_death_sequence();
+int test_stale_cache_across_host_change();
 #endif
 
 } // namespace stage4b::detail

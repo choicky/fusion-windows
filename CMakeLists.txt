@@ -437,10 +437,10 @@ if(BUILD_TESTING)
       # Codex P2: a cached engine mode belongs to the Host that reported it. Two contexts on one
       # backend, a restart, and a key typed in the context that never reconnected.
       add_test(NAME stage4b_stalecache COMMAND stage4b stalecache)
-      # These modes spawn the product Host; keep it off the real per-user path
-      # (Stage 6 WP3 A2).
+      set(stage4b_skip_code 77)
+      target_compile_definitions(stage4b PRIVATE FUSION_STAGE4B_SKIP_CODE=${stage4b_skip_code})
       set_tests_properties(stage4b_hostprocess stage4b_silentdeath stage4b_stalecache PROPERTIES
-        ENVIRONMENT "FUSION_FCITX_SKIP_USER_PATH=1")
+        SKIP_RETURN_CODE "${stage4b_skip_code}")
     endif()
   endif()
   add_library(FusionMock tests/mock.cpp)

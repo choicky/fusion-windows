@@ -1,6 +1,8 @@
 #include "stage4b_test_detail.hpp"
 
+#include <algorithm>
 #include <cstdio>
+#include <cwchar>
 #include <cstdlib>
 #include <memory>
 #include <set>
@@ -26,6 +28,30 @@ std::wstring executable_directory() {
   return slash == std::wstring::npos ? std::wstring() : value.substr(0, slash);
 }
 
+// Supply the switch to the spawned Host only. Preserve CTest's scratch
+// environment and the drive-current-directory entries.
+std::vector<wchar_t> host_environment() {
+  std::unique_ptr<wchar_t, decltype(&FreeEnvironmentStringsW)> inherited(
+      GetEnvironmentStringsW(), FreeEnvironmentStringsW);
+  if (!inherited)
+    return {};
+  constexpr wchar_t key[] = L"FUSION_FCITX_SKIP_USER_PATH=";
+  std::vector<std::wstring> entries;
+  for (auto *entry = inherited.get(); *entry; entry += std::wcslen(entry) + 1) {
+    if (_wcsnicmp(entry, key, std::size(key) - 1) != 0)
+      entries.emplace_back(entry);
+  }
+  entries.emplace_back(std::wstring(key) + L"1");
+  std::ranges::sort(entries, [](const std::wstring &left, const std::wstring &right) {
+    return _wcsicmp(left.c_str(), right.c_str()) < 0;
+  });
+  std::vector<wchar_t> block;
+  for (const auto &entry : entries)
+    block.insert(block.end(), entry.c_str(), entry.c_str() + entry.size() + 1);
+  block.push_back(L'\0');
+  return block;
+}
+
 class HostProcess {
 public:
   HostProcess(std::wstring executable, std::wstring pipe)
@@ -43,8 +69,11 @@ public:
     PROCESS_INFORMATION info{};
     // No handle inheritance: the child must never hold a duplicate of a test
     // pipe handle, otherwise the Host's death would not close the transport.
-    if (!CreateProcessW(executable_.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &info))
+    auto environment = host_environment();
+    if (environment.empty() ||
+        !CreateProcessW(executable_.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, environment.data(),
+                        nullptr, &startup, &info))
       return false;
     CloseHandle(info.hThread);
     process_ = info.hProcess;
@@ -169,15 +198,15 @@ void print_traces(const char *label, const std::vector<KeyTrace> &traces,
 
 } // namespace
 
-void test_host_process() {
+int test_host_process() {
   if (std::getenv("FUSION_STAGE4B_SKIP_HOST_PROCESS")) {
     std::printf("SKIP stage4b hostprocess (FUSION_STAGE4B_SKIP_HOST_PROCESS set)\n");
-    return;
+    return FUSION_STAGE4B_SKIP_CODE;
   }
   const std::wstring executable = executable_directory() + L"\\FusionHost.exe";
   if (GetFileAttributesW(executable.c_str()) == INVALID_FILE_ATTRIBUTES) {
     std::printf("SKIP stage4b hostprocess (FusionHost.exe not built next to the test)\n");
-    return;
+    return FUSION_STAGE4B_SKIP_CODE;
   }
 
   const auto name = pipe_name(L"hostprocess-real");
@@ -215,20 +244,21 @@ void test_host_process() {
   require(client.healthy(), "the reconnected link is healthy");
   host.kill();
   std::printf("PASS stage4b hostprocess\n");
+  return 0;
 }
 
 // The exact real-smoke sequence: the Host dies *silently* (nothing detects it),
 // it is restarted, and the operator types "nihao" + Space with no intervening
 // probe. This is the case the manual smoke hit; it is traced, not asserted away.
-void test_silent_death_sequence() {
+int test_silent_death_sequence() {
   if (std::getenv("FUSION_STAGE4B_SKIP_HOST_PROCESS")) {
     std::printf("SKIP stage4b silentdeath (FUSION_STAGE4B_SKIP_HOST_PROCESS set)\n");
-    return;
+    return FUSION_STAGE4B_SKIP_CODE;
   }
   const std::wstring executable = executable_directory() + L"\\FusionHost.exe";
   if (GetFileAttributesW(executable.c_str()) == INVALID_FILE_ATTRIBUTES) {
     std::printf("SKIP stage4b silentdeath (FusionHost.exe not built next to the test)\n");
-    return;
+    return FUSION_STAGE4B_SKIP_CODE;
   }
 
   const auto name = pipe_name(L"silent-death-real");
@@ -337,6 +367,7 @@ void test_silent_death_sequence() {
 
   host.kill();
   std::printf("PASS stage4b silentdeath (traced, see the per-key paths above)\n");
+  return 0;
 }
 
 // Codex P2, the integration half: the Host restarts, a *second* context reconnects the shared
@@ -346,15 +377,15 @@ void test_silent_death_sequence() {
 // without a user profile, so it has no lone-Shift binding, and a modified toggle key is refused
 // by routes_key before it is dispatched. That case is the unit test in stage3c, which moves the
 // link identity under a controllable backend.
-void test_stale_cache_across_host_change() {
+int test_stale_cache_across_host_change() {
   if (std::getenv("FUSION_STAGE4B_SKIP_HOST_PROCESS")) {
     std::printf("SKIP stage4b stalecache (FUSION_STAGE4B_SKIP_HOST_PROCESS set)\n");
-    return;
+    return FUSION_STAGE4B_SKIP_CODE;
   }
   const std::wstring executable = executable_directory() + L"\\FusionHost.exe";
   if (GetFileAttributesW(executable.c_str()) == INVALID_FILE_ATTRIBUTES) {
     std::printf("SKIP stage4b stalecache (FusionHost.exe not built next to the test)\n");
-    return;
+    return FUSION_STAGE4B_SKIP_CODE;
   }
 
   const auto name = pipe_name(L"stale-cache-real");
@@ -421,6 +452,7 @@ void test_stale_cache_across_host_change() {
 
   host.kill();
   std::printf("PASS stage4b stalecache\n");
+  return 0;
 }
 
 } // namespace stage4b::detail

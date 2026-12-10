@@ -1109,21 +1109,21 @@ int main(int argc, char *argv[]) {
       test_semantic();
     else if (mode == "hostprocess") {
 #ifdef FUSION_WITH_FCITX5
-      stage4b::detail::test_host_process();
+      return stage4b::detail::test_host_process();
 #else
       std::fprintf(stderr, "hostprocess mode requires the FUSION_WITH_FCITX5 build\n");
       return 1;
 #endif
     } else if (mode == "silentdeath") {
 #ifdef FUSION_WITH_FCITX5
-      stage4b::detail::test_silent_death_sequence();
+      return stage4b::detail::test_silent_death_sequence();
 #else
       std::fprintf(stderr, "silentdeath mode requires the FUSION_WITH_FCITX5 build\n");
       return 1;
 #endif
     } else if (mode == "stalecache") {
 #ifdef FUSION_WITH_FCITX5
-      stage4b::detail::test_stale_cache_across_host_change();
+      return stage4b::detail::test_stale_cache_across_host_change();
 #else
       std::fprintf(stderr, "stalecache mode requires the FUSION_WITH_FCITX5 build\n");
       return 1;
