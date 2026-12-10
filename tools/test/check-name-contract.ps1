@@ -42,4 +42,21 @@ Assert-HostName 'src/host/main.cpp' 'parse_pipe_name[\s\S]*?parse_argument\(argu
 Assert-HostName 'src/host/main.cpp' 'stop_scope\s*=\s*parse_argument\(arguments, L"([^"]+)"\)' $contract.Host.StopScopeArgument
 Assert-HostName 'src/host/host_server.cpp' 'const std::wstring name = L"([^"]+)" \+ suffix;' $contract.Host.StopEventPrefix
 Assert-HostName 'src/ipc/pipe_security.hpp' 'default_pipe_name_prefix = L"(.*?(?=FusionHost))' $contract.Host.PipePrefix
+
+$runner = Read-Source 'tools/test/run-all-isolated.ps1'
+foreach ($item in @(
+    @{ Key = 'Fixtures'; Names = @('Stage4aPipe', 'NativeSettings', 'NativePunctuation', 'NativeQuickPhrase', 'CorePipe', 'CoreProfile', 'Values') }
+    @{ Key = 'Host'; Names = @('PipeArgument', 'StopScopeArgument', 'PipePrefix', 'StopEventPrefix') }
+)) {
+    $pattern = '\$contract\.' + $item.Key + '\.(\w+)'
+    $actual = @([regex]::Matches($runner, $pattern) | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    if (($actual -join ',') -cne (($item.Names | Sort-Object) -join ',')) {
+        throw "Runner $($item.Key) contract usage disagrees. Observed [$($actual -join ', ')]."
+    }
+}
+if ($runner -notmatch 'Import-PowerShellDataFile -LiteralPath \$fixtureFile' -or
+    $runner -notmatch '\$fixtureFile = Join-Path \$PSScriptRoot ''name-contract.psd1''' ) {
+    throw 'The runner must load the name contract.'
+}
+
 Write-Output 'PASS R68 fixture and Host name contract'

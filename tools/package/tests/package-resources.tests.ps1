@@ -3,7 +3,9 @@ param(
   [Parameter(Mandatory = $true)][string]$PublishDir,
   [Parameter(Mandatory = $true)][string]$WorkRoot,
   [Parameter(Mandatory = $true)][string]$PackagedLexicon,
-  [Parameter(Mandatory = $true)][string]$PinnedEnglishManifest
+  [Parameter(Mandatory = $true)][string]$PinnedEnglishManifest,
+  [string]$CheckerPath,
+  [string]$DotnetExe = 'dotnet'
 )
 $ErrorActionPreference = 'Stop'
 $tools = Split-Path -Parent $PSScriptRoot
@@ -12,9 +14,9 @@ $tools = Split-Path -Parent $PSScriptRoot
 $inventory = Join-Path $tools '../../third_party/runtime-distribution/licenses/publish/RESOLVED-PACKAGES.txt'
 
 $productVersion = (Get-Content -LiteralPath (Join-Path $tools '../../VERSION') -Raw).Trim()
-Assert-FusionDictionaryCatalog $CatalogDir $tools $productVersion
+Assert-FusionDictionaryCatalog $CatalogDir $tools $productVersion -CheckerPath $CheckerPath -DotnetExe $DotnetExe
 Assert-FusionRuntimeNotices $PublishDir $inventory
-Assert-FusionEnglishLexicon $PackagedLexicon $PinnedEnglishManifest $tools
+Assert-FusionEnglishLexicon $PackagedLexicon $PinnedEnglishManifest $tools -CheckerPath $CheckerPath -DotnetExe $DotnetExe
 
 $caseDir = Join-Path $WorkRoot ('package-check-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $caseDir | Out-Null
@@ -24,7 +26,7 @@ try {
   $index = Get-Content -LiteralPath $changedIndex -Raw -Encoding UTF8 | ConvertFrom-Json
   $index.dictionaries[0].notice_sha256 = 'invalid'
   $index | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $changedIndex -Encoding UTF8
-  try { Assert-FusionDictionaryCatalog $caseDir $tools $productVersion }
+  try { Assert-FusionDictionaryCatalog $caseDir $tools $productVersion -CheckerPath $CheckerPath -DotnetExe $DotnetExe }
   catch {
     if ($_.Exception.Message -ne 'Staged dictionary catalog failed validation') { throw }
     $catalogRejected = $true
@@ -44,7 +46,7 @@ try {
   $english = Get-Content -LiteralPath $PinnedEnglishManifest -Raw -Encoding UTF8 | ConvertFrom-Json
   $english.entries++
   $english | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $wrongManifest -Encoding UTF8
-  try { Assert-FusionEnglishLexicon $PackagedLexicon $wrongManifest $tools }
+  try { Assert-FusionEnglishLexicon $PackagedLexicon $wrongManifest $tools -CheckerPath $CheckerPath -DotnetExe $DotnetExe }
   catch {
     if ($_.Exception.Message -ne 'Packaged English lexicon entry count check failed') { throw }
     $englishRejected = $true
