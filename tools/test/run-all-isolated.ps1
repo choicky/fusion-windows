@@ -56,6 +56,7 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $fixtureFile = Join-Path $PSScriptRoot 'name-contract.psd1'
 $contract = Import-PowerShellDataFile -LiteralPath $fixtureFile
 . (Join-Path $PSScriptRoot 'isolated-host.ps1')
+. (Join-Path $PSScriptRoot 'sdk-markers.ps1')
 
 $runRoot = Join-Path ([IO.Path]::GetFullPath($OutputRoot)) ('r68-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
 $null = New-Item -ItemType Directory -Path $runRoot
@@ -68,6 +69,9 @@ $inheritedFusion = @{}
 Get-ChildItem Env:FUSION_* | ForEach-Object { $inheritedFusion[$_.Name] = $_.Value }
 $environment = @{}
 $fusionBySuite = @{}
+$sdkMarkerFailure = $false
+$sdkChecks = 0
+$sdkVersion = ''
 
 function Write-RunLog([string]$Line) {
     Add-Content -LiteralPath $log -Value $Line -Encoding UTF8
@@ -147,18 +151,33 @@ function Save-ChildOutput($Child) {
 }
 
 function Invoke-Child([string]$Label, [string]$Exe, [string[]]$Arguments,
-                      [hashtable]$Profile) {
+                      [hashtable]$Profile, [switch]$CheckSdk) {
     $child = $null
     $previous = $ErrorActionPreference
     try {
         $child = New-Child $Label $Exe $Arguments $Profile
         $ErrorActionPreference = 'Continue'
         $child.Process.WaitForExit()
-        Save-ChildOutput $child
+        $result = Save-ChildOutput $child
     } finally {
         $ErrorActionPreference = $previous
         if ($null -ne $child) { $child.Process.Dispose() }
     }
+    if ($CheckSdk) {
+        # --version takes the short CLI path. Every subsequent SDK invocation,
+        # including the first restore, is checked after its process exits too.
+        $version = if ($Label -eq 'sdk-version') { $result.Out.Trim() } else { $sdkVersion }
+        try {
+            Assert-SdkIsolationMarkers $environment $sdkBefore $version
+            ++$script:sdkChecks
+            Write-RunLog "SDK isolation self-check passed after $Label."
+        } catch {
+            $script:sdkMarkerFailure = $true
+            Add-Failure 'SDK isolation self-check' "$Label emitted forbidden markers or its evidence could not be read. $($_.Exception.Message)"
+            throw
+        }
+    }
+    $result
 }
 
 function Invoke-WithHost([string]$Label, [hashtable]$Profile, [string]$Pipe,
@@ -285,9 +304,9 @@ function Build-ManagedTarget([string]$Label, [string]$Project, [string]$Assembly
     $artifacts = Join-Path $runRoot "$Label-artifacts"
     $common = @((Join-Path $repo $Project), '--artifacts-path', $artifacts, '-p:TargetFrameworks=net10.0',
         "-p:RestoreConfigFile=$nugetConfig", '-p:NuGetAudit=false', '-m:1', '-nr:false')
-    $restore = Invoke-Child "$Label-restore" $DotnetExe (@('restore', '--configfile', $nugetConfig) + $common) $Profile
+    $restore = Invoke-Child "$Label-restore" $DotnetExe (@('restore', '--configfile', $nugetConfig) + $common) $Profile -CheckSdk
     Assert-ChildPassed $restore "$Label-restore"
-    $build = Invoke-Child "$Label-build" $DotnetExe (@('build', '-c', 'Release', '--no-restore') + $common) $Profile
+    $build = Invoke-Child "$Label-build" $DotnetExe (@('build', '-c', 'Release', '--no-restore') + $common) $Profile -CheckSdk
     Assert-ChildPassed $build "$Label-build"
     $files = @(Get-ChildItem -LiteralPath (Join-Path $artifacts 'bin') -File -Filter $Assembly -Recurse)
     if ($files.Count -ne 1) { throw "Expected one $Assembly in $artifacts, found $($files.Count)." }
@@ -337,13 +356,15 @@ try {
     $environment = @{
         DOTNET_CLI_HOME = (Join-Path $runRoot 'dotnet-home')
         DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
-        DOTNET_CLI_TELEMETRY_OPTOUT = '1'
-        DOTNET_NOLOGO = '1'
-        DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = '1'
+        DOTNET_CLI_TELEMETRY_OPTOUT = 'true'
+        DOTNET_NOLOGO = 'true'
+        DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = 'true'
         DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
-        DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = '1'
-        DOTNET_CLI_PERF_LOG = '0'
+        DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = 'true'
+        DOTNET_CLI_PERF_LOG = 'false'
+        DOTNET_PERFLOG_DIR = ''
         DOTNET_HOST_TRACE = '0'
+        DOTNET_HOST_TRACEFILE = (Join-Path $runRoot 'unexpected-dotnet-host-trace.log')
         COREHOST_TRACE = '0'
         NUGET_PACKAGES = (Join-Path $runRoot 'nuget-packages')
         NUGET_HTTP_CACHE_PATH = (Join-Path $runRoot 'nuget-http')
@@ -391,11 +412,16 @@ try {
     try {
         if ($DotnetExe -notmatch '^[A-Za-z]:[\\/]') { throw 'SDK path must be absolute.' }
         $DotnetExe = Resolve-Input $DotnetExe 'Leaf'
-        $sdk = Invoke-Child 'sdk-version' $DotnetExe @('--version') $profiles.Core
+        $sdkBefore = Get-SdkPersistentState
+        $sdk = Invoke-Child 'sdk-version' $DotnetExe @('--version') $profiles.Core -CheckSdk
         Assert-ChildPassed $sdk 'sdk-version'
-        Write-RunLog ".NET SDK=$DotnetExe version=$($sdk.Out.Trim())"
+        $sdkVersion = $sdk.Out.Trim()
+        Write-RunLog ".NET SDK=$DotnetExe version=$sdkVersion"
         $sdkOK = $true
-    } catch { Add-Failure 'SDK path/version' $_.Exception.Message }
+    } catch {
+        if ($sdkMarkerFailure) { throw }
+        Add-Failure 'SDK path/version' $_.Exception.Message
+    }
 
     $packageOK = $false
     $packageRoot = Join-Path $runRoot 'package'
@@ -480,10 +506,11 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo 'src\tsf') -Destination $sourceRoot.FullName -Recurse
         $coreDll = Build-ManagedTarget 'core' $project 'FusionSettings.Core.Tests.dll' $profiles.Core
         $result = Invoke-WithHost 'Core' $profiles.Core $corePipe {
-            Invoke-Child 'core' $DotnetExe @($coreDll) $profiles.Core
+            Invoke-Child 'core' $DotnetExe @($coreDll) $profiles.Core -CheckSdk
         }
         Read-CoreResults $result
     } catch {
+        if ($sdkMarkerFailure) { throw }
         Add-Failure Core $_.Exception.Message 'Not Run'
         $summary.Add('Core passed=unknown/unknown (Not Run)')
     }
@@ -516,9 +543,10 @@ try {
                     '-EvidenceDir', (Join-Path $runRoot 'relocated-evidence'))
             }
             $script = Join-Path $repo "tools\package\tests\$($suite.Name).tests.ps1"
-            $result = Invoke-Child $suite.Name $winPS ($powerShellArgs + @($script) + $suite.Arguments) $profile
+            $result = Invoke-Child $suite.Name $winPS ($powerShellArgs + @($script) + $suite.Arguments) $profile -CheckSdk:($suite.Name -eq 'package-resources')
             Read-PackageResults $suite.Name $result $suite.Count
         } catch {
+            if ($sdkMarkerFailure) { throw }
             Add-Failure $suite.Name $_.Exception.Message 'Not Run'
             $summary.Add("$($suite.Name) Not Run")
         }
@@ -561,10 +589,14 @@ try {
             } catch { Add-Failure $label $_.Exception.Message 'Not Run' }
         }
     }
-} catch { Add-Failure 'runner setup or evidence' $_.Exception.Message }
+} catch {
+    if (!$sdkMarkerFailure) { Add-Failure 'runner setup or evidence' $_.Exception.Message }
+}
 
 Write-RunLog '=== R68 summary ==='
 foreach ($line in $summary) { Write-RunLog $line }
+$sdkCheckStatus = if ($sdkMarkerFailure) { 'failed' } elseif ($sdkChecks) { 'passed' } else { 'Not Run' }
+Write-RunLog "SDK isolation self-check $sdkCheckStatus (commands checked=$sdkChecks)"
 Write-RunLog "Non-passing results=$($failures.Count)"
 foreach ($line in $failures) { Write-RunLog $line }
 Write-RunLog '=== End R68 summary ==='
