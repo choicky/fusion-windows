@@ -73,6 +73,12 @@ using candidate_window_layout::detail::make_page;
 using candidate_window_layout::detail::window_rect;
 
 int failures = 0;
+POINT cursor_position{};
+
+BOOL WINAPI read_test_cursor(LPPOINT point) {
+  *point = cursor_position;
+  return TRUE;
+}
 
 // One candidate far longer than any work area: the case that used to widen the panel
 // without limit.
@@ -283,7 +289,7 @@ int main() {
   candidate_window_layout::detail::configure_fence_log();
 
   constexpr int entries = 8;
-  fusion::tsf::CandidateView view;
+  fusion::tsf::CandidateView view(read_test_cursor);
 
   // 1. The real popup window is created, and it is the non-activating tool window the
   //    Stage 5 surface was defined as: the presentation settings must not change that.
@@ -391,7 +397,7 @@ int main() {
     // the delay decides. With the pointer away from both windows it goes.
     SendMessageW(view.window(), WM_MOUSELEAVE, 0, 0);
     CHECK(view.tip_window() != nullptr && IsWindowVisible(view.tip_window()));
-    SetCursorPos(work.left + 4, work.top + 4);
+    cursor_position = POINT{work.left + 4, work.top + 4};
     SendMessageW(view.window(), WM_TIMER, fusion::tsf::CandidateView::tip_close_timer_id, 0);
     CHECK(view.tip_window() == nullptr || !IsWindowVisible(view.tip_window()));
 
@@ -975,7 +981,7 @@ int main() {
       // 1. The pointer leaves the candidate into the gap. The panel reports the leave; the
       //    box must still be there, and must still be there after the delay expires while
       //    the pointer is in the gap.
-      SetCursorPos(gap.x, gap.y);
+      cursor_position = POINT{gap.x, gap.y};
       SendMessageW(view.window(), WM_MOUSELEAVE, 0, 0);
       CHECK(view.tip_window() != nullptr && IsWindowVisible(view.tip_window()));
       SendMessageW(view.window(), WM_TIMER, fusion::tsf::CandidateView::tip_close_timer_id, 0);
@@ -984,7 +990,7 @@ int main() {
       // 2. The pointer arrives in the box and wheels it. The panel's pending close is
       //    cancelled by the box's own move, and the wheel works from this position.
       const POINT inside{tip.left + width_of(tip) / 2, tip.top + height_of(tip) / 2};
-      SetCursorPos(inside.x, inside.y);
+      cursor_position = POINT{inside.x, inside.y};
       SendMessageW(view.tip_window(), WM_MOUSEMOVE, 0, 0);
       SendMessageW(view.window(), WM_TIMER, fusion::tsf::CandidateView::tip_close_timer_id, 0);
       CHECK(view.tip_window() != nullptr && IsWindowVisible(view.tip_window()));
@@ -996,8 +1002,8 @@ int main() {
       //    described, and a different slot replaces the text (it is not stale).
       const auto &other = view.layout().slots[4];
       CHECK(!other.empty());
-      SetCursorPos(panel.left + (other.left + other.right) / 2,
-                   panel.top + (other.top + other.bottom) / 2);
+      cursor_position = POINT{panel.left + (other.left + other.right) / 2,
+                              panel.top + (other.top + other.bottom) / 2};
       SendMessageW(view.window(), WM_MOUSEMOVE, 0,
                    MAKELPARAM((other.left + other.right) / 2, (other.top + other.bottom) / 2));
       // Slot 4 is short, so nothing is clipped there: the box goes away rather than describe
@@ -1009,7 +1015,7 @@ int main() {
       SendMessageW(view.window(), WM_MOUSEMOVE, 0,
                    MAKELPARAM((slot.left + slot.right) / 2, (slot.top + slot.bottom) / 2));
       CHECK(view.tip_window() != nullptr && IsWindowVisible(view.tip_window()));
-      SetCursorPos(panel.left - scaled_for_test(600), panel.top - scaled_for_test(600));
+      cursor_position = POINT{panel.left - scaled_for_test(600), panel.top - scaled_for_test(600)};
       SendMessageW(view.window(), WM_MOUSELEAVE, 0, 0);
       CHECK(view.tip_window() != nullptr && IsWindowVisible(view.tip_window()));
       SendMessageW(view.window(), WM_TIMER, fusion::tsf::CandidateView::tip_close_timer_id, 0);
@@ -1021,10 +1027,10 @@ int main() {
                    MAKELPARAM((slot.left + slot.right) / 2, (slot.top + slot.bottom) / 2));
       CHECK(view.tip_window() != nullptr && IsWindowVisible(view.tip_window()));
       const RECT tip_again = window_rect(view.tip_window());
-      SetCursorPos(tip_again.left + 4, tip_again.top + 4);
+      cursor_position = POINT{tip_again.left + 4, tip_again.top + 4};
       SendMessageW(view.tip_window(), WM_MOUSEMOVE, 0, 0);
-      SetCursorPos(panel.left + (slot.left + slot.right) / 2,
-                   panel.top + (slot.top + slot.bottom) / 2);
+      cursor_position = POINT{panel.left + (slot.left + slot.right) / 2,
+                              panel.top + (slot.top + slot.bottom) / 2};
       SendMessageW(view.window(), WM_MOUSEMOVE, 0,
                    MAKELPARAM((slot.left + slot.right) / 2, (slot.top + slot.bottom) / 2));
       CHECK(view.tip_window() != nullptr && IsWindowVisible(view.tip_window()));

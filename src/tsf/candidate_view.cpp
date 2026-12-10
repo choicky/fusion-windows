@@ -672,7 +672,7 @@ void CandidateView::on_tip_close_timer() {
   tip_close_pending_ = false;
   const bool tip_shown = tip_hwnd_ != nullptr && IsWindowVisible(tip_hwnd_);
   POINT cursor{};
-  GetCursorPos(&cursor);
+  read_cursor_(&cursor);
   RECT panel{};
   if (hwnd_ != nullptr)
     GetWindowRect(hwnd_, &panel);

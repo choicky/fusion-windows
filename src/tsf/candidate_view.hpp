@@ -46,7 +46,13 @@ class TextService;
 // on the desktop; topmost is what makes it appear above it. Same for every application.
 class CandidateView {
 public:
+  using CursorReader = BOOL(WINAPI *)(LPPOINT);
+
   CandidateView() = default;
+  // The close timer passes a writable POINT to reader for screen coordinates.
+  // Pass nullptr to use GetCursorPos. As before, the timer initializes the point
+  // to zero and uses its resulting value even if the reader reports failure.
+  explicit CandidateView(CursorReader reader) : read_cursor_(reader ? reader : GetCursorPos) {}
   ~CandidateView();
   CandidateView(const CandidateView &) = delete;
   CandidateView &operator=(const CandidateView &) = delete;
@@ -167,6 +173,7 @@ private:
   // Returns the action through the out parameters; false means no actionable hit.
   bool hit_test(POINT client, int &action, std::int32_t &index) const;
 
+  CursorReader read_cursor_ = GetCursorPos;
   HWND hwnd_ = nullptr;
   HFONT font_ = nullptr;
   bool font_owned_ = false; // a stock font must not be deleted
