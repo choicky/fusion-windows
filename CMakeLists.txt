@@ -402,6 +402,10 @@ if(BUILD_TESTING)
       endif()
     endif()
 
+    add_test(NAME r68_name_contract
+      COMMAND "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
+        -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/test/check-name-contract.ps1")
+
     # Stage 4B reconnect / semantic-readiness / incarnation-fencing tests. They
     # drive the real product classes (IpcBackend + HostServer + the Stage 2.5/3C
     # semantic controller) against a deterministic Host-side test double, so they
