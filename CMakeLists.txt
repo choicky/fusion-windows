@@ -585,7 +585,7 @@ if(BUILD_TESTING)
   # use. It does not cover a composition inside a real application.
   if(WIN32)
     add_executable(candidate_window_layout
-      tests/candidate_window_layout.cpp src/tsf/candidate_view.cpp src/tsf/diag.cpp)
+      tests/candidate_window_layout.cpp tests/candidate_window_ownership.cpp src/tsf/candidate_view.cpp src/tsf/diag.cpp)
     # Same include roots and same mock backend the TSF target itself uses: semantic.hpp
     # pulls the mock header in unconditionally, so the popup cannot be compiled alone.
     target_include_directories(candidate_window_layout PRIVATE include src tests)
