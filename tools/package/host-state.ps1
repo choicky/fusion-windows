@@ -497,32 +497,60 @@ function Remove-FusionUserInputState {
   return $result
 }
 
+# Read-only process/module inventory shared by the installer's version-directory checks.
+#
+# Inputs: none. Every process visible to this token is considered; on Windows 11 the
+# input method is global, so shell processes can hold a Fusion module long after the
+# application that first activated it is gone.
+# Output: [pscustomobject]@{ Modules = @([pscustomobject]@{ ProcessName; Pid;
+#   SessionId; FileName }); UnreadableCount = <int> }. Modules contains one record per
+#   readable loaded module; UnreadableCount is the number of processes whose modules
+#   could not be enumerated.
+# Failure: an unreadable (protected or other user's) process is counted and skipped;
+#   it never fails the caller. This function never stops, signals, injects into or
+#   otherwise touches a process, and writes nothing.
+function Get-FusionLoadedModuleInventory {
+  $modules = @()
+  $unreadable = 0
+  foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
+    try {
+      foreach ($module in $process.Modules) {
+        if ($module.FileName) {
+          $modules += [pscustomobject]@{
+            ProcessName = $process.ProcessName
+            Pid         = $process.Id
+            SessionId   = $process.SessionId
+            FileName    = $module.FileName
+          }
+        }
+      }
+    } catch {
+      # Access denied (another user, protected process): counted once, never signalled.
+      ++$unreadable
+    }
+  }
+  return [pscustomobject]@{ Modules = $modules; UnreadableCount = $unreadable }
+}
+
 # Is any file under `Path` loaded as a module by a running process? Used before
 # removing a version directory: a directory whose DLL an application still holds is
 # kept and reported, never force-deleted (and never partially deleted, which a
 # Remove-Item that fails halfway would do).
 #
-# Every process is checked, not only the ones a walkthrough starts: on Windows 11 the
-# input method is global, so once Fusion is used its DLL stays loaded in shell processes
-# (explorer.exe, WindowsTerminal.exe, ...) until sign-out, and those keep the directory
-# in use no matter how many Notepad windows are closed.
+# Inputs: the version directory to test. Output: [pscustomobject]@{ InUse; Pids;
+#   Names } with the same fields and meaning as before the R70 extraction. Failure:
+#   unreadable processes are skipped by Get-FusionLoadedModuleInventory and do not
+#   fail the check; nothing is touched or written.
 function Test-DirectoryInUse {
   param([string]$Path)
   $prefix = $Path.TrimEnd('\') + '\'
   $pids = @()
   $names = @()
-  foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
-    try {
-      foreach ($module in $process.Modules) {
-        if ($module.FileName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-          $pids += $process.Id
-          $names += "$($process.ProcessName)($($process.Id))"
-          break
-        }
-      }
-    } catch {
-      # Access denied (another user, protected process): it cannot be holding a
-      # file in a directory only this user's installation wrote.
+  $inventory = Get-FusionLoadedModuleInventory
+  foreach ($module in $inventory.Modules) {
+    if ($module.FileName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+      $pids += $module.Pid
+      $names += "$($module.ProcessName)($($module.Pid))"
     }
   }
   $unique = @($pids | Sort-Object -Unique)
