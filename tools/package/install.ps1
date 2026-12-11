@@ -12,6 +12,8 @@
 #      directory per version, never a shared directory that an upgrade rewrites);
 #   6. register the TIP from the new directory (reusing tools\register.ps1) and
 #      require the DLL a desktop process resolves to be the installed one;
+#   6a. report, read-only, any process still holding a FusionTsf.dll from another
+#      version directory (R70);
 #   7. create or update the per-user logon tasks (Host and tray; interactive
 #      token, limited run level, no execution time limit, no second instance);
 #   8. start the Host for the current interactive user and report its identity,
@@ -188,6 +190,17 @@ try {
     $(if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' }),
     $(if ($effective.HkcuKey) { $effective.HkcuDll } else { 'none' }),
     $effective.EffectiveDll, $effective.Source)
+
+  # R70: report applications that still hold an older FusionTsf.dll. The detector is
+  # read-only and uses the same process/module inventory as step 9; nothing here
+  # stops, signals or changes a process, and nothing is written to the registry.
+  $currentStep = 'stale-dll-notice'
+  $stale = Get-FusionStaleTsfHolders -CurrentVersionDir $versionDir
+  $notice = Format-FusionStaleTsfNotice -Stale $stale
+  if ($notice) {
+    Write-Host ''
+    Write-Host $notice -ForegroundColor Yellow
+  }
 
   $currentStep = 'task'
   Write-Step "creating or updating the logon task '$taskName'"

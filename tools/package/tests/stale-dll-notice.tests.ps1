@@ -1,0 +1,137 @@
+# R70 detector regression, run as a CTest test and therefore inside the R68 run root.
+#
+# It starts one test-owned helper process that loads a scratch DLL named
+# FusionTsf.dll, reads the installer's shared read-only process/module detector,
+# prints the exact notice the installer would print, and stops only that helper.
+# No Fusion registration, install, Host, owner profile or registry key is touched.
+#
+# Usage:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File stale-dll-notice.tests.ps1 `
+#     -BuildDir <Release build dir> -SourceRoot <fusion-windows checkout>
+
+param(
+  [Parameter(Mandatory = $true)][string]$BuildDir,
+  [Parameter(Mandatory = $true)][string]$SourceRoot
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2.0
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = $utf8
+$OutputEncoding = $utf8
+. (Join-Path $SourceRoot 'tools\package\host-state.ps1')
+
+$script:Failures = 0
+function Assert-True {
+  param([bool]$Condition, [string]$Message)
+  if ($Condition) {
+    Write-Host "PASS  $Message"
+  } else {
+    Write-Host "FAIL  $Message" -ForegroundColor Red
+    ++$script:Failures
+  }
+}
+function Assert-Equal {
+  param($Actual, $Expected, [string]$Message)
+  Assert-True ($Actual -eq $Expected) ("{0} (expected '{1}', got '{2}')" -f $Message, $Expected, $Actual)
+}
+function Decode-R70Text([string]$Base64) {
+  return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Base64))
+}
+
+$scratch = Join-Path $env:USERPROFILE ('r70-stale-notice-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+$oldDir = Join-Path $scratch 'old'
+$currentDir = Join-Path $scratch 'current'
+$null = New-Item -ItemType Directory -Force (Join-Path $oldDir 'bin'), (Join-Path $currentDir 'bin')
+$probe = Join-Path $BuildDir 'bin\r70-probe.bin'
+$holderExe = Join-Path $BuildDir 'bin\r70_holder.exe'
+$oldDll = Join-Path $oldDir 'bin\FusionTsf.dll'
+$currentDll = Join-Path $currentDir 'bin\FusionTsf.dll'
+if (!(Test-Path -LiteralPath $probe -PathType Leaf)) { throw "missing test probe: $probe" }
+if (!(Test-Path -LiteralPath $holderExe -PathType Leaf)) { throw "missing test helper: $holderExe" }
+Copy-Item -LiteralPath $probe -Destination $oldDll -Force
+Copy-Item -LiteralPath $probe -Destination $currentDll -Force
+
+$child = $null
+try {
+  $start = New-Object Diagnostics.ProcessStartInfo
+  $start.FileName = $holderExe
+  $start.Arguments = '"' + $oldDll + '"'
+  $start.WorkingDirectory = $scratch
+  $start.UseShellExecute = $false
+  $start.CreateNoWindow = $true
+  $start.RedirectStandardInput = $true
+  $start.RedirectStandardOutput = $true
+  $start.RedirectStandardError = $true
+  $child = [Diagnostics.Process]::Start($start)
+  $loaded = $child.StandardOutput.ReadLineAsync()
+  $ready = $false
+  for ($i = 0; $i -lt 50; ++$i) {
+    if ($loaded.Wait(100)) {
+      Assert-True ($loaded.Result -eq "loaded=$oldDll") 'helper loaded the scratch FusionTsf.dll'
+      $ready = $true
+      break
+    }
+    if ($child.HasExited) { break }
+  }
+  if (!$ready) { throw "the helper did not report a loaded module (exit=$($child.ExitCode))" }
+
+  # The same inventory powers step 9's Test-DirectoryInUse and the R70 detector.
+  $inUseOld = Test-DirectoryInUse -Path $oldDir
+  Assert-True $inUseOld.InUse 'step 9 sees the scratch version directory in use'
+  Assert-True (@($inUseOld.Pids) -contains $child.Id) 'step 9 names the helper PID'
+  $inUseCurrent = Test-DirectoryInUse -Path $currentDir
+  Assert-Equal $inUseCurrent.InUse $false 'step 9 sees no holder for the unused current directory'
+
+  $stale = Get-FusionStaleTsfHolders -CurrentVersionDir $currentDir -ScopeRoot $scratch
+  Assert-Equal @($stale.Holders).Count 1 'detector reports one stale holder'
+  if (@($stale.Holders).Count -eq 1) {
+    $holder = $stale.Holders[0]
+    Assert-Equal $holder.ProcessName 'r70_holder' 'detector reports the helper process name'
+    Assert-Equal $holder.Pid $child.Id 'detector reports the helper PID'
+    Assert-Equal $holder.SessionId $child.SessionId 'detector reports the helper session'
+    Assert-Equal $holder.VersionDir $oldDir 'detector reports the scratch version directory'
+  }
+  $asCurrent = Get-FusionStaleTsfHolders -CurrentVersionDir $oldDir -ScopeRoot $scratch
+  Assert-Equal @($asCurrent.Holders).Count 0 'detector reports nothing for the current directory'
+
+  $notice = Format-FusionStaleTsfNotice -Stale $stale
+  Write-Host '--- R70 notice ---'
+  Write-Host $notice
+  Write-Host '--- End R70 notice ---'
+  Assert-True ($notice -match [regex]::Escape((Decode-R70Text '5rOo6ZSA5ZCO6YeN5paw55m75b2V'))) 'notice gives the sign-out and back-in fix'
+  Assert-True ($notice -match [regex]::Escape((Decode-R70Text '6YeN5ZCv'))) 'notice gives the restart fix'
+  Assert-True ($notice -match [regex]::Escape((Decode-R70Text '5pen54mI6L6T5YWl5rOV'))) 'notice names the stale input method'
+  Assert-True ($notice -match [regex]::Escape($oldDir)) 'notice names the old version directory'
+  Assert-True ($notice -match 'windows-daily-use\.md#1-install-upgrade-uninstall') 'notice names the guide'
+  if ($stale.UnreadableCount -gt 0) {
+    $unreadableText = Decode-R70Text '5Liq6L+b56iL5peg5rOV6K+75Y+W5qih5Z2X'
+    Assert-True ($notice -match ('{0} {1}' -f $stale.UnreadableCount, [regex]::Escape($unreadableText))) 'notice counts unreadable processes'
+  } else {
+    Assert-True ($notice -notmatch [regex]::Escape((Decode-R70Text '5Y+m5pyJ'))) 'notice omits an unreadable count of zero'
+  }
+  Assert-Equal (Format-FusionStaleTsfNotice -Stale $asCurrent) '' 'no notice is produced when nothing is stale'
+} finally {
+  if ($null -ne $child) {
+    try {
+      if (!$child.HasExited) {
+        $child.StandardInput.WriteLine()
+        if (!$child.WaitForExit(3000)) {
+          $child.Kill()
+          $null = $child.WaitForExit(3000)
+        }
+      }
+    } catch { }
+    $child.Dispose()
+  }
+  if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Write-Host ''
+if ($script:Failures -eq 0) {
+  Write-Host 'stale-dll-notice: PASS (1 process, 1 detector, 1 notice)'
+  exit 0
+} else {
+  Write-Host ("stale-dll-notice: FAIL ({0} check(s))" -f $script:Failures) -ForegroundColor Red
+  exit 1
+}

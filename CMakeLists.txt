@@ -172,6 +172,25 @@ if(BUILD_TESTING)
     target_link_libraries(key_matrix PRIVATE FusionFcitxHost MockBackend)
     add_test(NAME key_matrix_known_cases COMMAND key_matrix "${CMAKE_BINARY_DIR}" --quick)
 
+    # R70: a test-only DLL and helper process exercise the installer's read-only
+    # stale-FusionTsf detector. The probe uses a .bin suffix so build-package.ps1's
+    # bin\*.dll sweep never ships it; the test copies it to FusionTsf.dll in a
+    # scratch directory under the R68 run root.
+    add_library(r70_probe SHARED tests/r70_probe_dll.cpp)
+    set_target_properties(r70_probe PROPERTIES PREFIX "" OUTPUT_NAME "r70-probe" SUFFIX ".bin")
+    target_compile_options(r70_probe PRIVATE /W4 /WX /utf-8)
+    add_executable(r70_holder tests/r70_holder.cpp)
+    target_compile_options(r70_holder PRIVATE /W4 /WX /utf-8)
+    find_program(R70_POWERSHELL_EXE NAMES powershell.exe
+      PATHS "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0")
+    if(NOT R70_POWERSHELL_EXE)
+      message(FATAL_ERROR "R70 detector test requires Windows PowerShell 5.1")
+    endif()
+    add_test(NAME r70_stale_dll_notice
+      COMMAND "${R70_POWERSHELL_EXE}" -NoProfile -NonInteractive -ExecutionPolicy Bypass
+        -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/package/tests/stale-dll-notice.tests.ps1"
+        -BuildDir "${CMAKE_BINARY_DIR}" -SourceRoot "${CMAKE_CURRENT_SOURCE_DIR}")
+
     # U7: the tray's transition rules (no window, no desktop session needed).
     add_executable(tray_state tests/tray_state.cpp)
     target_include_directories(tray_state PRIVATE src)
