@@ -497,32 +497,60 @@ function Remove-FusionUserInputState {
   return $result
 }
 
+# Read-only process/module inventory shared by the installer's version-directory checks.
+#
+# Inputs: none. Every process visible to this token is considered; on Windows 11 the
+# input method is global, so shell processes can hold a Fusion module long after the
+# application that first activated it is gone.
+# Output: [pscustomobject]@{ Modules = @([pscustomobject]@{ ProcessName; Pid;
+#   SessionId; FileName }); UnreadableCount = <int> }. Modules contains one record per
+#   readable loaded module; UnreadableCount is the number of processes whose modules
+#   could not be enumerated.
+# Failure: an unreadable (protected or other user's) process is counted and skipped;
+#   it never fails the caller. This function never stops, signals, injects into or
+#   otherwise touches a process, and writes nothing.
+function Get-FusionLoadedModuleInventory {
+  $modules = @()
+  $unreadable = 0
+  foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
+    try {
+      foreach ($module in $process.Modules) {
+        if ($module.FileName) {
+          $modules += [pscustomobject]@{
+            ProcessName = $process.ProcessName
+            Pid         = $process.Id
+            SessionId   = $process.SessionId
+            FileName    = $module.FileName
+          }
+        }
+      }
+    } catch {
+      # Access denied (another user, protected process): counted once, never signalled.
+      ++$unreadable
+    }
+  }
+  return [pscustomobject]@{ Modules = $modules; UnreadableCount = $unreadable }
+}
+
 # Is any file under `Path` loaded as a module by a running process? Used before
 # removing a version directory: a directory whose DLL an application still holds is
 # kept and reported, never force-deleted (and never partially deleted, which a
 # Remove-Item that fails halfway would do).
 #
-# Every process is checked, not only the ones a walkthrough starts: on Windows 11 the
-# input method is global, so once Fusion is used its DLL stays loaded in shell processes
-# (explorer.exe, WindowsTerminal.exe, ...) until sign-out, and those keep the directory
-# in use no matter how many Notepad windows are closed.
+# Inputs: the version directory to test. Output: [pscustomobject]@{ InUse; Pids;
+#   Names } with the same fields and meaning as before the R70 extraction. Failure:
+#   unreadable processes are skipped by Get-FusionLoadedModuleInventory and do not
+#   fail the check; nothing is touched or written.
 function Test-DirectoryInUse {
   param([string]$Path)
   $prefix = $Path.TrimEnd('\') + '\'
   $pids = @()
   $names = @()
-  foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
-    try {
-      foreach ($module in $process.Modules) {
-        if ($module.FileName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-          $pids += $process.Id
-          $names += "$($process.ProcessName)($($process.Id))"
-          break
-        }
-      }
-    } catch {
-      # Access denied (another user, protected process): it cannot be holding a
-      # file in a directory only this user's installation wrote.
+  $inventory = Get-FusionLoadedModuleInventory
+  foreach ($module in $inventory.Modules) {
+    if ($module.FileName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+      $pids += $module.Pid
+      $names += "$($module.ProcessName)($($module.Pid))"
     }
   }
   $unique = @($pids | Sort-Object -Unique)
@@ -531,6 +559,85 @@ function Test-DirectoryInUse {
     Pids  = $unique
     Names = @($names | Sort-Object -Unique)
   }
+}
+
+# Private path helper for the R70 notice: a version directory is the parent of the
+# `bin` folder that holds FusionTsf.dll, or the DLL's own parent when the layout is
+# not the installed one (the detector test uses a scratch layout under its run root).
+function Get-FusionTsfVersionDirectory([string]$ModulePath) {
+  $binDir = Split-Path -Parent $ModulePath
+  if ((Split-Path -Leaf $binDir) -ieq 'bin') { return (Split-Path -Parent $binDir) }
+  return $binDir
+}
+
+# Read-only list of applications still holding a FusionTsf.dll from a version
+# directory other than the one just installed.
+#
+# Inputs: the newly installed version directory (CurrentVersionDir), and an optional
+#   ScopeRoot used only by the detector test to restrict the read to its scratch
+#   tree. Production omits ScopeRoot and reads every visible process. Output:
+#   [pscustomobject]@{ Holders = @([pscustomobject]@{ ProcessName; Pid; SessionId;
+#   VersionDir }); UnreadableCount = <int> }, sorted by process name, PID and path.
+# Failure: a process whose modules cannot be read is counted once in
+#   UnreadableCount and skipped; it never fails the installer. This function only
+#   reads process/module state: no process is stopped, signalled, injected into or
+#   otherwise touched, and nothing is written.
+function Get-FusionStaleTsfHolders {
+  param(
+    [Parameter(Mandatory = $true)][string]$CurrentVersionDir,
+    [string]$ScopeRoot = ''
+  )
+  $current = $CurrentVersionDir.TrimEnd('\')
+  $scopePrefix = ''
+  if ($ScopeRoot) { $scopePrefix = $ScopeRoot.TrimEnd('\') + '\' }
+  $seen = @{}
+  $holders = @()
+  $inventory = Get-FusionLoadedModuleInventory
+  foreach ($module in $inventory.Modules) {
+    if ((Split-Path -Leaf $module.FileName) -ine 'FusionTsf.dll') { continue }
+    $versionDir = Get-FusionTsfVersionDirectory $module.FileName
+    if ($scopePrefix -and !$versionDir.StartsWith($scopePrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+    if ($versionDir.Equals($current, [StringComparison]::OrdinalIgnoreCase)) { continue }
+    $key = "{0}|{1}|{2}|{3}" -f $module.Pid, $module.SessionId, $module.ProcessName, $versionDir
+    if ($seen.ContainsKey($key)) { continue }
+    $seen[$key] = $true
+    $holders += [pscustomobject]@{
+      ProcessName = $module.ProcessName
+      Pid         = $module.Pid
+      SessionId   = $module.SessionId
+      VersionDir  = $versionDir
+    }
+  }
+  $holders = @($holders | Sort-Object ProcessName, Pid, VersionDir)
+  return [pscustomobject]@{ Holders = $holders; UnreadableCount = $inventory.UnreadableCount }
+}
+
+# Private text helper: the notice is stored as UTF-8 Base64 so this PowerShell 5.1
+# source stays ASCII and cannot be misread under the machine's code page.
+function Convert-FusionR70NoticeText([string]$Base64) {
+  return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Base64))
+}
+
+# Formats the R70 notice for Get-FusionStaleTsfHolders output.
+#
+# Inputs: the object returned by Get-FusionStaleTsfHolders. Output: one multi-line
+# Chinese notice as a string, or an empty string when there are no holders, so the
+# caller prints nothing extra in that case. Failure: none; this function only
+# formats its input and never reads or writes process, registry or file state.
+function Format-FusionStaleTsfNotice {
+  param([Parameter(Mandatory = $true)]$Stale)
+  if (!@($Stale.Holders).Count) { return '' }
+  $lines = @((Convert-FusionR70NoticeText '5rOo5oSP77ya5Lul5LiL5bqU55So5LuN5Zyo5L2/55So5pen54mI6L6T5YWl5rOV77yM6YeN5ZCv5YmN5Y+v6IO95Y+q6IO96L6T5YWl6Iux5paH77yb5rOo6ZSA5ZCO6YeN5paw55m75b2V77yI5oiW6YeN5ZCv77yJ5Y2z5Y+v5LiA6LW35oGi5aSN44CC'))
+  foreach ($holder in @($Stale.Holders)) {
+    $lines += ("  {0} (PID {1}, session {2}) -> {3}" -f
+      $holder.ProcessName, $holder.Pid, $holder.SessionId, $holder.VersionDir)
+  }
+  if ($Stale.UnreadableCount -gt 0) {
+    $unreadable = Convert-FusionR70NoticeText 'ICDlj6bmnIkgezB9IOS4qui/m+eoi+aXoOazleivu+WPluaooeWdl++8jOacquS9nOWkhOeQhuOAgg=='
+    $lines += ($unreadable -f $Stale.UnreadableCount)
+  }
+  $lines += (Convert-FusionR70NoticeText 'ICDor6bop4EgZnVzaW9uLWNvbnRyb2xsZXIgZG9jcy93aW5kb3dzLWRhaWx5LXVzZS5tZCMxLWluc3RhbGwtdXBncmFkZS11bmluc3RhbGzjgII=')
+  return ($lines -join "`n")
 }
 
 # Copies a package into a version directory, touching only what differs.
