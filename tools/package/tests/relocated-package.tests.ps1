@@ -36,8 +36,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
-# FusionNative provides OpenEventW/SetEvent/CloseHandle; no registry reader is used.
-. (Join-Path $PSScriptRoot '..\host-state.ps1')
+$testTools = Join-Path $PSScriptRoot '..\..\test'
+$contract = Import-PowerShellDataFile -LiteralPath (Join-Path $testTools 'name-contract.psd1')
+. (Join-Path $testTools 'isolated-host.ps1')
 
 $PackageZip = (Resolve-Path -LiteralPath $PackageZip).Path
 $Stage4a = (Resolve-Path -LiteralPath $Stage4a).Path
@@ -48,25 +49,14 @@ $localAppData = Join-Path $profileRoot 'AppData\Local'
 $roamingAppData = Join-Path $profileRoot 'AppData\Roaming'
 $pipeName = 'fusion-r58-relocated-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $scope = $pipeName
-$eventName = 'Local\FusionHost-stop-' + $scope
+$eventName = $contract.Host.StopEventPrefix + $scope
 $process = $null
-
-function Stop-TestHost {
-  if ($null -ne $script:process -and -not $script:process.HasExited) {
-    $handle = [FusionNative]::OpenEventW(0x0002, $false, $eventName) # EVENT_MODIFY_STATE
-    if ($handle -ne [IntPtr]::Zero) {
-      [void][FusionNative]::SetEvent($handle)
-      [void][FusionNative]::CloseHandle($handle)
-    }
-    if (-not $script:process.WaitForExit(20000)) {
-      Stop-Process -Id $script:process.Id -Force -ErrorAction SilentlyContinue
-      [void]$script:process.WaitForExit(5000)
-    }
-  }
-}
+$stdoutTask = $null
+$stderrTask = $null
+$temp = Join-Path $profileRoot 'Temp'
 
 try {
-  New-Item -ItemType Directory -Force $packageRoot, $localAppData, $roamingAppData | Out-Null
+  New-Item -ItemType Directory -Force $packageRoot, $localAppData, $roamingAppData, $temp | Out-Null
   Expand-Archive -LiteralPath $PackageZip -DestinationPath $packageRoot -Force
   $hostExe = Join-Path $packageRoot 'bin\FusionHost.exe'
   if (-not (Test-Path -LiteralPath $hostExe)) {
@@ -84,7 +74,8 @@ try {
 
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $hostExe
-  $psi.Arguments = '--pipe-name \\.\pipe\' + $pipeName + ' --stop-event-scope ' + $scope
+  $psi.Arguments = @($contract.Host.PipeArgument, ($contract.Host.PipePrefix + $pipeName),
+    $contract.Host.StopScopeArgument, $scope) -join ' '
   $psi.WorkingDirectory = $packageRoot
   $psi.UseShellExecute = $false
   $psi.RedirectStandardError = $true
@@ -94,6 +85,8 @@ try {
   $psi.EnvironmentVariables['LOCALAPPDATA'] = $localAppData
   $psi.EnvironmentVariables['APPDATA'] = $roamingAppData
   $psi.EnvironmentVariables['USERPROFILE'] = $profileRoot
+  $psi.EnvironmentVariables['TEMP'] = $temp
+  $psi.EnvironmentVariables['TMP'] = $temp
   # The Host must not inherit this shell's locale overrides; each run states its
   # own. The real-locale run reports what gettext answered with no variables.
   foreach ($name in @('LANGUAGE', 'LANG', 'LC_ALL', 'LC_MESSAGES')) {
@@ -143,21 +136,21 @@ try {
     throw "the Host pipe did not accept a connection within 60 seconds"
   }
 
-  $oldPipe = $env:FUSION_STAGE4A_INTEGRATION_PIPE
-  $oldCustomProfile = $env:FUSION_STAGE4A_CUSTOM_PROFILE
-  $oldPunctuationComment = $env:FUSION_STAGE4A_PUNCTUATION_COMMENT
+  $oldPipe = [Environment]::GetEnvironmentVariable($contract.Fixtures.Stage4aPipe)
+  $oldCustomProfile = [Environment]::GetEnvironmentVariable($contract.Fixtures.Stage4aCustomProfile)
+  $oldPunctuationComment = [Environment]::GetEnvironmentVariable($contract.Fixtures.Stage4aPunctuationComment)
   # Windows PowerShell 5.1 turns a native program's stderr into a terminating error
   # while ErrorActionPreference is Stop; the exit code and the captured text are the
   # contract here, so relax it around the driver call only.
   $previousPreference = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
-    $env:FUSION_STAGE4A_INTEGRATION_PIPE = $pipeName
+    [Environment]::SetEnvironmentVariable($contract.Fixtures.Stage4aPipe, $pipeName, 'Process')
     if ($CustomProfile) {
-      $env:FUSION_STAGE4A_CUSTOM_PROFILE = (Resolve-Path -LiteralPath $CustomProfile).Path
+      [Environment]::SetEnvironmentVariable($contract.Fixtures.Stage4aCustomProfile, (Resolve-Path -LiteralPath $CustomProfile).Path, 'Process')
     }
     if ($InputMethod) {
-      $env:FUSION_STAGE4A_PUNCTUATION_COMMENT = $RequirePunctuationComment
+      [Environment]::SetEnvironmentVariable($contract.Fixtures.Stage4aPunctuationComment, $RequirePunctuationComment, 'Process')
       $stage4aOutput = & $Stage4a relocated-profile $InputMethod $ShuangpinProfile $ShuangpinProfile 2>&1
     } else {
       $stage4aOutput = & $Stage4a relocated 2>&1
@@ -165,9 +158,9 @@ try {
     $stage4aCode = $LASTEXITCODE
   } finally {
     $ErrorActionPreference = $previousPreference
-    $env:FUSION_STAGE4A_INTEGRATION_PIPE = $oldPipe
-    $env:FUSION_STAGE4A_CUSTOM_PROFILE = $oldCustomProfile
-    $env:FUSION_STAGE4A_PUNCTUATION_COMMENT = $oldPunctuationComment
+    [Environment]::SetEnvironmentVariable($contract.Fixtures.Stage4aPipe, $oldPipe, 'Process')
+    [Environment]::SetEnvironmentVariable($contract.Fixtures.Stage4aCustomProfile, $oldCustomProfile, 'Process')
+    [Environment]::SetEnvironmentVariable($contract.Fixtures.Stage4aPunctuationComment, $oldPunctuationComment, 'Process')
   }
   $stage4aText = ($stage4aOutput | Out-String)
   Write-Host $stage4aText
@@ -225,8 +218,28 @@ try {
   Write-Host ("FAIL relocated package: " + $_.Exception.Message) -ForegroundColor Red
   exit 1
 } finally {
-  Stop-TestHost
-  if (Test-Path -LiteralPath $runRoot) {
-    Remove-Item -LiteralPath $runRoot -Recurse -Force -ErrorAction SilentlyContinue
+  try {
+    if ($null -ne $process) {
+      Stop-IsolatedTestHost -Process $process -EventName $eventName
+      Write-Host "Relocated Host stopped (PID $($process.Id))."
+      if ($EvidenceDir) {
+        New-Item -ItemType Directory -Force $EvidenceDir | Out-Null
+        if ($null -ne $stdoutTask) { Set-Content (Join-Path $EvidenceDir 'host.out.log') $stdoutTask.GetAwaiter().GetResult() }
+        if ($null -ne $stderrTask) { Set-Content (Join-Path $EvidenceDir 'host.err.log') $stderrTask.GetAwaiter().GetResult() }
+      }
+    }
+    if (Test-Path -LiteralPath $runRoot) {
+      $resolved = (Resolve-Path -LiteralPath $runRoot).Path
+      $prefix = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
+      if (!$resolved.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Relocated scratch path escaped $prefix."
+      }
+      Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+  } catch {
+    Write-Host "FAIL relocated package cleanup: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+  } finally {
+    if ($null -ne $process) { $process.Dispose() }
   }
 }

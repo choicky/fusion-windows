@@ -402,6 +402,10 @@ if(BUILD_TESTING)
       endif()
     endif()
 
+    add_test(NAME r68_name_contract
+      COMMAND "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
+        -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/test/check-name-contract.ps1")
+
     # Stage 4B reconnect / semantic-readiness / incarnation-fencing tests. They
     # drive the real product classes (IpcBackend + HostServer + the Stage 2.5/3C
     # semantic controller) against a deterministic Host-side test double, so they
@@ -429,6 +433,7 @@ if(BUILD_TESTING)
     if(FUSION_WITH_FCITX5)
       # Real FusionHost.exe process failover: needs the built Host executable and
       # the Fcitx runtime on PATH. FUSION_STAGE4B_SKIP_HOST_PROCESS skips them.
+      target_sources(stage4b PRIVATE tests/stage4b_host_process.cpp)
       target_compile_definitions(stage4b PRIVATE FUSION_WITH_FCITX5)
       target_link_libraries(stage4b PRIVATE FusionFcitxHost)
       add_test(NAME stage4b_hostprocess COMMAND stage4b hostprocess)
@@ -436,10 +441,10 @@ if(BUILD_TESTING)
       # Codex P2: a cached engine mode belongs to the Host that reported it. Two contexts on one
       # backend, a restart, and a key typed in the context that never reconnected.
       add_test(NAME stage4b_stalecache COMMAND stage4b stalecache)
-      # These modes spawn the product Host; keep it off the real per-user path
-      # (Stage 6 WP3 A2).
+      set(stage4b_skip_code 77)
+      target_compile_definitions(stage4b PRIVATE FUSION_STAGE4B_SKIP_CODE=${stage4b_skip_code})
       set_tests_properties(stage4b_hostprocess stage4b_silentdeath stage4b_stalecache PROPERTIES
-        ENVIRONMENT "FUSION_FCITX_SKIP_USER_PATH=1")
+        SKIP_RETURN_CODE "${stage4b_skip_code}")
     endif()
   endif()
   add_library(FusionMock tests/mock.cpp)
@@ -585,7 +590,7 @@ if(BUILD_TESTING)
   # use. It does not cover a composition inside a real application.
   if(WIN32)
     add_executable(candidate_window_layout
-      tests/candidate_window_layout.cpp src/tsf/candidate_view.cpp src/tsf/diag.cpp)
+      tests/candidate_window_layout.cpp tests/candidate_window_ownership.cpp src/tsf/candidate_view.cpp src/tsf/diag.cpp)
     # Same include roots and same mock backend the TSF target itself uses: semantic.hpp
     # pulls the mock header in unconditionally, so the popup cannot be compiled alone.
     target_include_directories(candidate_window_layout PRIVATE include src tests)
