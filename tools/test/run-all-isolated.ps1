@@ -521,6 +521,7 @@ try {
         @{ Name = 'installer-shell'; Count = 2; Arguments = @() }
         @{ Name = 'package-resources'; Count = 6; Arguments = @() }
         @{ Name = 'relocated-package'; Count = 2; Arguments = @() }
+        @{ Name = 'uninstall-cleanup'; Count = 3; Arguments = @('-WorkRoot', $profiles.Package.USERPROFILE) }
     )
     foreach ($suite in $packageSuites) {
         $profile = $profiles.Package
