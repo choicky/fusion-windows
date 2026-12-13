@@ -15,6 +15,11 @@
         CorePunctuationExpect = 'FUSION_SETTINGS_PUNCTUATION_EXPECT'
         CorePhraseFallback = 'FUSION_SETTINGS_PHRASE_FALLBACK'
     }
+    Installer = @{
+        StaleTsfReportParameter = 'StaleTsfReportPath'
+        StaleTsfReportFormat = 'UTF8-NOBOM CRLF TAB NAME PID SESSION VERSION_DIR'
+        StaleTsfReportRow = '{0}`t{1}`t{2}`t{3}'
+    }
     # Mirrors the Host definitions checked by check-name-contract.ps1.
     Host = @{
         PipeArgument = '--pipe-name'

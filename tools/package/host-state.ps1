@@ -497,32 +497,68 @@ function Remove-FusionUserInputState {
   return $result
 }
 
+# Read-only process/module inventory shared by the installer's version-directory checks.
+#
+# Inputs: none. Every process visible to this token is considered; on Windows 11 the
+# input method is global, so shell processes can hold a Fusion module long after the
+# application that first activated it is gone.
+# Output: [pscustomobject]@{ Modules = @([pscustomobject]@{ ProcessName; Pid;
+#   SessionId; FileName }); UnreadableCount = <int> }. Modules contains one record per
+#   readable loaded module; UnreadableCount is the number of processes whose modules
+#   could not be enumerated.
+# Failure: an unreadable (protected or other user's) process is counted and skipped;
+#   it never fails the caller. This function never stops, signals, injects into or
+#   otherwise touches a process, and writes nothing.
+function Get-FusionLoadedModuleInventory {
+  $modules = [Collections.Generic.List[object]]::new()
+  $unreadable = 0
+  foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
+    try {
+      $processModules = $process.Modules
+      if (!$processModules) { continue }
+      $name = $process.ProcessName
+      $processId = $process.Id
+      $sessionId = $process.SessionId
+      foreach ($module in $processModules) {
+        $fileName = $module.FileName
+        if ($fileName) {
+          $modules.Add([pscustomobject]@{
+            ProcessName = $name
+            Pid         = $processId
+            SessionId   = $sessionId
+            FileName    = $fileName
+          })
+        }
+      }
+    } catch {
+      # Access denied (another user, protected process): counted once, never signalled.
+      ++$unreadable
+    }
+  }
+  return [pscustomobject]@{ Modules = $modules.ToArray(); UnreadableCount = $unreadable }
+}
+
 # Is any file under `Path` loaded as a module by a running process? Used before
 # removing a version directory: a directory whose DLL an application still holds is
 # kept and reported, never force-deleted (and never partially deleted, which a
 # Remove-Item that fails halfway would do).
 #
-# Every process is checked, not only the ones a walkthrough starts: on Windows 11 the
-# input method is global, so once Fusion is used its DLL stays loaded in shell processes
-# (explorer.exe, WindowsTerminal.exe, ...) until sign-out, and those keep the directory
-# in use no matter how many Notepad windows are closed.
+# Inputs: the version directory to test and an optional read-only inventory.
+# Output: [pscustomobject]@{ InUse; Pids;
+#   Names } with the same fields and meaning as before the R70 extraction. Failure:
+#   unreadable processes are skipped by Get-FusionLoadedModuleInventory and do not
+#   fail the check; nothing is touched or written.
 function Test-DirectoryInUse {
-  param([string]$Path)
+  param([string]$Path, $Inventory = (Get-FusionLoadedModuleInventory))
   $prefix = $Path.TrimEnd('\') + '\'
   $pids = @()
   $names = @()
-  foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
-    try {
-      foreach ($module in $process.Modules) {
-        if ($module.FileName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-          $pids += $process.Id
-          $names += "$($process.ProcessName)($($process.Id))"
-          break
-        }
-      }
-    } catch {
-      # Access denied (another user, protected process): it cannot be holding a
-      # file in a directory only this user's installation wrote.
+  $matchedPids = [Collections.Generic.HashSet[int]]::new()
+  foreach ($module in $Inventory.Modules) {
+    if ($module.FileName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and
+        $matchedPids.Add($module.Pid)) {
+      $pids += $module.Pid
+      $names += "$($module.ProcessName)($($module.Pid))"
     }
   }
   $unique = @($pids | Sort-Object -Unique)
@@ -531,6 +567,57 @@ function Test-DirectoryInUse {
     Pids  = $unique
     Names = @($names | Sort-Object -Unique)
   }
+}
+
+# Private path helper for the R70 notice: a version directory is the parent of the
+# `bin` folder that holds FusionTsf.dll, or the DLL's own parent when the layout is
+# not the installed one (the detector test uses a scratch layout under its run root).
+function Get-FusionTsfVersionDirectory([string]$ModulePath) {
+  $binDir = Split-Path -Parent $ModulePath
+  if ((Split-Path -Leaf $binDir) -ieq 'bin') { return (Split-Path -Parent $binDir) }
+  return $binDir
+}
+
+# Read-only list of applications still holding a FusionTsf.dll from a version
+# directory other than the one just installed.
+#
+# Inputs: the newly installed version directory (CurrentVersionDir), and an optional
+#   ScopeRoot used only by the detector test to restrict the read to its scratch
+#   tree. Production omits ScopeRoot and reads every visible process. Output:
+#   [pscustomobject]@{ Holders = @([pscustomobject]@{ ProcessName; Pid; SessionId;
+#   VersionDir }); UnreadableCount = <int> }, sorted by process name, PID and path.
+# Failure: a process whose modules cannot be read is counted once in
+#   UnreadableCount and skipped; it never fails the installer. This function only
+#   reads process/module state: no process is stopped, signalled, injected into or
+#   otherwise touched, and nothing is written.
+function Get-FusionStaleTsfHolders {
+  param(
+    [Parameter(Mandatory = $true)][string]$CurrentVersionDir,
+    [string]$ScopeRoot = ''
+  )
+  $current = $CurrentVersionDir.TrimEnd('\')
+  $scopePrefix = ''
+  if ($ScopeRoot) { $scopePrefix = $ScopeRoot.TrimEnd('\') + '\' }
+  $seen = @{}
+  $holders = @()
+  $inventory = Get-FusionLoadedModuleInventory
+  foreach ($module in $inventory.Modules) {
+    if ([IO.Path]::GetFileName($module.FileName) -ine 'FusionTsf.dll') { continue }
+    $versionDir = Get-FusionTsfVersionDirectory $module.FileName
+    if ($scopePrefix -and !$versionDir.StartsWith($scopePrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+    if ($versionDir.Equals($current, [StringComparison]::OrdinalIgnoreCase)) { continue }
+    $key = "{0}|{1}|{2}|{3}" -f $module.Pid, $module.SessionId, $module.ProcessName, $versionDir
+    if ($seen.ContainsKey($key)) { continue }
+    $seen[$key] = $true
+    $holders += [pscustomobject]@{
+      ProcessName = $module.ProcessName
+      Pid         = $module.Pid
+      SessionId   = $module.SessionId
+      VersionDir  = $versionDir
+    }
+  }
+  $holders = @($holders | Sort-Object ProcessName, Pid, VersionDir)
+  return [pscustomobject]@{ Holders = $holders; UnreadableCount = $inventory.UnreadableCount }
 }
 
 # Copies a package into a version directory, touching only what differs.

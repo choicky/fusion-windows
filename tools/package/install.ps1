@@ -12,6 +12,8 @@
 #      directory per version, never a shared directory that an upgrade rewrites);
 #   6. register the TIP from the new directory (reusing tools\register.ps1) and
 #      require the DLL a desktop process resolves to be the installed one;
+#   6a. report, read-only, any process still holding a FusionTsf.dll from another
+#      version directory (R70);
 #   7. create or update the per-user logon tasks (Host and tray; interactive
 #      token, limited run level, no execution time limit, no second instance);
 #   8. start the Host for the current interactive user and report its identity,
@@ -34,15 +36,21 @@
 # 1. With -TranscriptPath the whole run (including the phases that only run
 # elevated) is written to that file by this script itself.
 #
+# -StaleTsfReportPath is optional. When provided, step 6a writes one UTF-8
+# record per holder (no BOM, CRLF, no header): process name, PID, session ID,
+# version directory, separated by tabs. Zero holders produce a zero-byte
+# file. Omit the parameter to skip writing. See the R68 name contract.
+#
 # Usage (elevated):
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-PackageDir <dir>] [-NoStart] [-TranscriptPath <file>]
+#   powershell -ExecutionPolicy Bypass -File install.ps1 [-PackageDir <dir>] [-NoStart] [-TranscriptPath <file>] [-StaleTsfReportPath <file>]
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -VerifyOnly   # read-only check
 
 param(
   [string]$PackageDir = $PSScriptRoot,
   [switch]$NoStart,
   [switch]$VerifyOnly,
-  [string]$TranscriptPath = ''
+  [string]$TranscriptPath = '',
+  [string]$StaleTsfReportPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,6 +63,20 @@ $installRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Fcitx5 
 $currentStep = 'start'
 
 function Write-Step([string]$message) { Write-Host "== $message" }
+
+function Write-StaleTsfHolders {
+  param($Stale, [string]$ReportPath)
+
+  $reportRow = "{0}`t{1}`t{2}`t{3}"
+  [string[]]$rows = @(foreach ($holder in $Stale.Holders) {
+    Write-Host ("  stale FusionTsf.dll: {0} (PID {1}, session {2}) -> {3}" -f
+      $holder.ProcessName, $holder.Pid, $holder.SessionId, $holder.VersionDir)
+    $reportRow -f $holder.ProcessName, $holder.Pid, $holder.SessionId, $holder.VersionDir
+  })
+  if ($ReportPath) {
+    [IO.File]::WriteAllLines($ReportPath, $rows, [Text.UTF8Encoding]::new($false))
+  }
+}
 
 $transcriptStarted = $false
 if ($TranscriptPath) {
@@ -188,6 +210,13 @@ try {
     $(if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' }),
     $(if ($effective.HkcuKey) { $effective.HkcuDll } else { 'none' }),
     $effective.EffectiveDll, $effective.Source)
+
+  # R70: report applications that still hold an older FusionTsf.dll. The detector is
+  # read-only and uses the same process/module inventory as step 9; nothing here
+  # stops, signals or changes a process, and nothing is written to the registry.
+  $currentStep = 'stale-dll-notice'
+  $stale = Get-FusionStaleTsfHolders -CurrentVersionDir $versionDir
+  Write-StaleTsfHolders -Stale $stale -ReportPath $StaleTsfReportPath
 
   $currentStep = 'task'
   Write-Step "creating or updating the logon task '$taskName'"
@@ -339,13 +368,16 @@ try {
   $currentStep = 'cleanup'
   Write-Step 'removing older version directories that are not in use'
   $registered = Get-FusionRegisteredDll
+  # One fresh snapshot for this cleanup pass, taken only if a directory can be removed.
+  $cleanupInventory = $null
   foreach ($directory in @(Get-ChildItem -LiteralPath $installRoot -Directory)) {
     if ($directory.FullName -eq $versionDir) { continue }
     if ($registered -and $registered.StartsWith($directory.FullName, [StringComparison]::OrdinalIgnoreCase)) {
       Write-Host "  kept $($directory.Name): still the registered directory"
       continue
     }
-    $inUse = Test-DirectoryInUse -Path $directory.FullName
+    if ($null -eq $cleanupInventory) { $cleanupInventory = Get-FusionLoadedModuleInventory }
+    $inUse = Test-DirectoryInUse -Path $directory.FullName -Inventory $cleanupInventory
     if ($inUse.InUse) {
       Write-Host ("  kept {0}: in use by {1}" -f $directory.Name, ($inUse.Names -join ', ')) -ForegroundColor Yellow
       continue
