@@ -28,12 +28,15 @@
 #   powershell -ExecutionPolicy Bypass -File verify-wp4.ps1 -PackageDir <dir with the two zips>
 #   powershell -ExecutionPolicy Bypass -File verify-wp4.ps1 -Resume      # after sign-in
 #   powershell -ExecutionPolicy Bypass -File verify-wp4.ps1 -DryRun      # stop at the first prompt
+# Step f is skipped unless -RunRemoveUserDataStep is passed and confirmed. Pass
+# the switch on the invocation that reaches step f (including a resumed run).
 
 param(
   [string]$PackageDir = '',
   [string]$EvidenceRoot = 'C:\Users\choicky\worktmp\fusion-windows\stage6-wp4',
   [switch]$Resume,
-  [switch]$DryRun
+  [switch]$DryRun,
+  [switch]$RunRemoveUserDataStep
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1126,43 +1129,53 @@ if ($state.stage -eq 'e') {
 # ---------------------------------------------------------------------------
 
 if ($state.stage -eq 'f') {
-  Write-Head '步骤 f：重装 wp4.2，再带 -RemoveUserData 卸载'
-  Write-Host '请先关闭所有记事本窗口（否则重装时无法覆盖已加载的 DLL，版本目录也会被占用）。'
-  $null = Confirm-NoNotepad -Step 'f' -RequireNoFusionDll
-  Write-Host '接下来会弹两次 UAC：先重装 wp4.2，再带 -RemoveUserData 卸载。'
-  Add-UserInputResult 'f' '重装前'
-  $inUseBeforeReinstall = Test-DirectoryInUse -Path $version2Dir
-  Add-Result 'f' '重装前 wp4.2 目录是否被进程占用（相同文件会被跳过，不同文件才会写）' ("present={0} inUse={1} holders={2}" -f
-    (Test-Path -LiteralPath $version2Dir), $inUseBeforeReinstall.InUse,
-    $(if ($inUseBeforeReinstall.Names.Count -gt 0) { $inUseBeforeReinstall.Names -join ', ' } else { '(none)' }))
-  if (-not (Ask-Enter '按 Enter 开始（UAC 两次）。')) { Write-Host '已放弃。'; exit 0 }
-  $reinstallCommand = "install.ps1 $(Format-ArgumentList -Parameters @{ PackageDir = $state.package2Path })"
-  $code = Invoke-ElevatedScript -ScriptPath $install2 -Parameters @{ PackageDir = $state.package2Path } `
-    -LogName 'reinstall-wp4.2.log' -TranscriptPath (Join-Path $script:runDir "install-$version2-reinstall.log")
-  Add-Result 'f' '重装退出码' $code
-  Assert-StepExit -Step 'f' -Command $reinstallCommand -Code $code
-  New-Snapshot 'after-reinstall-wp4.2'
-  $taskAfterReinstall = Get-FusionScheduledTask
-  Add-Result 'f' '重装后的计划任务触发器（事件触发器应仍在）' $(if ($taskAfterReinstall) {
-      "triggers=$($taskAfterReinstall.Triggers) subscription=$($taskAfterReinstall.EventSubscription)"
-    } else { 'absent' })
+  if ($RunRemoveUserDataStep -and (Ask-YesNo '警告：步骤 f 将删除本机 %APPDATA%\Fcitx5 和 %LOCALAPPDATA%\Fcitx5 下的词库、学习记录和设置。确认继续吗？')) {
+    if ($DryRun) {
+      Write-Host 'DRY RUN：已确认步骤 f，未执行重装或删除。' -ForegroundColor Yellow
+      exit 0
+    }
+    Write-Head '步骤 f：重装 wp4.2，再带 -RemoveUserData 卸载'
+    Write-Host '请先关闭所有记事本窗口（否则重装时无法覆盖已加载的 DLL，版本目录也会被占用）。'
+    $null = Confirm-NoNotepad -Step 'f' -RequireNoFusionDll
+    Write-Host '接下来会弹两次 UAC：先重装 wp4.2，再带 -RemoveUserData 卸载。'
+    Add-UserInputResult 'f' '重装前'
+    $inUseBeforeReinstall = Test-DirectoryInUse -Path $version2Dir
+    Add-Result 'f' '重装前 wp4.2 目录是否被进程占用（相同文件会被跳过，不同文件才会写）' ("present={0} inUse={1} holders={2}" -f
+      (Test-Path -LiteralPath $version2Dir), $inUseBeforeReinstall.InUse,
+      $(if ($inUseBeforeReinstall.Names.Count -gt 0) { $inUseBeforeReinstall.Names -join ', ' } else { '(none)' }))
+    if (-not (Ask-Enter '按 Enter 开始（UAC 两次）。')) { Write-Host '已放弃。'; exit 0 }
+    $reinstallCommand = "install.ps1 $(Format-ArgumentList -Parameters @{ PackageDir = $state.package2Path })"
+    $code = Invoke-ElevatedScript -ScriptPath $install2 -Parameters @{ PackageDir = $state.package2Path } `
+      -LogName 'reinstall-wp4.2.log' -TranscriptPath (Join-Path $script:runDir "install-$version2-reinstall.log")
+    Add-Result 'f' '重装退出码' $code
+    Assert-StepExit -Step 'f' -Command $reinstallCommand -Code $code
+    New-Snapshot 'after-reinstall-wp4.2'
+    $taskAfterReinstall = Get-FusionScheduledTask
+    Add-Result 'f' '重装后的计划任务触发器（事件触发器应仍在）' $(if ($taskAfterReinstall) {
+        "triggers=$($taskAfterReinstall.Triggers) subscription=$($taskAfterReinstall.EventSubscription)"
+      } else { 'absent' })
 
-  $removeCommand = "uninstall.ps1 $(Format-ArgumentList -Parameters @{ RemoveUserData = $true })"
-  $code = Invoke-ElevatedScript -ScriptPath (Join-Path $version2Dir 'uninstall.ps1') -Parameters @{ RemoveUserData = $true } `
-    -LogName 'uninstall-remove-data.log' -TranscriptPath (Join-Path $script:runDir "uninstall-$version2-remove-userdata.log")
-  Add-Result 'f' '带 -RemoveUserData 卸载退出码' $code
-  Assert-StepExit -Step 'f' -Command $removeCommand -Code $code
-  New-Snapshot 'after-uninstall-remove-data'
+    $removeCommand = "uninstall.ps1 $(Format-ArgumentList -Parameters @{ RemoveUserData = $true })"
+    $code = Invoke-ElevatedScript -ScriptPath (Join-Path $version2Dir 'uninstall.ps1') -Parameters @{ RemoveUserData = $true } `
+      -LogName 'uninstall-remove-data.log' -TranscriptPath (Join-Path $script:runDir "uninstall-$version2-remove-userdata.log")
+    Add-Result 'f' '带 -RemoveUserData 卸载退出码' $code
+    Assert-StepExit -Step 'f' -Command $removeCommand -Code $code
+    New-Snapshot 'after-uninstall-remove-data'
 
-  $afterFinal = @(Get-FusionRegistrationState | Where-Object { $_.Hive -eq 'HKLM' })
-  Add-Result 'f' 'HKLM COM 仍存在' ($afterFinal.Count -gt 0 -and $afterFinal[0].ComKey)
-  Add-Result 'f' 'HKLM TIP 仍存在' ($afterFinal.Count -gt 0 -and $afterFinal[0].TipKey)
-  Add-Result 'f' '计划任务仍存在' ([bool](Get-FusionScheduledTask))
-  Add-Result 'f' 'Host 进程数' (@(Get-FusionHostState).Count)
-  Add-Result 'f' '安装根目录仍存在' (Test-Path -LiteralPath $installRoot)
-  Add-Result 'f' '%APPDATA%\Fcitx5 已删除' (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA 'Fcitx5')))
-  Add-Result 'f' '%LOCALAPPDATA%\Fcitx5 已删除' (-not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Fcitx5')))
-  Add-UserInputResult 'f' '带 -RemoveUserData 卸载后'
+    $afterFinal = @(Get-FusionRegistrationState | Where-Object { $_.Hive -eq 'HKLM' })
+    Add-Result 'f' 'HKLM COM 仍存在' ($afterFinal.Count -gt 0 -and $afterFinal[0].ComKey)
+    Add-Result 'f' 'HKLM TIP 仍存在' ($afterFinal.Count -gt 0 -and $afterFinal[0].TipKey)
+    Add-Result 'f' '计划任务仍存在' ([bool](Get-FusionScheduledTask))
+    Add-Result 'f' 'Host 进程数' (@(Get-FusionHostState).Count)
+    Add-Result 'f' '安装根目录仍存在' (Test-Path -LiteralPath $installRoot)
+    Add-Result 'f' '%APPDATA%\Fcitx5 已删除' (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA 'Fcitx5')))
+    Add-Result 'f' '%LOCALAPPDATA%\Fcitx5 已删除' (-not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Fcitx5')))
+    Add-UserInputResult 'f' '带 -RemoveUserData 卸载后'
+  } else {
+    $skipReason = if ($RunRemoveUserDataStep) { '未确认删除用户数据' } else { '未指定 -RunRemoveUserDataStep' }
+    Add-Result 'f' '步骤 f' "SKIPPED（$skipReason）"
+  }
+  if ($DryRun) { exit 0 }
   $state.stage = 'restore'
   $state | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding UTF8
 }
