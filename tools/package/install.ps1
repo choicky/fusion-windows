@@ -352,13 +352,16 @@ try {
   $currentStep = 'cleanup'
   Write-Step 'removing older version directories that are not in use'
   $registered = Get-FusionRegisteredDll
+  # One fresh snapshot for this cleanup pass, taken only if a directory can be removed.
+  $cleanupInventory = $null
   foreach ($directory in @(Get-ChildItem -LiteralPath $installRoot -Directory)) {
     if ($directory.FullName -eq $versionDir) { continue }
     if ($registered -and $registered.StartsWith($directory.FullName, [StringComparison]::OrdinalIgnoreCase)) {
       Write-Host "  kept $($directory.Name): still the registered directory"
       continue
     }
-    $inUse = Test-DirectoryInUse -Path $directory.FullName
+    if ($null -eq $cleanupInventory) { $cleanupInventory = Get-FusionLoadedModuleInventory }
+    $inUse = Test-DirectoryInUse -Path $directory.FullName -Inventory $cleanupInventory
     if ($inUse.InUse) {
       Write-Host ("  kept {0}: in use by {1}" -f $directory.Name, ($inUse.Names -join ', ')) -ForegroundColor Yellow
       continue

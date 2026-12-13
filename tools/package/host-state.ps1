@@ -510,18 +510,24 @@ function Remove-FusionUserInputState {
 #   it never fails the caller. This function never stops, signals, injects into or
 #   otherwise touches a process, and writes nothing.
 function Get-FusionLoadedModuleInventory {
-  $modules = @()
+  $modules = [Collections.Generic.List[object]]::new()
   $unreadable = 0
   foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
     try {
-      foreach ($module in $process.Modules) {
-        if ($module.FileName) {
-          $modules += [pscustomobject]@{
-            ProcessName = $process.ProcessName
-            Pid         = $process.Id
-            SessionId   = $process.SessionId
-            FileName    = $module.FileName
-          }
+      $processModules = $process.Modules
+      if (!$processModules) { continue }
+      $name = $process.ProcessName
+      $processId = $process.Id
+      $sessionId = $process.SessionId
+      foreach ($module in $processModules) {
+        $fileName = $module.FileName
+        if ($fileName) {
+          $modules.Add([pscustomobject]@{
+            ProcessName = $name
+            Pid         = $processId
+            SessionId   = $sessionId
+            FileName    = $fileName
+          })
         }
       }
     } catch {
@@ -529,7 +535,7 @@ function Get-FusionLoadedModuleInventory {
       ++$unreadable
     }
   }
-  return [pscustomobject]@{ Modules = $modules; UnreadableCount = $unreadable }
+  return [pscustomobject]@{ Modules = $modules.ToArray(); UnreadableCount = $unreadable }
 }
 
 # Is any file under `Path` loaded as a module by a running process? Used before
@@ -596,7 +602,7 @@ function Get-FusionStaleTsfHolders {
   $holders = @()
   $inventory = Get-FusionLoadedModuleInventory
   foreach ($module in $inventory.Modules) {
-    if ((Split-Path -Leaf $module.FileName) -ine 'FusionTsf.dll') { continue }
+    if ([IO.Path]::GetFileName($module.FileName) -ine 'FusionTsf.dll') { continue }
     $versionDir = Get-FusionTsfVersionDirectory $module.FileName
     if ($scopePrefix -and !$versionDir.StartsWith($scopePrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
     if ($versionDir.Equals($current, [StringComparison]::OrdinalIgnoreCase)) { continue }
