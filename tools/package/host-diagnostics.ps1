@@ -20,6 +20,7 @@
 # (HKCU) DLL or "none", and the DLL a normal desktop process resolves. A stale
 # per-user class is a warning that names who has to clean it up and where the steps
 # are; -Status never changes anything.
+# -RegistrationOnly returns the same registration data without querying the Host.
 
 param(
   [switch]$Enable,
@@ -29,7 +30,8 @@ param(
   [switch]$Pause,
   # Test-only: point the registration lines at HKCU:\Software\FusionTest\<run-id>.
   # -Status only reads it; the default is the real HKCU/HKLM registration.
-  [string]$RegistrationRoot = ''
+  [string]$RegistrationRoot = '',
+  [switch]$RegistrationOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +45,9 @@ $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 
 if (@($Enable, $Disable, $Status | Where-Object { $_ }).Count -gt 1) {
   throw 'give at most one of -Enable, -Disable, -Status'
+}
+if ($RegistrationOnly -and ($Enable -or $Disable -or $Pause)) {
+  throw '-RegistrationOnly is a read-only status request and cannot be combined with -Enable, -Disable or -Pause.'
 }
 if (-not ($Enable -or $Disable -or $Status)) { $Status = $true }
 
@@ -96,13 +101,16 @@ function Restart-Host {
 }
 
 function Show-Status {
-  $value = Get-Setting
-  Write-Host ("{0} (user) = {1}" -f $variable, $(if ($value) { "'$value'" } else { '(not set: the product default, off)' }))
-  Write-Host ("log directory: {0}{1}" -f $logDir, $(if (Test-Path -LiteralPath $logDir) { '' } else { ' (does not exist)' }))
+  if (-not $RegistrationOnly) {
+    $value = Get-Setting
+    Write-Host ("{0} (user) = {1}" -f $variable, $(if ($value) { "'$value'" } else { '(not set: the product default, off)' }))
+    Write-Host ("log directory: {0}{1}" -f $logDir, $(if (Test-Path -LiteralPath $logDir) { '' } else { ' (does not exist)' }))
+  }
   # Read-only: which DLL the machine class and the per-user class name, and which
   # one a normal desktop process actually loads.
   $roots = if ($RegistrationRoot) { Get-FusionRegistrationRoots -Base $RegistrationRoot } else { $null }
   $registration = Get-FusionRegistrationStatus -Roots $roots
+  if ($RegistrationOnly) { return $registration }
   foreach ($line in $registration.Lines) { Write-Host $line }
   foreach ($line in $registration.Warnings) { Write-Host $line -ForegroundColor Yellow }
   $hosts = @(Get-VerifiedHosts)
