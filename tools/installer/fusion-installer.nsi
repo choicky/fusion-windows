@@ -22,6 +22,15 @@
 ; Use tools/installer/build-installer.ps1, which also verifies the payload.
 
 Unicode true
+
+; Mirrors install.ps1. The dialog reads the name before the first tab
+; and counts every CRLF record, including those past ten.
+!define STALE_TSF_REPORT_PARAMETER "StaleTsfReportPath"
+!define STALE_TSF_REPORT_FORMAT "UTF8-NOBOM CRLF TAB NAME PID SESSION VERSION_DIR"
+!define STALE_TSF_REPORT "$PLUGINSDIR\run\stale-tsf.tsv"
+!define STALE_TSF_REPORT_UTF8 65001
+!define STALE_TSF_REPORT_TAB 9
+!define STALE_TSF_REPORT_LF 10
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 
@@ -161,7 +170,7 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
   ; dies with "not a valid assembly" (SOURCE_CODE_ERROR) before install.ps1 writes a
   ; single line. A dedicated empty directory has nothing a reference can collide with.
   SetOutPath "$PLUGINSDIR\run"
-  nsExec::ExecToLog '"${SHELL}" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\payload\install.ps1" -PackageDir "$PLUGINSDIR\payload" -TranscriptPath "$InstallLog"'
+  nsExec::ExecToLog '"${SHELL}" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\payload\install.ps1" -PackageDir "$PLUGINSDIR\payload" -TranscriptPath "$InstallLog" -${STALE_TSF_REPORT_PARAMETER} "${STALE_TSF_REPORT}"'
   Pop $0
   ; The scripts are done with the payload tree, so the working directory leaves it now: a
   ; directory cannot be removed while it is the process's current one (measured:
@@ -192,6 +201,8 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
   ${GetSize} "$INSTDIR" "/S=0K" $R1 $R2 $R3
   WriteRegDWORD HKLM "${UNINST_KEY}" "EstimatedSize" $R1
 
+  Call ShowStaleTsfReport
+
   ; The payload is deleted here, on the progress page, rather than left to NSIS's own
   ; cleanup of $PLUGINSDIR when the installer quits. That cleanup is the only work
   ; between the "完成" click and the process leaving: ~285 MB in ~660 files, deleted
@@ -206,6 +217,66 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
   RMDir /r "$PLUGINSDIR\run"
 
 SectionEnd
+
+Function ShowStaleTsfReport
+  ClearErrors
+  FileOpen $0 "${STALE_TSF_REPORT}" r
+  IfErrors stale_done
+  ; FileRead uses the system ANSI page. Decode the UTF-8 process name explicitly.
+  System::Alloc 1025
+  Pop $1
+  StrCpy $5 0
+  StrCpy $6 ""
+
+  stale_record:
+    StrCpy $3 0 ; bytes of the name
+    StrCpy $4 0 ; first tab seen
+  stale_byte:
+    FileReadByte $0 $2
+    IfErrors stale_close
+    ${If} $2 == ${STALE_TSF_REPORT_LF}
+      ${If} $4 == 1
+        IntOp $5 $5 + 1
+        ${If} $5 <= 10
+        ${AndIf} $3 > 0
+          IntOp $7 $1 + $3
+          System::Call '*$7(&i1 0)'
+          System::Call 'kernel32::MultiByteToWideChar(i ${STALE_TSF_REPORT_UTF8}, i 0, p r1, i -1, w .r8, i 1024)i.r9'
+          ${If} $9 > 0
+            ; Bound the list to fit a stock NSIS string.
+            StrLen $7 $8
+            ${If} $7 > 70
+              StrCpy $8 $8 70
+              StrCpy $8 "$8…"
+            ${EndIf}
+            StrCpy $6 "$6$\r$\n  $8"
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+      Goto stale_record
+    ${EndIf}
+    ${If} $2 == ${STALE_TSF_REPORT_TAB}
+      StrCpy $4 1
+    ${ElseIf} $4 == 0
+    ${AndIf} $5 < 10
+    ${AndIf} $3 < 1024
+      IntOp $7 $1 + $3
+      System::Call '*$7(&i1 r2)'
+      IntOp $3 $3 + 1
+    ${EndIf}
+    Goto stale_byte
+
+  stale_close:
+    FileClose $0
+    System::Free $1
+    ${If} $5 > 0
+      ${If} $5 > 10
+        StrCpy $6 "$6$\r$\n  等 $5 个"
+      ${EndIf}
+      MessageBox MB_OK|MB_ICONINFORMATION "以下应用仍在使用旧版输入法，重启这些应用前可能只能输入英文：$6$\r$\n$\r$\n注销后重新登录（或重启电脑）即可一次恢复。详见《日常使用指南》第 1 节。"
+    ${EndIf}
+  stale_done:
+FunctionEnd
 
 ; ---- uninstall --------------------------------------------------------------
 Function un.onInit

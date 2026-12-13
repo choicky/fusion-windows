@@ -620,34 +620,6 @@ function Get-FusionStaleTsfHolders {
   return [pscustomobject]@{ Holders = $holders; UnreadableCount = $inventory.UnreadableCount }
 }
 
-# Private text helper: the notice is stored as UTF-8 Base64 so this PowerShell 5.1
-# source stays ASCII and cannot be misread under the machine's code page.
-function Convert-FusionR70NoticeText([string]$Base64) {
-  return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Base64))
-}
-
-# Formats the R70 notice for Get-FusionStaleTsfHolders output.
-#
-# Inputs: the object returned by Get-FusionStaleTsfHolders. Output: one multi-line
-# Chinese notice as a string, or an empty string when there are no holders, so the
-# caller prints nothing extra in that case. Failure: none; this function only
-# formats its input and never reads or writes process, registry or file state.
-function Format-FusionStaleTsfNotice {
-  param([Parameter(Mandatory = $true)]$Stale)
-  if (!@($Stale.Holders).Count) { return '' }
-  $lines = @((Convert-FusionR70NoticeText '5rOo5oSP77ya5Lul5LiL5bqU55So5LuN5Zyo5L2/55So5pen54mI6L6T5YWl5rOV77yM6YeN5ZCv5YmN5Y+v6IO95Y+q6IO96L6T5YWl6Iux5paH77yb5rOo6ZSA5ZCO6YeN5paw55m75b2V77yI5oiW6YeN5ZCv77yJ5Y2z5Y+v5LiA6LW35oGi5aSN44CC'))
-  foreach ($holder in @($Stale.Holders)) {
-    $lines += ("  {0} (PID {1}, session {2}) -> {3}" -f
-      $holder.ProcessName, $holder.Pid, $holder.SessionId, $holder.VersionDir)
-  }
-  if ($Stale.UnreadableCount -gt 0) {
-    $unreadable = Convert-FusionR70NoticeText 'ICDlj6bmnIkgezB9IOS4qui/m+eoi+aXoOazleivu+WPluaooeWdl++8jOacquS9nOWkhOeQhuOAgg=='
-    $lines += ($unreadable -f $Stale.UnreadableCount)
-  }
-  $lines += (Convert-FusionR70NoticeText 'ICDor6bop4EgZnVzaW9uLWNvbnRyb2xsZXIgZG9jcy93aW5kb3dzLWRhaWx5LXVzZS5tZCMxLWluc3RhbGwtdXBncmFkZS11bmluc3RhbGzjgII=')
-  return ($lines -join "`n")
-}
-
 # Copies a package into a version directory, touching only what differs.
 #
 # A reinstall into an existing version directory must not touch an identical DLL that

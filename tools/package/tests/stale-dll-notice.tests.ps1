@@ -2,7 +2,7 @@
 #
 # It starts one test-owned helper process that loads a scratch DLL named
 # FusionTsf.dll, reads the installer's shared read-only process/module detector,
-# prints the exact notice the installer would print, and stops only that helper.
+# exercises the installer report writer, and stops only that helper.
 # No Fusion registration, install, Host, owner profile or registry key is touched.
 #
 # Usage:
@@ -35,9 +35,17 @@ function Assert-Equal {
   param($Actual, $Expected, [string]$Message)
   Assert-True ($Actual -eq $Expected) ("{0} (expected '{1}', got '{2}')" -f $Message, $Expected, $Actual)
 }
-function Decode-R70Text([string]$Base64) {
-  return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Base64))
-}
+# Load only the installer's writer definition. The installer itself is never invoked.
+$installer = Join-Path $SourceRoot 'tools\package\install.ps1'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($installer, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
+$writer = $ast.Find({
+  param($node)
+  $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Write-StaleTsfHolders'
+}, $false)
+. ([scriptblock]::Create($writer.Extent.Text))
 
 # Pre-R70 step 9 broke after the first match for each process. It returned the
 # same fields, sorted PID/name arrays and no match for a sibling directory.
@@ -114,22 +122,23 @@ try {
   $asCurrent = Get-FusionStaleTsfHolders -CurrentVersionDir $oldDir -ScopeRoot $scratch
   Assert-Equal @($asCurrent.Holders).Count 0 'detector reports nothing for the current directory'
 
-  $notice = Format-FusionStaleTsfNotice -Stale $stale
-  Write-Host '--- R70 notice ---'
-  Write-Host $notice
-  Write-Host '--- End R70 notice ---'
-  Assert-True ($notice -match [regex]::Escape((Decode-R70Text '5rOo6ZSA5ZCO6YeN5paw55m75b2V'))) 'notice gives the sign-out and back-in fix'
-  Assert-True ($notice -match [regex]::Escape((Decode-R70Text '6YeN5ZCv'))) 'notice gives the restart fix'
-  Assert-True ($notice -match [regex]::Escape((Decode-R70Text '5pen54mI6L6T5YWl5rOV'))) 'notice names the stale input method'
-  Assert-True ($notice -match [regex]::Escape($oldDir)) 'notice names the old version directory'
-  Assert-True ($notice -match 'windows-daily-use\.md#1-install-upgrade-uninstall') 'notice names the guide'
-  if ($stale.UnreadableCount -gt 0) {
-    $unreadableText = Decode-R70Text '5Liq6L+b56iL5peg5rOV6K+75Y+W5qih5Z2X'
-    Assert-True ($notice -match ('{0} {1}' -f $stale.UnreadableCount, [regex]::Escape($unreadableText))) 'notice counts unreadable processes'
-  } else {
-    Assert-True ($notice -notmatch [regex]::Escape((Decode-R70Text '5Y+m5pyJ'))) 'notice omits an unreadable count of zero'
-  }
-  Assert-Equal (Format-FusionStaleTsfNotice -Stale $asCurrent) '' 'no notice is produced when nothing is stale'
+  $report = Join-Path $scratch 'stale-tsf.tsv'
+  Write-StaleTsfHolders -Stale $stale
+  Assert-True (!(Test-Path -LiteralPath $report)) 'omitting the report path writes no file'
+  Write-StaleTsfHolders -Stale $stale -ReportPath $report
+  $expected = "r70_holder`t$($child.Id)`t$($child.SessionId)`t$oldDir`r`n"
+  $bytes = [IO.File]::ReadAllBytes($report)
+  Assert-Equal ([BitConverter]::ToString($bytes)) ([BitConverter]::ToString($utf8.GetBytes($expected))) 'installer report contains one ordered, BOM-free UTF-8 record'
+
+  $unicodeName = 'app-' + [char]0x4F60
+  $unicode = [pscustomobject]@{ Holders = @(
+    [pscustomobject]@{ ProcessName = $unicodeName; Pid = 321; SessionId = 4; VersionDir = $oldDir }
+  ) }
+  Write-StaleTsfHolders -Stale $unicode -ReportPath $report
+  $expected = "$unicodeName`t321`t4`t$oldDir`r`n"
+  Assert-Equal ([BitConverter]::ToString([IO.File]::ReadAllBytes($report))) ([BitConverter]::ToString($utf8.GetBytes($expected))) 'installer preserves non-ASCII process names in UTF-8'
+  Write-StaleTsfHolders -Stale $asCurrent -ReportPath $report
+  Assert-Equal (Get-Item -LiteralPath $report).Length 0 'zero holders leave a zero-byte report'
 } finally {
   if ($null -ne $child) {
     try {
@@ -148,7 +157,7 @@ try {
 
 Write-Host ''
 if ($script:Failures -eq 0) {
-  Write-Host 'stale-dll-notice: PASS (1 process, 1 detector, 1 notice)'
+  Write-Host 'stale-dll-notice: PASS (1 process, report writer checked)'
   exit 0
 } else {
   Write-Host ("stale-dll-notice: FAIL ({0} check(s))" -f $script:Failures) -ForegroundColor Red

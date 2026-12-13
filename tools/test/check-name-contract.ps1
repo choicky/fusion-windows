@@ -59,4 +59,26 @@ if ($runner -notmatch 'Import-PowerShellDataFile -LiteralPath \$fixtureFile' -or
     throw 'The runner must load the name contract.'
 }
 
-Write-Output 'PASS R68 fixture and Host name contract'
+$install = 'tools/package/install.ps1'
+$nsi = 'tools/installer/fusion-installer.nsi'
+Assert-HostName $install '(?m)^\s*\[string\]\$(\w+)\s*=.+\r?\n\)' $contract.Installer.StaleTsfReportParameter
+Assert-HostName $install '(?m)^\s*\$reportRow = "([^"]+)"' $contract.Installer.StaleTsfReportRow
+Assert-HostName $nsi '(?m)^!define STALE_TSF_REPORT_PARAMETER "([^"]+)"' $contract.Installer.StaleTsfReportParameter
+Assert-HostName $nsi '(?m)^!define STALE_TSF_REPORT_FORMAT "([^"]+)"' $contract.Installer.StaleTsfReportFormat
+$installerSource = Read-Source $install
+$wrapper = Read-Source $nsi
+if ($installerSource -cnotmatch '\$reportRow -f \$holder\.ProcessName, \$holder\.Pid, \$holder\.SessionId, \$holder\.VersionDir' -or
+    $installerSource -cnotmatch '\[IO\.File\]::WriteAllLines\(\$ReportPath, \$rows, \[Text\.UTF8Encoding\]::new\(\$false\)\)' -or
+    $installerSource -cnotmatch ('Write-StaleTsfHolders -Stale \$stale -ReportPath \$' + $contract.Installer.StaleTsfReportParameter + '\b') -or
+    $wrapper -cnotmatch '(?m)^!define STALE_TSF_REPORT_UTF8 65001\r?$' -or
+    $wrapper -cnotmatch '(?m)^!define STALE_TSF_REPORT_TAB 9\r?$' -or
+    $wrapper -cnotmatch '(?m)^!define STALE_TSF_REPORT_LF 10\r?$' -or
+    $wrapper -cnotmatch 'nsExec::ExecToLog .*-\$\{STALE_TSF_REPORT_PARAMETER\} "\$\{STALE_TSF_REPORT\}"' -or
+    $wrapper -cnotmatch 'FileOpen \$0 "\$\{STALE_TSF_REPORT\}" r' -or
+    $wrapper -cnotmatch 'MultiByteToWideChar\(i \$\{STALE_TSF_REPORT_UTF8\}' -or
+    $wrapper -cnotmatch '\$2 == \$\{STALE_TSF_REPORT_TAB\}' -or
+    $wrapper -cnotmatch '\$2 == \$\{STALE_TSF_REPORT_LF\}') {
+    throw 'Installer stale-holder report contract disagrees.'
+}
+
+Write-Output 'PASS R68 fixture, Host and installer name contract'

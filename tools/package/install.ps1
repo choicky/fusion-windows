@@ -36,15 +36,21 @@
 # 1. With -TranscriptPath the whole run (including the phases that only run
 # elevated) is written to that file by this script itself.
 #
+# -StaleTsfReportPath is optional. When provided, step 6a writes one UTF-8
+# record per holder (no BOM, CRLF, no header): process name, PID, session ID,
+# version directory, separated by tabs. Zero holders produce a zero-byte
+# file. Omit the parameter to skip writing. See the R68 name contract.
+#
 # Usage (elevated):
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-PackageDir <dir>] [-NoStart] [-TranscriptPath <file>]
+#   powershell -ExecutionPolicy Bypass -File install.ps1 [-PackageDir <dir>] [-NoStart] [-TranscriptPath <file>] [-StaleTsfReportPath <file>]
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -VerifyOnly   # read-only check
 
 param(
   [string]$PackageDir = $PSScriptRoot,
   [switch]$NoStart,
   [switch]$VerifyOnly,
-  [string]$TranscriptPath = ''
+  [string]$TranscriptPath = '',
+  [string]$StaleTsfReportPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +63,20 @@ $installRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Fcitx5 
 $currentStep = 'start'
 
 function Write-Step([string]$message) { Write-Host "== $message" }
+
+function Write-StaleTsfHolders {
+  param($Stale, [string]$ReportPath)
+
+  $reportRow = "{0}`t{1}`t{2}`t{3}"
+  [string[]]$rows = @(foreach ($holder in $Stale.Holders) {
+    Write-Host ("  stale FusionTsf.dll: {0} (PID {1}, session {2}) -> {3}" -f
+      $holder.ProcessName, $holder.Pid, $holder.SessionId, $holder.VersionDir)
+    $reportRow -f $holder.ProcessName, $holder.Pid, $holder.SessionId, $holder.VersionDir
+  })
+  if ($ReportPath) {
+    [IO.File]::WriteAllLines($ReportPath, $rows, [Text.UTF8Encoding]::new($false))
+  }
+}
 
 $transcriptStarted = $false
 if ($TranscriptPath) {
@@ -196,11 +216,7 @@ try {
   # stops, signals or changes a process, and nothing is written to the registry.
   $currentStep = 'stale-dll-notice'
   $stale = Get-FusionStaleTsfHolders -CurrentVersionDir $versionDir
-  $notice = Format-FusionStaleTsfNotice -Stale $stale
-  if ($notice) {
-    Write-Host ''
-    Write-Host $notice -ForegroundColor Yellow
-  }
+  Write-StaleTsfHolders -Stale $stale -ReportPath $StaleTsfReportPath
 
   $currentStep = 'task'
   Write-Step "creating or updating the logon task '$taskName'"
