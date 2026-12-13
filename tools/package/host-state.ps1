@@ -537,18 +537,20 @@ function Get-FusionLoadedModuleInventory {
 # kept and reported, never force-deleted (and never partially deleted, which a
 # Remove-Item that fails halfway would do).
 #
-# Inputs: the version directory to test. Output: [pscustomobject]@{ InUse; Pids;
+# Inputs: the version directory to test and an optional read-only inventory.
+# Output: [pscustomobject]@{ InUse; Pids;
 #   Names } with the same fields and meaning as before the R70 extraction. Failure:
 #   unreadable processes are skipped by Get-FusionLoadedModuleInventory and do not
 #   fail the check; nothing is touched or written.
 function Test-DirectoryInUse {
-  param([string]$Path)
+  param([string]$Path, $Inventory = (Get-FusionLoadedModuleInventory))
   $prefix = $Path.TrimEnd('\') + '\'
   $pids = @()
   $names = @()
-  $inventory = Get-FusionLoadedModuleInventory
-  foreach ($module in $inventory.Modules) {
-    if ($module.FileName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+  $matchedPids = [Collections.Generic.HashSet[int]]::new()
+  foreach ($module in $Inventory.Modules) {
+    if ($module.FileName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and
+        $matchedPids.Add($module.Pid)) {
       $pids += $module.Pid
       $names += "$($module.ProcessName)($($module.Pid))"
     }

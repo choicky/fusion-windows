@@ -39,6 +39,25 @@ function Decode-R70Text([string]$Base64) {
   return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Base64))
 }
 
+# Pre-R70 step 9 broke after the first match for each process. It returned the
+# same fields, sorted PID/name arrays and no match for a sibling directory.
+$synthetic = [pscustomobject]@{
+  Modules = @(
+    [pscustomobject]@{ ProcessName = 'sample'; Pid = 123; FileName = 'C:\versions\old\one.dll' }
+    [pscustomobject]@{ ProcessName = 'sample'; Pid = 123; FileName = 'C:\VERSIONS\OLD\bin\two.dll' }
+    [pscustomobject]@{ ProcessName = 'sample'; Pid = 123; FileName = 'C:\versions\old\three.dll' }
+  )
+}
+$result = Test-DirectoryInUse -Path 'C:\versions\old\' -Inventory $synthetic
+Assert-Equal ($result.PSObject.Properties.Name -join ',') 'InUse,Pids,Names' 'step 9 result fields match pre-R70'
+Assert-True $result.InUse 'step 9 recognizes the matching synthetic process'
+Assert-True ($result.Pids -is [array] -and $result.Pids.Count -eq 1) 'step 9 returns one PID for three matching DLLs'
+Assert-Equal $result.Pids[0] 123 'step 9 returns the matching PID'
+Assert-True ($result.Names -is [array] -and $result.Names.Count -eq 1) 'step 9 returns one name for three matching DLLs'
+Assert-Equal $result.Names[0] 'sample(123)' 'step 9 preserves the process label'
+$result = Test-DirectoryInUse -Path 'C:\versions\ol' -Inventory $synthetic
+Assert-True (!$result.InUse -and !$result.Pids.Count -and !$result.Names.Count) 'step 9 requires a directory boundary'
+
 $scratch = Join-Path $env:USERPROFILE ('r70-stale-notice-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $oldDir = Join-Path $scratch 'old'
 $currentDir = Join-Path $scratch 'current'
