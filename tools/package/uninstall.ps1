@@ -29,6 +29,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'host-state.ps1')
+. (Join-Path $PSScriptRoot 'uninstall-cleanup.ps1')
 
 $taskName = 'FusionHost'
 $trayTaskName = 'FusionTray'
@@ -126,13 +127,8 @@ try {
     # The COM unregister removes the profile, the categories and the COM class. The
     # CTF\TIP container is a registration artifact of the persistent profile and is
     # removed here so "no TIP remains" is true after the run.
-    foreach ($key in @("HKLM:\SOFTWARE\Microsoft\CTF\TIP\$clsid",
-                       "HKLM:\SOFTWARE\Classes\CLSID\$clsid")) {
-      if (Test-Path -LiteralPath $key) {
-        Remove-Item -LiteralPath $key -Recurse -Force
-        Write-Host "  removed $key"
-      }
-    }
+    Remove-FusionUninstallRegistrationKeys -Keys @("HKLM:\SOFTWARE\Microsoft\CTF\TIP\$clsid",
+                                                  "HKLM:\SOFTWARE\Classes\CLSID\$clsid")
 
     # The per-user half outlives the machine-wide keys: EnableLanguageProfile writes
     # HKCU\...\LanguageProfile\<lang>\<profile> Enable=1, which keeps this TIP in the
@@ -190,52 +186,13 @@ try {
 
   $currentStep = 'remove'
   Write-Step 'removing version directories'
-  $removed = @()
-  $kept = @()
-  if (Test-Path -LiteralPath $installRoot) {
-    foreach ($directory in @(Get-ChildItem -LiteralPath $installRoot -Directory)) {
-      if ($Version -and $directory.Name -ne $Version) { continue }
-      $inUse = Test-DirectoryInUse -Path $directory.FullName
-      if ($inUse.InUse) {
-        $kept += $directory.Name
-        Write-Host ("  kept {0}: in use by {1}" -f $directory.Name, ($inUse.Names -join ', ')) -ForegroundColor Yellow
-        continue
-      }
-      try {
-        Remove-Item -LiteralPath $directory.FullName -Recurse -Force -ErrorAction Stop
-        $removed += $directory.Name
-        Write-Host "  removed $($directory.Name)"
-      } catch {
-        $kept += $directory.Name
-        Write-Host "  kept $($directory.Name): $($_.Exception.Message.Trim())" -ForegroundColor Yellow
-      }
-    }
-    if (@(Get-ChildItem -LiteralPath $installRoot -Force).Count -eq 0) {
-      Remove-Item -LiteralPath $installRoot -Force
-      Write-Host "  removed empty $installRoot"
-    } elseif (-not $Version) {
-      Write-Host "  $installRoot is not empty; kept" -ForegroundColor Yellow
-    }
-  }
-  if ($kept.Count -gt 0) {
-    Write-Host '  A directory a process still holds is left for a later install/uninstall; close the applications that loaded the DLL.' -ForegroundColor Yellow
-  }
+  $cleanup = Remove-FusionUninstallVersions -InstallRoot $installRoot -Version $Version
+  $removed = $cleanup.Removed
+  $kept = $cleanup.Kept
 
   $currentStep = 'userdata'
   Write-Step 'user data'
-  if ($RemoveUserData) {
-    foreach ($path in @((Join-Path $env:APPDATA 'Fcitx5'), (Join-Path $env:LOCALAPPDATA 'Fcitx5'))) {
-      if (Test-Path -LiteralPath $path) {
-        Write-Host "  removing $path"
-        Remove-Item -LiteralPath $path -Recurse -Force
-      } else {
-        Write-Host "  absent $path"
-      }
-    }
-  } else {
-    Write-Host '  kept %APPDATA%\Fcitx5 (U1: uninstall keeps user data unless -RemoveUserData is given)'
-    Write-Host "  $([Environment]::GetFolderPath('ApplicationData'))\Fcitx5"
-  }
+  Invoke-FusionUninstallUserData -RemoveUserData:$RemoveUserData -AppData $env:APPDATA -LocalAppData $env:LOCALAPPDATA
 
   Write-Host ''
   Write-Host "Uninstall finished. Removed versions: $(if ($removed.Count) { $removed -join ', ' } else { 'none' }); kept: $(if ($kept.Count) { $kept -join ', ' } else { 'none' })"
