@@ -831,7 +831,9 @@ bool SemanticController::engine_has_work_for(const KeyAction &action) const {
     if (action.keysym == key.keysym)
       return engine_has_composition_work();
   }
-  // R53 rule 1: context_was_active means this context has been active at some point.
+  // R53 rule 1 is taken from chewing's OnTestKeyDown (windows-chewing-tsf,
+  // crates/chewing_tip_host/src/text_service/chewing.rs, on_test_keydown).
+  // In Fusion, context_was_active means this context has been active at some point.
   // After toggling an active context off, the character pass-through path supplies a
   // false report on the first character in the off state. Until then, character-less
   // keys keep the historical report and use their composition/panel gates (R71).
@@ -853,7 +855,8 @@ bool SemanticController::engine_has_work_for(const KeyAction &action) const {
   // R36 and R37 fixed for Return and the editing keys.
   if (is_candidate_digit(action))
     return digit_selects_a_candidate(action);
-  // R53 rule 2, the same source and the same reason: with nothing composing, the pinned
+  // R53 rule 2 follows chewing's OnTestKeyDown (windows-chewing-tsf, on_test_keydown).
+  // With nothing composing, the pinned
   // engine answers every key in idle_forwarded_noncharacter with ForwardKey under its default
   // configuration, so a claim here is a claim the engine hands back — and Explorer, which
   // honours T alone, then never renames or refreshes (R53). While something *is* composing
