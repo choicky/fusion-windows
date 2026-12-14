@@ -240,7 +240,7 @@ void SemanticController::fence_previous_incarnation() {
   // A press the previous connection received is not one this one may settle.
   shift_forwarded_.reset();
   shift_pressed_keysym_ = 0;
-  // R53: the on/off state the previous connection reported is not this instance's answer.
+  // R53: the previous connection's cached activity report does not describe this instance.
   // A new Host starts from the profile, so the shell is back to knowing nothing about this
   // context until its first batch speaks for it.
   cached_mode_ = CachedMode{};
@@ -639,10 +639,8 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   }
   const bool engine_declined =
       original_forward || batch.disposition == BackendBatch::Disposition::Forward;
-  // R53 rule 1's cached mode, as it stood *before* this batch. The engine answers with the
-  // state the context was in for the key it just handled, so this batch's answer is the next
-  // key's starting point — and the fallback below needs the state the key being answered was
-  // claimed under, not the state it left behind.
+  // R53 rule 1's cached activity report before this batch. The fallback below compares
+  // the report T used for this key with the new batch's report.
   const std::optional<bool> context_was_active_before =
       cached_mode_is_current() ? cached_mode_.active : std::nullopt;
   decision.forward = engine_declined;
@@ -702,8 +700,8 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   // a context stays the application's, and the inactive-context pass-through is not an engine
   // decision at all.
   //
-  // R53 stopgap, the first key after the toggle into English. The Shift that turns the engine
-  // off is answered while the engine was still on, so that batch reports `context_was_active`
+  // R53 stopgap, the first character after the toggle into English. The toggle's Shift
+  // batch still reports `context_was_active`
   // true and the cached mode stays true; the letter that follows is therefore claimed in T and
   // the engine, now off, forwards it with `context_was_active` false. That is R44's own fact —
   // a key T claimed and the engine handed back — one batch later, so it is delivered the same
@@ -723,7 +721,7 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
       }
     }
   }
-  // R53 rule 1: record the mode, but only from a batch of key stimuli the Host itself
+  // R53 rule 1: cache the activity report only from a batch of key stimuli the Host itself
   // evaluated. A candidate action never sets `context_was_active` — the Host's
   // is_candidate_action branch has no key event to report from — so recording one would read
   // "the engine said nothing" as "the engine is off", and rule 1 would then refuse every
@@ -827,15 +825,19 @@ bool SemanticController::engine_has_work_for(const KeyAction &action) const {
   // Fcitx's decision, taken from its configuration; this shell keeps no state for it.
   if (action.keysym == kKeysymShiftL || action.keysym == kKeysymShiftR)
     return true;
-  // R53 rule 1, taken from chewing's OnTestKeyDown (windows-chewing-tsf,
-  // crates/chewing_tip_host/src/text_service/chewing.rs): an engine in its off state has no
-  // input method to compose with, so it is not the owner of any key except the modifier that
-  // turns it back on. This shell learns that state from the batch the engine itself answered
-  // (see cached_mode_), and before any batch has answered it keeps the admission it had: a
-  // state the engine never reported cannot refuse a key the engine may want. The answer is only
-  // used while the link is still the one that gave it — a restarted Host leaves a fact about a
-  // context that no longer exists, and a context that never dispatches again would otherwise
-  // never clear it (Codex P2).
+  // R71: leave idle navigation to the application. An aux-only panel is still work
+  // (for example, Escape can dismiss a QuickPhrase prompt).
+  for (const auto &key : kIdleNavigationKeys) {
+    if (action.keysym == key.keysym)
+      return engine_has_composition_work();
+  }
+  // R53 rule 1 is taken from chewing's OnTestKeyDown (windows-chewing-tsf,
+  // crates/chewing_tip_host/src/text_service/chewing.rs, on_test_keydown).
+  // In Fusion, context_was_active means this context has been active at some point.
+  // After toggling an active context off, the character pass-through path supplies a
+  // false report on the first character in the off state. Until then, character-less
+  // keys keep the historical report and use their composition/panel gates (R71).
+  // An unreported context keeps its admission, and a report belongs to its Host and link.
   //
   // It is also only used while that link is **up**. `drop_link()` deliberately keeps the
   // incarnation and the generation, so the identity alone cannot tell a live link from a
@@ -853,15 +855,16 @@ bool SemanticController::engine_has_work_for(const KeyAction &action) const {
   // R36 and R37 fixed for Return and the editing keys.
   if (is_candidate_digit(action))
     return digit_selects_a_candidate(action);
-  // R53 rule 2, the same source and the same reason: with nothing composing, the pinned
+  // R53 rule 2 follows chewing's OnTestKeyDown (windows-chewing-tsf, on_test_keydown).
+  // With nothing composing, the pinned
   // engine answers every key in idle_forwarded_noncharacter with ForwardKey under its default
   // configuration, so a claim here is a claim the engine hands back — and Explorer, which
   // honours T alone, then never renames or refreshes (R53). While something *is* composing
   // these keys keep today's answer, because the composition may have bound one of them.
   if (idle_forwarded_noncharacter(action) && !engine_has_composition_work())
     return false;
-  // Every key this shell admitted before R37 keeps its admission; only the keys whose
-  // Fcitx handling needs a live composition are gated on the composition state.
+  // R36/R37: the editing keys still need composition work. Other keys keep their
+  // existing admission.
   if (!editing_key_needs_composition(action))
     return true;
   return engine_has_composition_work();

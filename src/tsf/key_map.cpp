@@ -50,27 +50,21 @@ KeyAction translate_key(std::uint32_t vk, bool ctrl, bool alt, bool win, char32_
     return action;
   }
   // Virtual-key to keysym translation only. No IME semantic key classes.
+  for (const auto &key : kIdleNavigationKeys) {
+    if (vk == key.virtual_key) {
+      action.keysym = key.keysym;
+      return action;
+    }
+  }
   switch (vk) {
   case kVkBack:
     action.keysym = kKeysymBackSpace;
     break;
-  case 0x09:
-    action.keysym = 0xff09;
-    break;
   case kVkReturn:
     action.keysym = kKeysymReturn;
     break;
-  case kVkEscape:
-    action.keysym = 0xff1b;
-    break;
   case kVkSpace:
     action.keysym = 0x20;
-    break;
-  case 0x21:
-    action.keysym = 0xff55;
-    break;
-  case 0x22:
-    action.keysym = 0xff56;
     break;
   case 0x23:
     action.keysym = kKeysymEnd;
@@ -89,9 +83,6 @@ KeyAction translate_key(std::uint32_t vk, bool ctrl, bool alt, bool win, char32_
     break;
   case 0x28:
     action.keysym = kKeysymDown;
-    break;
-  case 0x2d:
-    action.keysym = 0xff63;
     break;
   case 0x2e:
     action.keysym = kKeysymDelete;

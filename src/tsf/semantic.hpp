@@ -167,18 +167,13 @@ public:
 
   // Whether the TSF shell may claim this key in OnTestKeyDown right now.
   //
-  // Three gates, each of them a measured answer from the pinned engine rather than a key
-  // class:
-  //   * the bare Shift keys are always admitted (R39): they are the modifier-only binding
-  //     Fcitx toggles its own input method with, and an application that consults T skips K
-  //     after a FALSE, so refusing them would strand the toggle in that application;
-  //   * while the engine answers that this context is inactive, nothing else is admitted
-  //     (R53 rule 1) — the off state has no input method to compose with, so every key in it
-  //     is the application's;
-  //   * with nothing composing, the character-less keys Fcitx only forwards are refused
-  //     (R53 rule 2), and the editing/navigation keys whose engine handling sits inside its
-  //     non-empty-input branch are refused the same way (R36, R37: Backspace, Delete, the
-  //     four arrows, Home/End, Return — see editing_key_needs_composition).
+  // Bare Shift is always admitted (R39), so Fcitx can see a modifier-only toggle.
+  // R53 rule 1 uses a cached activity report from the live link. The report means
+  // the context has been active before; after toggling off, the first character
+  // takes the off-state pass-through path and supplies the false report.
+  // Character-less keys use their own gates: R53 rule 2 declines idle function
+  // and media keys, R36/R37 gate editing keys, and R71 gates Tab, Escape, PageUp,
+  // PageDown and Insert on a non-empty buffer or panel, including aux-only text.
   // Every other key keeps exactly the admission this shell had before these rules. The
   // narrowness matters in both directions: a claim made in T cannot be retracted in K, so an
   // application that honours only T loses a key the engine handed back (Notepad-- 3.4 lost
@@ -339,10 +334,9 @@ private:
   std::optional<CandidatePage> displayed_page_;
   PageFence displayed_fence_;
   bool page_present_ = false;
-  // R53 rule 1: the engine's on/off answer for this context, and the Host that gave it. This is
-  // the only shape the engine's mode reaches the TIP in — an input-method name never crosses the
-  // pipe — and it is per context, because Fcitx keeps the state per context. Only a press or a
-  // release records it: a candidate action's batch carries no key event, so its
+  // R53 rule 1: the Host's activity report for this context. The report usually
+  // reflects whether the context has ever been active. The off-state character
+  // pass-through reports false. A candidate action carries no key event, so its
   // `context_was_active` is the field's default and not an answer.
   //
   // The answer belongs to the Host that reported it. A restart leaves this shell holding a fact
