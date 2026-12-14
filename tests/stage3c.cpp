@@ -580,6 +580,20 @@ int main() {
       require(!controller.engine_has_work_for(idle_key),
               "OnTestKeyDown would claim an editing key the engine only forwards");
     }
+    // R71: the engine forwards each idle navigation key, including Shift+Tab.
+    for (const auto &key : kIdleNavigationKeys) {
+      for (const bool shift : {false, true}) {
+        const auto action = translate_key(key.virtual_key, false, false, false, 0, shift);
+        require(action.keysym == key.keysym && controller.routes_key(action),
+                "R71 navigation key must still reach the engine on the K path");
+        require(!controller.engine_has_work_for(action), "R71 T claimed an idle navigation key");
+        const auto idle = controller.begin_key(action, true);
+        require(idle.forward && !idle.eaten && idle.frontend.empty() &&
+                    idle.route == SemanticDecision::Route::Pass,
+                "the engine did not forward an idle R71 navigation key");
+        require(controller.finish_pass(), "idle R71 navigation key Forward barrier");
+      }
+    }
     // A held key arrives as further key-downs of the same key, each with its own T/K
     // pair: every repeat must reach the application on its own, not only the first.
     for (int repeat = 0; repeat < 3; ++repeat) {
@@ -597,6 +611,28 @@ int main() {
       (void)name;
       require(controller.engine_has_work_for(translate_key(vk, false, false, false)),
               "composing editing key left the engine, so the shell would stop claiming it");
+    }
+    for (const auto &key : kIdleNavigationKeys) {
+      for (const bool shift : {false, true}) {
+        const auto action = translate_key(key.virtual_key, false, false, false, 0, shift);
+        require(controller.engine_has_work_for(action), "R71 T declined a composing key");
+      }
+    }
+    // A prompt alone still needs navigation keys, even with an empty buffer and no candidates.
+    {
+      CallbackBackend prompt;
+      prompt.next.disposition = BackendBatch::Disposition::Consumed;
+      CandidatePage panel;
+      panel.aux_up = "QuickPhrase";
+      BackendOperation snapshot{BackendOperation::Type::CandidateSnapshot};
+      snapshot.page = panel;
+      prompt.next.operations = {snapshot};
+      SemanticController prompt_controller(953, 64, prompt);
+      const auto shown = prompt_controller.begin_key(physical('n'), true);
+      require(shown.page && prompt_controller.raw_buffer().empty() && shown.page->entries.empty(),
+              "R71 fixture must have an aux-only panel");
+      require(prompt_controller.engine_has_work_for(translate_key(kVkEscape, false, false, false)),
+              "R71 T declined Escape for an aux-only panel");
     }
     auto back = controller.begin_key(translate_key(kVkBack, false, false, false), true);
     require(back.eaten && !back.frontend.empty(), "real Backspace");
@@ -1457,7 +1493,7 @@ int main() {
               "back, and T stops claiming them while a live composition keeps its answer");
     }
 
-    // R53 rule 1: with the engine in its off state T claims nothing but the bare Shift. The
+    // R53 rule 1: after a false activity report T still claims the bare Shift. The
     // state is learned from the batch the engine itself answered, so the case is reached the
     // way the owner reached it — type 你好, one lone Shift, type again — and the letters that
     // follow are the Notepad++ case: they reach the engine, the engine is not composing, and

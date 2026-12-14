@@ -73,6 +73,20 @@ inline constexpr std::uint32_t kVkF24 = 0x87;
 inline constexpr std::uint32_t kVkBrowserBack = 0xA6;
 inline constexpr std::uint32_t kVkLaunchApp2 = 0xB7;
 
+// R71: these navigation keys need composition or a visible panel before T claims them.
+// Each Windows key maps to the same keysym on the dedicated and NumLock-off keypad keys.
+struct IdleNavigationKey {
+  std::uint32_t virtual_key;
+  std::uint32_t keysym;
+};
+inline constexpr IdleNavigationKey kIdleNavigationKeys[] = {
+    {0x09, 0xff09}, // Tab (including Shift+Tab)
+    {kVkEscape, 0xff1b},
+    {0x21, 0xff55}, // PageUp
+    {0x22, 0xff56}, // PageDown
+    {0x2d, 0xff63}, // Insert
+};
+
 struct KeyAction {
   enum class Type {
     AppendChar, // append one raw character to the composition buffer (STATE input)

@@ -14,7 +14,7 @@
 //       from an ok one;
 //   (d) a verdict (ok / LOST / MISSED / FALLBACK / RECOVERY).
 //
-// The four cases the R53 stopgap claims are asserted; every other cell is recorded. A cell that
+// Known R53 and R71 cases are asserted; every other cell is recorded. A cell that
 // cannot be reached is reported with the reason, never skipped silently.
 //
 // Characters are the ones `ToUnicodeEx` returns for this thread's keyboard layout with the same
@@ -841,7 +841,7 @@ void write_summary(const std::string &path, const std::vector<Cell> &cells,
   list("MISSED", "MISSED cells",
        "T declined a key the engine would consume. A modified chord is the platform policy (the "
        "shell never presents one), so an engine binding on it is given up; a character-less key "
-       "is rule 2, and an editing key is the composition gate.");
+       "may hit R53 rule 2 or the editing/navigation composition gates.");
   list("RECOVERY", "RECOVERY cells", "The dispatch ended in the cancelled-recovery path.");
   list("unreached", "Cells that could not be reached", "");
 
@@ -881,7 +881,13 @@ void check_known_cases(const std::vector<Cell> &cells) {
       {"N", "after-toggle", "none", "FALLBACK",
        "the first printable key after the toggle was not delivered once"},
       {"Return", "after-toggle", "none", "ok",
-       "a character-less key after the toggle is not claimed"},
+       "the Return composition gate still applies after toggling off"},
+      {"Tab", "idle", "none", "ok", "R71: idle Tab belongs to the application"},
+      {"Tab", "after-toggle", "none", "ok", "R71: Tab stays available after toggling off"},
+      {"Escape", "idle", "none", "ok", "R71: idle Escape belongs to the application"},
+      {"PageUp", "after-commit", "none", "ok", "R71: PageUp belongs to the app after commit"},
+      {"PageUp", "composing", "none", "ok", "R71: PageUp still pages while composing"},
+      {"Insert", "composing", "none", "LOST", "R71 preserves the composing Insert result"},
   };
   for (const Expect &expectation : expectations) {
     const Cell *cell = find_cell(cells, expectation.key, expectation.state, expectation.modifier);
@@ -933,8 +939,8 @@ int main(int argc, char **argv) {
 
     // `--quick` runs only the cells the known-case checks need, so the suite can keep this tool
     // as a smoke test; the full matrix is a manual run.
-    const char *const quick_keys[] = {"A",       "N",           "F2",   "F5",    "Return",
-                                      "PrintScreen", "Pause",   "ScrollLock", "Apps"};
+    const char *const quick_keys[] = {"A", "N", "F2", "F5", "Return", "PrintScreen",
+                                      "Pause", "ScrollLock", "Apps"};
     std::vector<std::size_t> key_indices;
     for (std::size_t k = 0; k < std::size(kKeys); ++k) {
       if (!quick) {
@@ -944,11 +950,15 @@ int main(int argc, char **argv) {
       for (const char *name : quick_keys)
         if (std::string(kKeys[k].name) == name)
           key_indices.push_back(k);
+      for (const auto &key : kIdleNavigationKeys)
+        if (kKeys[k].vk == key.virtual_key && !kKeys[k].numlock_off)
+          key_indices.push_back(k);
     }
     std::vector<Cell> cells;
     std::vector<State> states;
     if (quick) {
-      states = {State::Inactive, State::Idle, State::Composing, State::AfterToggle};
+      states = {State::Inactive, State::Idle, State::Composing, State::AfterCommit,
+                State::AfterToggle};
     } else {
       for (std::size_t s = 0; s < std::size(kStates); ++s)
         states.push_back(static_cast<State>(s));
