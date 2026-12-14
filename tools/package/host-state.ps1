@@ -10,6 +10,7 @@
 # user data.
 
 Set-StrictMode -Version 2.0
+$script:FusionOrderlyStopMs = 20000
 
 if (-not ('FusionNative' -as [type])) {
   Add-Type -Namespace '' -Name 'FusionNative' -MemberDefinition @'
@@ -727,7 +728,7 @@ function Stop-FusionHostOrderly {
   # -Pids restricts the stop to an already verified set (the WP7 restart tool passes
   # this user's/this session's pids), so a waiter never waits for another session's
   # Host. The stop event is per user x session either way.
-  param([int]$TimeoutMs = 20000, [string]$InstallRoot = '', [int[]]$Pids = @())
+  param([int]$TimeoutMs = $script:FusionOrderlyStopMs, [string]$InstallRoot = '', [int[]]$Pids = @())
   $eventName = Get-FusionStopEventName
   $hosts = @(Get-FusionHostState)
   if ($InstallRoot) {

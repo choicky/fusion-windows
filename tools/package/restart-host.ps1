@@ -21,16 +21,18 @@
 # Not elevated: the stop event and the task belong to the installing user.
 #
 # Usage:
-#   powershell -ExecutionPolicy Bypass -File restart-host.ps1 [-TimeoutMs 20000] [-Pause]
+#   powershell -ExecutionPolicy Bypass -File restart-host.ps1 [-TimeoutMs <milliseconds>] [-Pause]
 
 param(
-  [int]$TimeoutMs = 20000,
+  [int]$TimeoutMs,
   [switch]$Pause
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'host-state.ps1')
+
+if (-not $PSBoundParameters.ContainsKey('TimeoutMs')) { $TimeoutMs = $script:FusionOrderlyStopMs }
 
 $taskName = 'FusionHost'
 $installDir = $PSScriptRoot

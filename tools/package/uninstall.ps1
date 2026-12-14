@@ -86,7 +86,7 @@ try {
 
   $currentStep = 'stop'
   Write-Step 'asking the running Host for an orderly stop'
-  $stop = Stop-FusionHostOrderly -TimeoutMs 20000 -InstallRoot $installRoot
+  $stop = Stop-FusionHostOrderly -InstallRoot $installRoot
   if ($stop.Found) {
     Write-Host "  Host pid(s) $($stop.Pids -join ','); stop event $($stop.EventName)"
     Write-Host "  signalled=$($stop.Signalled) exited=$($stop.Exited) after $($stop.WaitedMs) ms"

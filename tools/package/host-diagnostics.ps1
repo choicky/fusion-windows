@@ -96,7 +96,7 @@ function Get-LaunchLog($host_) {
 function Restart-Host {
   $restart = Join-Path $PSScriptRoot 'restart-host.ps1'
   if (-not (Test-Path -LiteralPath $restart)) { throw "restart-host.ps1 is missing next to this script: $restart" }
-  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $restart -TimeoutMs 20000
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $restart
   if ($LASTEXITCODE -ne 0) { throw "the Host restart failed (exit $LASTEXITCODE)" }
 }
 
