@@ -3,7 +3,7 @@
 // Scope (accepted minimal design, docs/windows-daily-use.md §4):
 //   - one tray icon per interactive user x session, reporting whether *this
 //     user's* Host is running in *this* session;
-//   - one balloon per running -> absent transition, never per key, and no
+//   - one balloon when the automatic restart cap blocks recovery, no
 //     balloon for an intentional manual restart or a session end;
 //   - a cancelled session end (WM_ENDSESSION(FALSE)) resumes normal reporting,
 //     and a tray that already exited for a session end that was then cancelled is
@@ -12,14 +12,13 @@
 //   - left click on the icon opens the settings window, or brings the window that is
 //     already open to the foreground instead of stacking a duplicate; the right-click
 //     menu keeps every action above and stays keyboard reachable;
-//   - automatic restart and hang detection are NOT here. A running process is
+//   - poll the Host fence and restart through the existing tool. A running process is
 //     not reported as healthy: the status is "running (pid N)" / "not running".
 //
 // It lives outside the Host and outside the application-local TSF DLL on
 // purpose: a crashed Host cannot report itself, and one tray per application
 // would be a second status authority. It never stops the Host - not even when
-// it exits - and it never writes a log (diagnostics stay default-off and
-// content-free by having no tray log at all).
+// it exits - and writes only technical recovery.log events (always on).
 //
 // Usage:
 //   FusionTray.exe            tray icon, message loop
@@ -38,6 +37,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include "tray/recovery.hpp"
 
 #include <cstdio>
 #include <string>
@@ -58,6 +58,8 @@ constexpr UINT command_settings = 4;
 constexpr wchar_t restart_marker_name[] = L"restart-in-progress";
 
 fusion::tray::Watch g_watch;
+fusion::tray::Recovery g_recovery;
+fusion::tray::RestartProcess g_restart;
 NOTIFYICONDATAW g_icon{};
 HICON g_icon_running = nullptr;
 HICON g_icon_absent = nullptr;
@@ -198,29 +200,13 @@ void open_log_folder() {
 }
 
 void restart_host() {
-  if (g_version_dir.empty()) {
+  if (g_session_ending || restart_in_progress() || g_restart.busy())
     return;
-  }
-  const std::wstring script = g_version_dir + L"\\restart-host.ps1";
-  wchar_t system_root[MAX_PATH];
-  const DWORD length =
-      GetEnvironmentVariableW(L"SystemRoot", system_root, static_cast<DWORD>(std::size(system_root)));
-  std::wstring powershell = L"powershell.exe";
-  if (length > 0 && length < std::size(system_root)) {
-    powershell.assign(system_root, length);
-    powershell += L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-  }
-  // The restart tool owns the lifecycle (verified stop, bounded wait, start
-  // through the logon task). The tray only launches it, exactly as the Start
-  // Menu shortcut does, and keeps its console visible for the outcome.
-  const std::wstring arguments =
-      L"-NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\" -Pause";
-  ShellExecuteW(nullptr, L"open", powershell.c_str(), arguments.c_str(), g_version_dir.c_str(),
-                SW_SHOWNORMAL);
+  g_recovery.intentional_stop();
+  g_restart.launch(g_version_dir, fusion::tray::Action::None, 0);
 }
 
-// The WinUI settings client lives in bin\settings\ because it carries its own .NET and
-// Windows App SDK runtimes isolated from the Host runtime.
+// The settings client carries its own .NET and Windows App SDK runtimes in bin/settings.
 std::wstring settings_executable() { return g_version_dir + L"\\bin\\settings\\FusionSettings.exe"; }
 
 // One in-flight launch at a time: a second click while the process is still starting must
@@ -289,21 +275,45 @@ void exit_tray(HWND window) {
 }
 
 void poll() {
-  const fusion::tray::HostObservation observation = fusion::tray::observe_host();
-  if (!observation.verified) {
-    // The probe could not prove anything (no token SID, no snapshot). Keep the
-    // previous state: a failed measurement is not an absence.
-    return;
-  }
+  using namespace fusion::tray;
+  const bool busy = g_restart.busy();
   const bool suppressed = g_session_ending || restart_in_progress();
-  const fusion::tray::Observation step =
-      g_watch.observe(observation.running, observation.pid, suppressed);
-  if (step.changed || step.identity_changed) {
-    // A replacement Host is a new identity to show, not a transition to report.
+  if (suppressed)
+    g_recovery.intentional_stop();
+  const auto observation = observe_host();
+  if (!observation.verified)
+    return;
+  const auto previous = g_last_pid;
+  const auto step = g_watch.observe(observation.running, observation.pid, suppressed);
+  if (step.changed || step.identity_changed)
     update_status(observation.running, observation.pid);
+  const auto scope = current_user_sid() + L"-" + std::to_wstring(current_session_id());
+  const auto action = g_recovery.poll(GetTickCount64(), previous, observation.running,
+      observation.running && unhealthy(scope, observation.pid), suppressed, busy);
+  switch (action) {
+  case Action::Unhealthy:
+  case Action::Exited: {
+    const auto pid = observation.running ? observation.pid : g_recovery.exited_pid();
+    if (!g_restart.launch(g_version_dir, action, pid)) {
+      char line[192];
+      std::snprintf(line, sizeof(line),
+          "reason=%s old_pid=%lu signalled=0 exited=0 waited_ms=0 forced=0 forced_pids=none "
+          "dump=none new_pid=0 exit=launch_failed", observation.running ? "unhealthy" : "exited", pid);
+      recovery_log(local_app_data(), line);
+    }
+    break;
   }
-  if (step.notify_absent) {
+  case Action::CapReached:
+    recovery_log(local_app_data(), "cap_reached");
     notify_host_stopped();
+    break;
+  case Action::Suppressed:
+  case Action::InProgress:
+    recovery_log(local_app_data(), busy ? "trigger_skipped reason=restart_in_progress"
+                                        : "trigger_skipped reason=suppressed");
+    break;
+  case Action::None:
+    break;
   }
 }
 
@@ -386,6 +396,7 @@ LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPAR
   case WM_QUERYENDSESSION:
     // Ending the session is not a Host failure: suppress the balloon and let the
     // session end proceed.
+    g_recovery.intentional_stop();
     g_session_ending = true;
     return TRUE;
   case WM_ENDSESSION:
@@ -401,6 +412,7 @@ LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPAR
     // trigger starts it again. A later real exit notifies normally.
     g_session_ending = false;
     g_watch.reset();
+    g_last_pid = 0;
     poll();
     return 0;
   case WM_CLOSE:

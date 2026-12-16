@@ -1,12 +1,9 @@
-// U7: the tray's transition and notification rules, tested without a desktop
-// session. The point of these checks is the policy the design fixed: one balloon
-// per running -> absent transition, none for the first observation, none for a
-// suppressed (intentional) transition, no deferred balloon afterwards, no balloon
-// for a replacement Host, and a silent re-baseline after a cancelled session end.
+// Watch detects exits. Only Recovery may request a cap balloon.
 
 #include "tray/tray_state.hpp"
 
 #include <cstdio>
+#include <string_view>
 
 namespace {
 
@@ -21,7 +18,37 @@ void expect(bool condition, const char *what) {
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  using namespace fusion::tray;
+  if (argc == 2) {
+    Recovery r;
+    const std::string_view test(argv[1]);
+    const bool live = test == "cap_unhealthy";
+    auto tick = [&](unsigned long long t, unsigned long pid, bool running, bool suppressed = false) {
+      return r.poll(t, pid, running, running && live, suppressed, false);
+    };
+    if (test == "startup")
+      return tick(0, 0, false) != Action::None || tick(Recovery::quiet_ms, 0, false) != Action::None;
+    if (test == "busy")
+      return r.poll(0, 1, false, false, false, true) != Action::InProgress;
+    for (int i = 0; i < 3; ++i)
+      expect(tick(i, 42, live) == (live ? Action::Unhealthy : Action::Exited), "silent restart");
+    expect(tick(3, 42, live) == Action::CapReached, "one balloon");
+    if (test == "manual")
+      r.intentional_stop();
+    else if (test == "running")
+      tick(4, 0, true);
+    else if (test != "cap_exit" && !live)
+      expect(tick(4, 42, false, true) == Action::Suppressed, "intentional stop");
+    expect(tick(Recovery::quiet_ms + 1, 0, live) == Action::None, "cap holds");
+    const Action expected = live ? Action::Unhealthy :
+        test == "cap_exit" ? Action::Exited : Action::None;
+    expect(tick(Recovery::quiet_ms + 2, 0, live) == expected, "quiet interval");
+    if (expected == Action::Exited)
+      expect(r.exited_pid() == 42, "retained exit identity");
+    expect(tick(Recovery::quiet_ms + 3, 0, false) == Action::None, "no duplicate exit");
+    return failures;
+  }
   using fusion::tray::HostState;
   using fusion::tray::Observation;
   using fusion::tray::Watch;
@@ -30,14 +57,14 @@ int main() {
     Watch watch;
     const Observation step = watch.observe(false, 0, false);
     expect(step.changed, "a first absent observation establishes the baseline");
-    expect(!step.notify_absent, "a first absent observation does not notify");
+    expect(!step.exited, "a first absent observation does not notify");
     expect(step.state == HostState::Absent, "a first absent observation is absent");
   }
   {
     Watch watch;
     const Observation step = watch.observe(true, 100, false);
     expect(step.changed, "a first running observation establishes the baseline");
-    expect(!step.notify_absent, "a first running observation does not notify");
+    expect(!step.exited, "a first running observation does not notify");
     expect(!step.identity_changed, "a first running observation is not an identity change");
     expect(step.state == HostState::Running, "a first running observation is running");
   }
@@ -46,7 +73,7 @@ int main() {
     (void)watch.observe(true, 100, false);
     const Observation step = watch.observe(false, 0, false);
     expect(step.changed, "running -> absent changes the state");
-    expect(step.notify_absent, "running -> absent notifies once");
+    expect(step.exited, "running -> absent is eligible for silent restart");
     expect(step.state == HostState::Absent, "running -> absent is absent");
   }
   {
@@ -55,7 +82,7 @@ int main() {
     (void)watch.observe(false, 0, false);
     const Observation step = watch.observe(false, 0, false);
     expect(!step.changed, "a repeated absent observation does not change the state");
-    expect(!step.notify_absent, "a repeated absent observation does not notify again");
+    expect(!step.exited, "a repeated absent observation does not notify again");
   }
   {
     Watch watch;
@@ -63,20 +90,20 @@ int main() {
     (void)watch.observe(false, 0, false);
     const Observation recovered = watch.observe(true, 200, false);
     expect(recovered.changed, "absent -> running changes the state");
-    expect(!recovered.notify_absent, "recovery is silent");
+    expect(!recovered.exited, "recovery is silent");
     expect(!recovered.identity_changed, "recovery is a transition, not an identity change");
     const Observation again = watch.observe(false, 0, false);
-    expect(again.notify_absent, "a later running -> absent transition notifies again");
+    expect(again.exited, "a later running -> absent transition is eligible again");
   }
   {
     Watch watch;
     (void)watch.observe(true, 100, false);
     const Observation step = watch.observe(false, 0, true); // manual restart in progress
     expect(step.changed, "a suppressed transition still changes the state");
-    expect(!step.notify_absent, "a suppressed transition does not notify");
+    expect(!step.exited, "a suppressed transition does not notify");
     expect(step.state == HostState::Absent, "a suppressed transition is absent");
     const Observation after = watch.observe(false, 0, false);
-    expect(!after.notify_absent, "the suppressed balloon is dropped, not deferred");
+    expect(!after.exited, "the suppressed balloon is dropped, not deferred");
   }
   {
     Watch watch;
@@ -84,13 +111,13 @@ int main() {
     (void)watch.observe(false, 0, true);
     (void)watch.observe(true, 300, false);
     const Observation step = watch.observe(false, 0, false);
-    expect(step.notify_absent, "suppression does not disable later transitions");
+    expect(step.exited, "suppression does not disable later transitions");
   }
   {
     // A tray started during a restart has no baseline to lose, so it stays quiet.
     Watch watch;
     const Observation step = watch.observe(false, 0, true);
-    expect(!step.notify_absent, "a suppressed first observation does not notify");
+    expect(!step.exited, "a suppressed first observation does not notify");
     expect(watch.state() == HostState::Absent, "a suppressed first observation is absent");
   }
   {
@@ -110,7 +137,7 @@ int main() {
     const Observation replaced = watch.observe(true, 200, false);
     expect(!replaced.changed, "a new Host pid is not a state change");
     expect(replaced.identity_changed, "a new Host pid refreshes the identity");
-    expect(!replaced.notify_absent, "a new Host pid does not fabricate an absence");
+    expect(!replaced.exited, "a new Host pid does not fabricate an absence");
     const Observation same = watch.observe(true, 200, false);
     expect(!same.identity_changed, "the same pid is not an identity change");
   }
@@ -130,10 +157,10 @@ int main() {
     watch.reset();
     const Observation afterCancel = watch.observe(false, 0, false);
     expect(afterCancel.changed, "a re-baseline after cancellation establishes the state");
-    expect(!afterCancel.notify_absent, "a cancelled session end does not replay an exit");
+    expect(!afterCancel.exited, "a cancelled session end does not replay an exit");
     (void)watch.observe(true, 300, false);
     const Observation real = watch.observe(false, 0, false);
-    expect(real.notify_absent, "a real exit after cancellation notifies");
+    expect(real.exited, "a real exit after cancellation is eligible");
   }
 
   if (failures != 0) {

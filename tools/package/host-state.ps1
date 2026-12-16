@@ -14,6 +14,10 @@ $script:FusionOrderlyStopMs = 20000
 
 if (-not ('FusionNative' -as [type])) {
   Add-Type -Namespace '' -Name 'FusionNative' -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("dbghelp.dll", SetLastError = true)]
+public static extern bool MiniDumpWriteDump(System.IntPtr process, uint pid,
+    Microsoft.Win32.SafeHandles.SafeFileHandle file, uint type, System.IntPtr exception,
+    System.IntPtr stream, System.IntPtr callback);
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
 public static extern System.IntPtr OpenEventW(uint access, bool inherit, string name);
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
