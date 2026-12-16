@@ -30,7 +30,7 @@ foreach(case stall crash killed_letter killed_enter killed_tab killed_sync_enter
              moved_termination)
   add_test(NAME r69_${case} COMMAND r69_document ${case})
 endforeach()
-foreach(case guard stale off exited retention rotation)
+foreach(case guard stale off exited retention rotation exit_during_capture replacement_during_capture)
   add_test(NAME r69_dump_${case}
     COMMAND "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
       -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/r69_recovery.ps1" ${case})

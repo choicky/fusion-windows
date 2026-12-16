@@ -132,8 +132,21 @@ try {
       throw 'The observed Host changed before recovery.'
     }
     $ObservedPid = $mine[0].Id
-    $pinned = @(Open-FusionRecoveryProcess $mine[0] $expectedExe)
-    $dump = Save-FusionRecoveryDump $pinned[0] $Reason
+    $process = $null
+    try {
+      $process = Open-FusionRecoveryProcess $mine[0] $expectedExe
+    } catch {
+      # An exit during pinning also needs startup. Never treat an access
+      # error on a surviving process as proof that it has exited.
+      if (@(Get-SessionHosts).Count -ne 0) { throw }
+    }
+    if ($process) {
+      $pinned = @($process)
+      $dump = Save-FusionRecoveryDump $process $Reason
+    }
+    if (!(Test-FusionRecoveryNeedsStop $process { Get-SessionHosts })) {
+      $mine = @()
+    }
   }
   if ($mine.Count -eq 0) {
     Write-Step 'no Host is running for this user in this session: starting it'
@@ -141,7 +154,6 @@ try {
     Write-Step "stopping this user's Host: $(($mine | ForEach-Object { $_.Id }) -join ',')"
     # Only the verified pids are waited for, so another session's Host cannot extend
     # the wait.
-    if ($Automatic -and $pinned[0].HasExited) { throw 'Host exited during dump.' }
     $stop = Stop-FusionHostOrderly -TimeoutMs $TimeoutMs -Pids @($mine | ForEach-Object { $_.Id })
     Write-Host ("  orderly stop: signalled={0} exited={1} after {2} ms" -f $stop.Signalled, $stop.Exited, $stop.WaitedMs)
     if ($stop.Error) { Write-Host "  $($stop.Error)" -ForegroundColor Yellow }

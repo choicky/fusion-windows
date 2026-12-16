@@ -5,6 +5,30 @@ $env:LOCALAPPDATA = $root
 $dir = Join-Path $root 'fusion-host'
 $null = [IO.Directory]::CreateDirectory($dir)
 . "$PSScriptRoot\..\tools\package\host-recovery.ps1"
+if ($Case -eq 'exit_during_capture') {
+  $pin = [pscustomobject]@{ HasExited = $false }
+  if (!(Test-FusionRecoveryNeedsStop $pin { throw 'unexpected inventory' })) {
+    throw 'Live Host bypassed the orderly stop'
+  }
+  $pin.HasExited = $true
+  $script:reads = 0
+  if (Test-FusionRecoveryNeedsStop $pin { $script:reads++ }) { throw 'Stopped an exited Host' }
+  if ($script:reads -ne 1) { throw 'Start-only recovery needs a fresh inventory' }
+  return
+}
+if ($Case -eq 'replacement_during_capture') {
+  $pin = [pscustomobject]@{ HasExited = $true }
+  foreach ($owner in 'verified','') {
+    try {
+      $null = Test-FusionRecoveryNeedsStop $pin { [pscustomobject]@{ Id = 42; User = $owner } }
+    } catch {
+      if ($_.Exception.Message -eq 'Host identity changed before recovery startup.') { continue }
+      throw
+    }
+    throw 'Allowed recovery over a replacement Host'
+  }
+  return
+}
 if ($Case -eq 'guard') {
   . "$PSScriptRoot\..\tools\package\package-guard.ps1"
   [IO.File]::WriteAllText("$dir\FusionFaultHost.exe", 'fixture')

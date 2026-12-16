@@ -31,6 +31,17 @@ function Open-FusionRecoveryProcess($Verified, [string]$ExpectedExe) {
   } catch { $process.Dispose(); throw }
 }
 
+# A live pinned process still needs the normal stop. After exit (including
+# a race while opening the handle), allow start-only recovery exclusively
+# on a fresh, empty session inventory. Even an unknown owner blocks it.
+function Test-FusionRecoveryNeedsStop($PinnedProcess, [scriptblock]$ReadSessionHosts) {
+  if ($PinnedProcess -and !$PinnedProcess.HasExited) { return $true }
+  if (@(& $ReadSessionHosts).Count -ne 0) {
+    throw 'Host identity changed before recovery startup.'
+  }
+  return $false
+}
+
 function Save-FusionRecoveryDump([Diagnostics.Process]$Process, [string]$Reason) {
   if ($Reason -ne 'Unhealthy') { return 'none' }
   try {
