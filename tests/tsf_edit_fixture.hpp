@@ -39,6 +39,16 @@ public:
   STDMETHODIMP SetText(TfEditCookie, DWORD, const WCHAR *text, LONG length) override {
     if (std::exchange(store_.refuse_write, false) || store_.refuse_all_writes)
       return E_FAIL;
+    // Selection endpoints track a deletion in the document. Leaving them
+    // at the old offsets makes the next edit address unrelated text.
+    if (length == 0 && end > start) {
+      auto adjust = [&](std::size_t &offset) {
+        if (offset > start)
+          offset -= std::min<std::size_t>(offset, end) - start;
+      };
+      adjust(store_.selection_start);
+      adjust(store_.caret);
+    }
     store_.text.replace(start, end - start, text, static_cast<std::size_t>(length));
     end = start + static_cast<std::size_t>(length);
     ++store_.writes;
@@ -245,7 +255,12 @@ struct EditFixture {
   TextService service;
   ContextEntry *entry;
 
+#ifdef FUSION_R69_FIXTURE
+  explicit EditFixture(std::unique_ptr<Backend> backend) {
+    service.fixture_backend(std::move(backend));
+#else
   EditFixture() {
+#endif
     BOOL eaten = FALSE;
     require(SUCCEEDED(service.OnTestKeyDown(&context, 'A', 0, &eaten)), "context test key");
     entry = service.find_entry(&context);
