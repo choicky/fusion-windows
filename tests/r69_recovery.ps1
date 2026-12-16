@@ -24,9 +24,16 @@ if ($Case -eq 'rotation') {
 }
 . "$PSScriptRoot\..\tools\package\host-state.ps1"
 # Use only our own private sleeping process. No installed task or stop signal.
-$child = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 60'
+$child = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile -NonInteractive -Command [IO.File]::WriteAllText((Join-Path $env:LOCALAPPDATA ''ready''), ''ready''); Start-Sleep -Seconds 60'
 $target = $null
 try {
+  # Dumping while the loader is still changing its module list can fail
+  # with ERROR_BAD_LENGTH. Wait for the fixture to reach its idle phase.
+  $deadline = [DateTime]::UtcNow.AddSeconds(15)
+  while (![IO.File]::Exists("$root\ready")) {
+    if ($child.HasExited -or [DateTime]::UtcNow -gt $deadline) { throw 'Fixture did not start' }
+    Start-Sleep -Milliseconds 50
+  }
   $target = Open-FusionRecoveryProcess $child $child.Path
   $idNumber = $child.Id
   $created = $child.StartTime.ToFileTimeUtc()
