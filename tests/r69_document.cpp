@@ -1,0 +1,192 @@
+#include "tsf_edit_fixture.hpp"
+#include "ipc/ipc_backend.hpp"
+#include "tray/recovery.hpp"
+
+#include <filesystem>
+#include <fstream>
+
+namespace fusion::test {
+namespace {
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+struct PrivateHost {
+  std::wstring scope = L"r69-" + std::to_wstring(GetCurrentProcessId());
+  std::wstring pipe = L"\\\\.\\pipe\\FusionHost-" + scope;
+  fs::path scratch = fs::temp_directory_path() / (scope + L"-" + std::to_wstring(GetTickCount64()));
+  HANDLE process = nullptr;
+  DWORD pid = 0;
+
+  PrivateHost() {
+    require(fs::create_directory(scratch), "private directory");
+    require(SetEnvironmentVariableW(L"LOCALAPPDATA", scratch.c_str()) &&
+            SetEnvironmentVariableW(L"FUSION_FCITX_SKIP_USER_PATH", L"1") &&
+            SetEnvironmentVariableW(L"FUSION_TSF_DIAGNOSTICS", L"0") &&
+            SetEnvironmentVariableW(L"FUSION_HOST_DIAGNOSTICS", L"1"), "private environment");
+  }
+  ~PrivateHost() { kill(); }
+  void kill() {
+    if (process) {
+      TerminateProcess(process, 1);
+      WaitForSingleObject(process, 10000);
+      CloseHandle(process);
+      process = nullptr;
+    }
+  }
+  void start(ipc::IpcBackend &client, bool stall = false) {
+    wchar_t path[MAX_PATH]{};
+    const auto n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    require(n && n < MAX_PATH && !process, "private Host path");
+    auto exe = fs::path(path).parent_path() / (stall ? L"FusionFaultHost.exe" : L"FusionHost.exe");
+    auto command = L"\"" + exe.wstring() + L"\" --pipe-name " + pipe + L" --stop-event-scope " + scope;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION child{};
+    require(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                           nullptr, nullptr, &si, &child) != 0, "start private Host");
+    CloseHandle(child.hThread);
+    process = child.hProcess;
+    pid = child.dwProcessId;
+    for (int i = 0; i < 100; ++i) {
+      if (client.ensure_link(100ms))
+        return;
+      Sleep(50);
+    }
+    throw std::runtime_error("connect to private Host");
+  }
+
+  void restart(ipc::IpcBackend &client, bool stalled) {
+    using namespace tray;
+    if (!stalled)
+      kill();
+    for (int i = 0; stalled && i < 100 && !unhealthy(scope, pid); ++i)
+      Sleep(50);
+    Recovery policy;
+    auto action = policy.poll(0, pid, process != nullptr, unhealthy(scope, pid), false, false);
+    require(action == (stalled ? Action::Unhealthy : Action::Exited), "restart trigger");
+    if (stalled) {
+      std::ifstream log(scratch / "fusion-host" / ("fusion-host-" + std::to_string(pid) + ".log"));
+      std::string line;
+      int fences = 0;
+      while (std::getline(log, line))
+        if (line.find("BACKEND_FENCED kind=key waited_ms=") != std::string::npos &&
+            line.find("cause=timeout") != std::string::npos)
+          ++fences;
+      require(fences == 1 && unhealthy(scope, pid), "one fence and a latched event");
+    }
+    // No installed task, marker or stop event. The stub authorizes the
+    // harness to replace only the process owned by this test.
+    std::ofstream(scratch / "restart-host.ps1")
+        << "param([switch]$Automatic, $Reason, $ObservedPid)\n"
+        << "if ($Automatic -and $Reason -eq '" << (stalled ? "Unhealthy" : "Exited")
+        << "' -and $ObservedPid -eq " << pid << ") {exit 37}; exit 1\n";
+    RestartProcess child;
+    require(child.launch(scratch.wstring(), action, pid), "launch stub");
+    for (int i = 0; i < 200 && child.busy(); ++i)
+      Sleep(50);
+    require(!child.busy() && child.status() == 37, "stub command line and exit status");
+    kill();
+    (void)client.reset({31, 1, 1});
+    start(client);
+  }
+};
+
+void run(std::string_view test) {
+  PrivateHost host;
+  auto backend = std::make_unique<ipc::IpcBackend>(host.pipe);
+  auto &client = *backend;
+  const bool stall = test == "stall";
+  host.start(client, stall);
+  const auto old = client.incarnation();
+  EditFixture f(std::move(backend));
+  auto press = [&](unsigned vk) {
+    return f.service.fixture_key(*f.entry, translate_key(vk, false, false, false,
+                                                      vk == 'N' ? U'n' : 0));
+  };
+  auto &c = f.context;
+  auto drain = [&] {
+    for (int i = 0; i < 12; ++i)
+      if (!c.grant_one())
+        return;
+    throw std::runtime_error("document pump failed to settle");
+  };
+  if (stall || test == "crash") {
+    if (stall) {
+      const Binding binding{31, 1, 1};
+      require(client.bind(binding), "fault binding");
+      const auto batch = client.send({binding, 1});
+      require(batch.disposition == BackendBatch::Disposition::Reject &&
+              !batch.transport_generated, "post-write timeout rejects");
+    }
+    host.restart(client, stall);
+    require(client.incarnation() != old && press('N'), "new incarnation accepts next key");
+    drain();
+    require(f.entry->composition && c.store.text == L"prefixn", "next key composes");
+    return;
+  }
+
+  f.start_old_preedit();
+  c.store.text += L"|suffix";
+  require(c.composed.start == 6 && c.composed.end == 9, "middle of document");
+  host.kill();
+  const bool moved = test.starts_with("moved");
+  const bool sync = test.find("_sync_") != test.npos;
+  const bool cancel = test.ends_with("termination");
+  const bool letter = cancel || test.ends_with("letter");
+  if (!test.starts_with("transport")) {
+    (void)client.reset({31, 1, 1});
+    if (moved) {
+      host.start(client);
+      require(client.incarnation() != old, "moved incarnation");
+    }
+  }
+  c.refuse_sync = !sync;
+  const bool eaten = press(letter ? 'N' : test.ends_with("enter") ? VK_RETURN : VK_TAB);
+  require(eaten == (!sync || (letter && moved)), "pfEaten");
+  if (!sync) {
+    require(c.store.text == L"prefixold|suffix" && f.entry->cleanup.pending(), "stale barrier");
+    if (moved)
+      require(f.entry->semantic.pending().size() == (letter ? 1u : 0u),
+              "only the fail-open character can be queued");
+    if (!letter)
+      require(f.entry->recovery.counts().eaten_waiting == 1, "CANCELLED_RECOVERY waiting");
+  }
+  if (cancel) {
+    require(SUCCEEDED(f.service.OnCompositionTerminated(1, &c.composition)), "termination");
+    const auto &records = f.entry->semantic.core().records();
+    require(std::any_of(records.begin(), records.end(), [](const Record &record) {
+      return record.terminal == Terminal::Cancelled;
+    }), "cancelled terminal");
+  }
+  if (!sync && !cancel) {
+    require(c.grant_one() && !f.entry->composition && c.store.text == L"prefix|suffix" &&
+                c.store.selection_start == 6 && c.store.caret == 6 && !c.insertions,
+            "cleanup before insertion at former preedit position");
+  }
+  drain();
+  require(c.insertions == ((!sync && !cancel && letter) ? 1u : 0u), "selection write count");
+  require(c.store.text == (cancel ? L"prefixold|suffix" : letter ? L"prefixn|suffix" : L"prefix|suffix"),
+          "stale removal and exactly one delivery");
+  require(bool(f.entry->composition) == (moved && sync && letter), "composition ownership");
+  if (moved && !sync && !cancel) {
+    c.refuse_sync = false;
+    require(press('N'), "resume dispatch");
+    drain();
+    require(f.entry->composition && c.store.text == (letter ? L"prefixnn|suffix" : L"prefixn|suffix"),
+            "fresh composition only on next key");
+  }
+}
+} // namespace
+} // namespace fusion::test
+
+int main(int argc, char **argv) {
+  if (argc != 2)
+    return 2;
+  try {
+    fusion::test::run(argv[1]);
+    return 0;
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "%s: %s\n", argv[1], error.what());
+    return 1;
+  }
+}

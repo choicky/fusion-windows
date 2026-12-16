@@ -88,7 +88,8 @@ private:
 
   // Definitely-not-written transport failure: no byte of the request reached the
   // Host, so the physical stimulus stays caller-owned and is reported as a
-  // genuine Forward. Identity fields are preserved so the caller's accounting
+  // transport-generated Forward. The local mark permits stale cleanup.
+  // Identity fields are preserved so the caller's accounting
   // matches the stimulus it sent. Used by both definitely-not-written branches
   // (not connected, and a write that provably accepted no byte) so they cannot
   // diverge; an uncertain write must NOT use this path.

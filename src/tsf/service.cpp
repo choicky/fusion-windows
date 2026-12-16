@@ -1208,7 +1208,22 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
   const bool was_waiting = entry.recovery.note_dispatch(entry.semantic, entry.cleanup.pending());
   SemanticDecision decision;
   if (policy_allows) {
-    decision = entry.semantic.begin_key(action, true);
+    bool routed = false;
+    decision = entry.semantic.begin_key(action, true, [&] {
+      if (!entry.composition)
+        return true;
+      // Run the existing fail-open barrier once. Only a synchronous pass
+      // that removed the old projection can be upgraded to a new dispatch.
+      *pfEaten = finish_forwarded_key(entry, action, policy_allows,
+                                      KeyRecovery::engine_gave_no_decision(SemanticDecision{}));
+      routed = *pfEaten || entry.composition != nullptr;
+      return !routed;
+    });
+    if (routed) {
+      sync_candidate_view(entry);
+      entry.semantic.retire_terminals();
+      return;
+    }
   } else {
     entry.semantic.observe_key_down(action);
     decision.route = SemanticDecision::Route::FailOpen;

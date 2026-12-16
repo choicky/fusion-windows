@@ -18,7 +18,9 @@
 //     top-level window receives WM_QUERYENDSESSION / WM_ENDSESSION, so logoff and
 //     shutdown still run the ordered shutdown (R26);
 //   * a named stop event (per user SID x session, user-only DACL) that an elevated
-//     install/upgrade/uninstall signals instead of terminating the Host.
+//     install/upgrade/uninstall or the restart tool signals. The separate
+//     per-process unhealthy event reports a backend fence to observers.
+//     Its creation is best effort and it cannot request a stop.
 // Both only *request* the stop: main() stays the single thread that performs the
 // ordered shutdown (stop -> shutdown_backend -> Fcitx's own save on exit), exactly
 // as the console path does. `--console` keeps the console mode with its control
@@ -247,7 +249,14 @@ int run_host(const std::vector<std::wstring> &arguments) {
   auto pipe_name = parse_pipe_name(arguments);
   std::fprintf(stderr, "[FusionHost] starting with pipe: %ls\n", pipe_name.c_str());
   std::fprintf(stderr, "[FusionHost] mode: %s\n", console_mode ? "console" : "windowless");
-  fusion::host::diag::event("start", ("pipe=" + fusion::host::diag::utf8(pipe_name) +
+  FILETIME created{}, exited{}, kernel{}, user{};
+  ULARGE_INTEGER creation{};
+  if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+    creation.LowPart = created.dwLowDateTime;
+    creation.HighPart = created.dwHighDateTime;
+  }
+  fusion::host::diag::event("start", ("created=" + std::to_string(creation.QuadPart) +
+                                      " pipe=" + fusion::host::diag::utf8(pipe_name) +
                                       " mode=" + (console_mode ? "console" : "windowless"))
                                          .c_str());
 
@@ -284,6 +293,9 @@ int run_host(const std::vector<std::wstring> &arguments) {
     fusion::host::diag::event("stop_event", "ok=0 action=exit");
     return 1;
   }
+  fusion::ipc::HostStopEvent unhealthy;
+  if (!unhealthy.create_unhealthy(stop_scope))
+    fusion::host::diag::event("unhealthy_event", "ok=0");
   std::fprintf(stderr, "[FusionHost] stop event: %ls\n", stop_event.name().c_str());
   fusion::host::diag::event("stop_event",
                             ("ok=1 name=" + fusion::host::diag::utf8(stop_event.name())).c_str());
@@ -394,6 +406,7 @@ int run_host(const std::vector<std::wstring> &arguments) {
   // ordered shutdown, and the exit signal is set only after the server is gone.
   {
     fusion::ipc::HostServer server(std::move(backend), pipe_name, 0);
+    server.set_unhealthy_event(unhealthy.handle());
     if (!server.start()) {
       std::fprintf(stderr, "[FusionHost] failed to initialize server\n");
       fusion::host::diag::event("server_start", "ok=0 action=exit");

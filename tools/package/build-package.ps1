@@ -9,7 +9,8 @@
 #   data\       fcitx5\ (addon/input-method definitions, pinyin data) + libime\
 #   lib\libime\ zh_CN.lm
 #   tools\      register.ps1 / unregister.ps1 / check-state.ps1 (reused as-is)
-#   install.ps1, uninstall.ps1
+#   install.ps1, uninstall.ps1, restart-host.ps1 and its host-state.ps1 and
+#   host-recovery.ps1 helpers, host-diagnostics.ps1
 #   package.json  manifest: version, source commit, runtime identity and the
 #                 SHA-256 of every file
 #
@@ -196,7 +197,7 @@ try {
   foreach ($script in @('register.ps1', 'unregister.ps1', 'check-state.ps1')) {
     Copy-Item -LiteralPath (Join-Path $RepoRoot "tools\tsf\$script") -Destination (Join-Path $stage 'tools') -Force
   }
-  foreach ($script in @('install.ps1', 'uninstall.ps1', 'uninstall-cleanup.ps1', 'host-state.ps1', 'restart-host.ps1',
+  foreach ($script in @('install.ps1', 'uninstall.ps1', 'uninstall-cleanup.ps1', 'host-state.ps1', 'host-recovery.ps1', 'restart-host.ps1',
       'host-diagnostics.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination $stage -Force
   }

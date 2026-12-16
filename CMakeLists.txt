@@ -192,11 +192,15 @@ if(BUILD_TESTING)
         -BuildDir "${CMAKE_BINARY_DIR}" -SourceRoot "${CMAKE_CURRENT_SOURCE_DIR}")
 
     # U7: the tray's transition rules (no window, no desktop session needed).
+    include(cmake/R69Tests.cmake)
     add_executable(tray_state tests/tray_state.cpp)
     target_include_directories(tray_state PRIVATE src)
     target_compile_features(tray_state PRIVATE cxx_std_20)
     target_compile_options(tray_state PRIVATE /W4 /WX /utf-8)
     add_test(NAME tray_state COMMAND tray_state)
+    foreach(case cap_exit cap_unhealthy manual running marker session_end install startup busy)
+      add_test(NAME r69_tray_${case} COMMAND tray_state ${case})
+    endforeach()
 
     # Stage 5 closure: preedit contract / aux producers / hide signal against the
     # real pinned pinyin engine (in-process FusionFcitxHost, no TSF).

@@ -34,15 +34,15 @@ public:
 
   // The only pass that may clear a live composition: the engine gave no decision for
   // this key. That is a FailOpen on the real frontend (the Host was unreachable, a
-  // reconnect or rebind failed, the hard policy refused it, or it was never dispatched)
-  // and a genuine PASS on the Mock fixture, and it is exactly `!decision.forward`. A
+  // reconnect or rebind failed, the hard policy refused it, or it was never dispatched),
+  // a transport-generated Forward (no write), or a genuine Mock PASS. A
   // key the engine received and then forwarded keeps both this composition and the
   // engine's own buffer: Fcitx decides what a lone Shift press means and settles it on
   // release (`Hotkey/AltTriggerKeys`), and `SwitchInputMethodBehavior` decides what that
   // commit is. Clearing on a forwarded key is what erased the composing `a` from
   // `Shift_R+a` when another Shift was pressed (R56).
   static bool engine_gave_no_decision(const SemanticDecision &decision) {
-    return !decision.forward;
+    return !decision.forward || decision.transport_generated;
   }
 
   // Notes a dispatch against an entry with work already pending. Returns whether it

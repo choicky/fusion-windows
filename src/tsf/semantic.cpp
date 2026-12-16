@@ -88,11 +88,12 @@ SemanticController::SemanticController(std::uint64_t context_id, std::size_t cap
     : recovery_reserve_(recovery_reserve), id_(context_id), lifetime_(1),
       core_(Binding{context_id, 1, 1}, capacity), host_(core_), backend_(&backend) {}
 
-SemanticDecision SemanticController::begin_key(const KeyAction &action, bool policy_allows) {
+SemanticDecision SemanticController::begin_key(const KeyAction &action, bool policy_allows,
+                                               const std::function<bool()> &clear_stale) {
   if (action.release)
     return release_key(action); // a release is never a key-down
   if (real_backend_)
-    return begin_real_key(action, policy_allows);
+    return begin_real_key(action, policy_allows, clear_stale);
   SemanticDecision decision;
   // Raw-buffer projection first; the Mock Backend consumes the symbolic input.
   // Buffer edits are reverted if ownership admission fails, so a fail-open key
@@ -231,6 +232,7 @@ bool SemanticController::semantic_ready() const {
 }
 
 void SemanticController::fence_previous_incarnation() {
+  stale_projection_ = true;
   // Host-provided semantic projection from the previous incarnation must never
   // become current STATE for the new one (D072 §23 "zero stale resurrection").
   buffer_.clear();
@@ -309,7 +311,8 @@ bool SemanticController::routes_key(const KeyAction &action) const {
          (action.type != KeyAction::Type::Pass && !buffer_.empty());
 }
 
-SemanticDecision SemanticController::begin_real_key(const KeyAction &action, bool policy_allows) {
+SemanticDecision SemanticController::begin_real_key(const KeyAction &action, bool policy_allows,
+                                               const std::function<bool()> &clear_stale) {
   SemanticDecision decision;
   observe_key_down(action);
   if (!policy_allows) {
@@ -318,10 +321,13 @@ SemanticDecision SemanticController::begin_real_key(const KeyAction &action, boo
   }
   // Reconnect + incarnation fencing + rebind happen before any ownership
   // admission, so a failed reconnect can only fail open.
-  if (!ensure_semantic_ready()) {
+  // Remember the fence across a failed rebind and non-key observations.
+  // Only the TSF shell knows whether a document projection still exists.
+  if (!ensure_semantic_ready() || (stale_projection_ && clear_stale && !clear_stale())) {
     decision.route = SemanticDecision::Route::FailOpen;
     return decision;
   }
+  stale_projection_ = false;
   if (backend_reset_pending_)
     flush_backend_reset(ResetSource::Key);
   if (!backend_ready_ || !real_backend_->healthy()) {
@@ -644,6 +650,7 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   const std::optional<bool> context_was_active_before =
       cached_mode_is_current() ? cached_mode_.active : std::nullopt;
   decision.forward = engine_declined;
+  decision.transport_generated = batch.transport_generated;
   decision.eaten = !decision.forward;
   std::optional<CandidatePage> captured;
   for (const auto &operation : batch.operations) {

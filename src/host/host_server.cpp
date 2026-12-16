@@ -1,6 +1,7 @@
 #include "host/host_server.hpp"
 
 #include "host/host_diag.hpp"
+#include "fusion/host_health.hpp"
 #include "fusion/settings_protocol.hpp"
 
 #ifndef NOMINMAX
@@ -119,6 +120,15 @@ bool HostStopEvent::create(const std::wstring &scope) {
     return false; // no principal: fail closed, there is nothing to name the event after
   }
   const std::wstring name = L"Local\\FusionHost-stop-" + suffix;
+  return create_event(name);
+}
+
+bool HostStopEvent::create_unhealthy(const std::wstring &scope) {
+  release();
+  return !scope.empty() && create_event(unhealthy_event_name(scope, GetCurrentProcessId()));
+}
+
+bool HostStopEvent::create_event(const std::wstring &name) {
   // The pipe's own user-only DACL, so another principal can neither create nor
   // signal it. Fail closed if the descriptor cannot be built.
   SECURITY_ATTRIBUTES attributes = make_pipe_security();
@@ -206,6 +216,21 @@ bool SessionEndHandler::close_keeps_window() {
     request_stop_("window_close");
   }
   return true;
+}
+
+void HostServer::Health::observe(const Backend &backend) {
+  if (reported || backend.healthy())
+    return;
+  const auto record = backend.fence_record();
+  if (!record)
+    return;
+  reported = true;
+  char fields[128];
+  std::snprintf(fields, sizeof(fields), "kind=%s waited_ms=%lld cause=%s",
+                record->kind, static_cast<long long>(record->waited_ms), record->cause);
+  fusion::host::diag::event("BACKEND_FENCED", fields);
+  if (event)
+    SetEvent(event);
 }
 
 HostServer::HostServer(std::unique_ptr<Backend> backend, std::wstring pipe_name,
@@ -350,7 +375,7 @@ void HostServer::accept_loop() {
     fusion::host::diag::event("client_connected",
                               ("connection=" + std::to_string(connection_id)).c_str());
     auto connection = std::make_unique<Connection>(std::move(pipe), *backend_, backend_mutex_,
-                                                   next_host_context_, incarnation_, connection_id);
+                                                   next_host_context_, incarnation_, connection_id, health_);
     Connection *raw = connection.get();
     // A finished connection is reaped on the next accepted connection, so the
     // retained entries stay bounded by the live connections plus one completed
@@ -1051,6 +1076,7 @@ void HostServer::Connection::handle_bind(const std::vector<std::uint8_t> &payloa
     // a context is never live without the process that owns it. 0 when the pipe would not say.
     backend.note_context_owner(host_binding.context, client_binding->context, pipe->client_pid());
     result = backend.bind(host_binding);
+    health.observe(backend);
   }
   send_bool_response(MessageType::BindResponse, result);
   log_engine_state_changes();
@@ -1074,6 +1100,7 @@ void HostServer::Connection::handle_reset(const std::vector<std::uint8_t> &paylo
   {
     std::lock_guard lock(backend_mutex);
     result = backend.reset(host_binding);
+    health.observe(backend);
   }
   send_bool_response(MessageType::ResetResponse, result);
 }
@@ -1091,6 +1118,7 @@ void HostServer::Connection::handle_unbind(const std::vector<std::uint8_t> &payl
     {
       std::lock_guard lock(backend_mutex);
       backend.unbind(host_binding);
+      health.observe(backend);
     }
     context_map.erase(it);
   }
@@ -1123,6 +1151,7 @@ void HostServer::Connection::handle_send(const std::vector<std::uint8_t> &payloa
   {
     std::lock_guard lock(backend_mutex);
     batch = backend.send(host_stimulus);
+    health.observe(backend);
   }
 
   // Return the client's full original binding in the response.
@@ -1159,6 +1188,7 @@ void HostServer::Connection::unbind_all() {
   std::lock_guard lock(backend_mutex);
   for (auto &[client_ctx, host_binding] : context_map) {
     backend.unbind(host_binding);
+    health.observe(backend);
   }
   context_map.clear();
 }

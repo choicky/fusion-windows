@@ -819,9 +819,13 @@ public:
   }
   ~FcitxBackend() override { shutdown(); }
   bool healthy() const override { return healthy_.load(); }
+  std::optional<BackendFence> fence_record() const override {
+    std::lock_guard lock(fence_mutex_);
+    return fence_;
+  }
   std::uint64_t session_id() const override { return session_; }
   bool bind(Binding binding) override {
-    return invoke([this, binding] {
+    return invoke("bind", [this, binding] {
       const bool live = contexts_.contains(binding.context);
       if (live || contexts_.size() >= context_bound) {
         // R51: the owner note is recorded before this call, because a context must never be
@@ -868,7 +872,7 @@ public:
     });
   }
   bool reset(Binding binding) override {
-    return invoke([this, binding] {
+    return invoke("reset", [this, binding] {
       auto *context = find(binding);
       if (!context)
         return false;
@@ -880,7 +884,7 @@ public:
     });
   }
   void unbind(Binding binding) override {
-    (void)invoke([this, binding] {
+    (void)invoke("unbind", [this, binding] {
       auto *context = find(binding);
       if (!context)
         return false;
@@ -892,7 +896,7 @@ public:
   }
   void note_context_owner(std::uint64_t context, std::uint64_t client_context,
                           std::uint32_t client_pid) override {
-    (void)invoke([this, context, client_context, client_pid] {
+    (void)invoke("bind", [this, context, client_context, client_pid] {
       owners_[context] = ContextOwner{client_context, client_pid};
       return true;
     });
@@ -908,7 +912,12 @@ public:
   BackendBatch send(const BackendStimulus &stimulus) override {
     BackendBatch result{session_, stimulus.binding, stimulus.stimulus_id};
     auto output = std::make_shared<BackendBatch>(result);
-    if (!invoke([this, stimulus, output] {
+    if (!invoke(is_candidate_action(stimulus.type) ? "candidate" : "key",
+                [this, stimulus, output] {
+#ifdef FUSION_R69_STALL
+          // Only the private fault target stalls inside the real dispatch wait.
+          std::this_thread::sleep_for(std::chrono::minutes(1));
+#endif
           auto *context = find(stimulus.binding);
           if (!context || context->invalid || stimulus.stimulus_id <= context->last_stimulus)
             return false;
@@ -2607,7 +2616,13 @@ private:
     return found != contexts_.end() && found->second->binding == binding ? found->second.get()
                                                                          : nullptr;
   }
-  template <class Function> bool invoke(Function function) {
+  void fence(const char *kind, const char *cause, std::int64_t waited_ms) {
+    std::lock_guard lock(fence_mutex_);
+    if (healthy_.exchange(false) && !stopping_)
+      fence_ = BackendFence{kind, waited_ms, cause};
+  }
+
+  template <class Function> bool invoke(const char *kind, Function function) {
     // At most one admitted request, including timed-out work. Contending callers
     // reject immediately: no unbounded application queue or second causal ledger.
     std::unique_lock admission(admission_, std::try_to_lock);
@@ -2621,14 +2636,19 @@ private:
         return false;
       instance_->eventDispatcher().schedule([task] { (*task)(); });
     }
+    const auto start = std::chrono::steady_clock::now();
+    const auto elapsed = [start] {
+      return std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now() - start).count();
+    };
     if (result.wait_for(request_wait) != std::future_status::ready) {
-      healthy_ = false; // timeout is a permanent fence for this PoC backend session
+      fence(kind, "timeout", elapsed());
       return false;
     }
     try {
       return result.get();
     } catch (...) {
-      healthy_ = false;
+      fence(kind, "exception", elapsed());
       return false;
     }
   }
@@ -2750,7 +2770,7 @@ private:
           instance.exit(1);
       });
       instance.exec();
-      healthy_ = false;
+      fence("loop_exit", "loop_exit", 0);
       for (auto &[id, context] : contexts_) {
         (void)id;
         context->lifecycle = true;
@@ -2771,7 +2791,7 @@ private:
         }
       }
     } catch (...) {
-      healthy_ = false;
+      fence("loop_exit", "loop_exit", 0);
       std::lock_guard dispatch(dispatch_);
       instance_ = nullptr;
       for (auto &[id, context] : contexts_) {
@@ -2807,6 +2827,8 @@ private:
   }
   std::uint64_t session_;
   const FcitxBackendOptions options_;
+  mutable std::mutex fence_mutex_;
+  std::optional<BackendFence> fence_;
   std::atomic<bool> healthy_{false};
   std::atomic<bool> stopping_{false};
   std::atomic<bool> settings_pending_{false};

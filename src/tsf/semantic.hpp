@@ -17,6 +17,7 @@
 // key cannot overtake unresolved work (finish_pass).
 
 #include "fusion/backend.hpp"
+#include <functional>
 #include "fusion/core.hpp"
 #include "fusion/host.hpp"
 #include "mock_backend.hpp"
@@ -55,6 +56,7 @@ struct SemanticDecision {
   std::optional<Key> key;
   std::vector<FrontendWork> frontend; // callback order, never folded
   bool forward = false;
+  bool transport_generated = false;
   // Candidate page projection carried by this dispatch, present whenever the
   // Backend batch contained a CandidateSnapshot. An empty page is the authoritative
   // hide signal, not "no change". Never a second copy of engine candidate state.
@@ -109,7 +111,8 @@ public:
 
   // Key-callback entry point: classification -> hard policy -> ownership
   // admission -> Mock Backend response -> routing. See SemanticDecision.
-  SemanticDecision begin_key(const KeyAction &action, bool policy_allows);
+  SemanticDecision begin_key(const KeyAction &action, bool policy_allows,
+                             const std::function<bool()> &clear_stale = {});
 
   // Key-up entry point for a modifier-only key whose down this shell relayed. It owns no
   // composition and materializes nothing: it asks the engine whether the press completed
@@ -288,7 +291,8 @@ private:
     void reset() { *this = ShiftPress{}; }
   };
   ShiftPress shift_forwarded_;
-  SemanticDecision begin_real_key(const KeyAction &action, bool policy_allows);
+  SemanticDecision begin_real_key(const KeyAction &action, bool policy_allows,
+                             const std::function<bool()> &clear_stale);
   // The composition-state work that makes a gated key engine work: raw input, a projected
   // page, queued frontend work, an unresolved pass barrier. The Mock Backend answers true
   // so the development fixture keeps its previous routing.
@@ -325,6 +329,7 @@ private:
   // The previous incarnation's Host-provided semantic projection is not current
   // STATE for the new one. Ownership/uncertainty accounting is NOT touched.
   void fence_previous_incarnation();
+  bool stale_projection_ = false;
   std::string buffer_;
   std::vector<PendingWork> pending_;
   // Currently displayed candidate page projection and the identity of the dispatch

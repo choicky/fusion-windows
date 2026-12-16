@@ -1,6 +1,9 @@
 # Stage 6 WP7: explicit opt-in / opt-out for the Host technical log (R30).
 #
-# The product default stays OFF. This helper turns the log on or off for *this user*
+# Opting in also allows a local full-memory dump before automatic recovery
+# of a fenced Host with matching startup evidence. Dumps can contain typed
+# text. Never upload them. The technical tray recovery.log is always enabled.
+# The Host log default stays OFF. This helper turns the log on or off for *this user*
 # only, through the same environment variable the Host reads at startup
 # (FUSION_HOST_DIAGNOSTICS = 1), restarts the Host, and then **verifies the effect on
 # the process that was actually launched**:
@@ -96,7 +99,7 @@ function Get-LaunchLog($host_) {
 function Restart-Host {
   $restart = Join-Path $PSScriptRoot 'restart-host.ps1'
   if (-not (Test-Path -LiteralPath $restart)) { throw "restart-host.ps1 is missing next to this script: $restart" }
-  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $restart -TimeoutMs 20000
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $restart
   if ($LASTEXITCODE -ne 0) { throw "the Host restart failed (exit $LASTEXITCODE)" }
 }
 

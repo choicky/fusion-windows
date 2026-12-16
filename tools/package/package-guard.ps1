@@ -91,6 +91,7 @@ function Test-FusionPackageBuildPaths {
   $files = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName)
   $hits = @()
   foreach ($file in $files) {
+    if ($file.Name -ieq 'FusionFaultHost.exe') { throw 'Test-only FusionFaultHost.exe in package' }
     $relative = $file.FullName.Substring($root.Length).TrimStart('\').Replace([char]92, [char]47)
     $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
     $asciiText = $latin1.GetString($bytes)
