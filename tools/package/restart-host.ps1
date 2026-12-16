@@ -20,7 +20,15 @@
 #
 # Not elevated: the stop event and the task belong to the installing user.
 #
-# Usage:
+# Tray invocation adds -Automatic -Reason Unhealthy|Exited -ObservedPid <pid>.
+# The observed PID identifies the previous Host for logging and guards against
+# stopping a replacement. Exited skips the stop. Unhealthy permits a local full
+# dump before the stop only with a matching diagnostic start record. A dump
+# can contain typed text. Never upload it. Dump failure does not block recovery.
+# Automatic attempts always log to %LOCALAPPDATA%\fusion-tray\recovery.log.
+# The default orderly wait is 20 seconds. A forced stop loses unsaved learning.
+#
+# Manual usage (no automatic dump):
 #   powershell -ExecutionPolicy Bypass -File restart-host.ps1 [-TimeoutMs <milliseconds>] [-Pause]
 
 param(
@@ -88,7 +96,7 @@ if (!$locked) {
   }
   exit 1
 }
-# U7: a manual restart is an intentional stop. The marker tells the tray not to
+# Every restart suppresses competing tray recovery. The marker tells the tray not to
 # report the Host's absence as a failure, and is removed when this run ends - also
 # when it is started from the Start Menu shortcut rather than the tray.
 $restartMarker = ''

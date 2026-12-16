@@ -236,7 +236,7 @@ powershell -ExecutionPolicy Bypass -File tools/tsf/unregister.ps1 <build>\Fusion
 ```
 
 Activate the service per application through the input-method switcher
-("Fusion Stage 2.5"). Diagnostics go to `%LOCALAPPDATA%\fusion-tsf\`
+("Fusion Stage 2.5"). With `FUSION_TSF_DIAGNOSTICS=1`, technical diagnostics go to `%LOCALAPPDATA%\fusion-tsf\`
 (or exactly `FUSION_TSF_LOG` when set, one file per process, bounded 2 MiB);
 they trace key arrival → classification → ownership → backend verdict →
 edit-session request/outer/inner results → mutation/readback → terminal
@@ -282,16 +282,16 @@ unbinds all contexts owned by that connection. All backend calls are serialized
 through a shared mutex.
 
 **Transport failure separation.** `IpcBackend::send()` distinguishes pre-write
-failure (transport never saw the request → `Forward` with no ops) from
+failure (no bytes written → a client-marked `Forward` with no ops) from
 post-write failure (request on the wire, response lost → `Reject` + mark
 unhealthy). `healthy()` is local state only — no IPC probe.
 
 **TSF DLL fail-open.** When `FUSION_WITH_FCITX5` is ON, the TSF DLL creates its
 `IpcBackend` during `Activate` and makes one bounded connection attempt
-(200 ms). If the Host is unreachable, the DLL activates without a link and all
-keys are genuine PASS (fail-open); the client object still exists, so a Host that
+(200 ms). If the Host is unreachable, the DLL activates without a link and
+keys follow the fail-open ordering below. The client object survives, so a Host that
 appears later is reached by the bounded reconnect described under Stage 4B. The
-DLL does not auto-launch the Host (P0-D OPEN).
+DLL never launches the Host.
 
 **FusionHost.exe startup.** The Host is a standalone executable that must be
 started externally before the TSF DLL can connect. From a build directory:
@@ -353,9 +353,8 @@ plus one Hello round trip, 200 ms engineering constant) and performs no I/O when
 established; it never reuses a connection across an establishment. It is driven from the
 existing key/context path (`SemanticController::begin_real_key`,
 `resolve_or_create_entry`) — no background thread and no busy loop. A Host that is not
-running fails the transport open immediately, so repeated attempts are cheap; a failure is
-`FailOpen` (the key stays application-owned), which is why a Host crash cannot crash the
-target application. Because the DLL keeps its client object even when the Host is
+running fails the transport open. A failed reconnect or rebind follows the existing
+fail-open rules. Because the DLL keeps its client object even when the Host is
 unreachable at `Activate`, a Host started later is reached without switching the IME.
 
 **Fencing and preserved responsibility.** On an incarnation or connection-generation move
@@ -368,7 +367,15 @@ whose execution certainty is unknown stays `Reject`/cancelled with an explicit t
 is never replayed; an indeterminate effect is never converted into ordinary PASS. Unresolved
 P0-A/P0-B recovery is therefore preserved and observable, not resolved.
 
-**Diagnostics.** The TSF shell emits one `LINK` diagnostic per observed link transition
+**Host loss during composition.** A provably unwritten request carries a local transport
+mark. The printable fallback still runs first. An engine Forward preserves the composition.
+On fail-open, synchronous cleanup removes the stale preedit before native pass. If cleanup
+is deferred, the TIP inserts a queued character once at the selection after cleanup.
+Application termination of the composition before that session cancels the queued character.
+Enter and Tab are eaten if cleanup still blocks them. On a connection or incarnation change,
+the TIP dispatches to the new engine only after the stale composition has ended.
+
+**Diagnostics.** With TSF diagnostics enabled, the shell emits one `LINK` diagnostic per observed link transition
 (state, incarnation, connection generation, semantic readiness, route), so disconnect,
 reconnect and rebind are visible in `%LOCALAPPDATA%\fusion-tsf\`.
 
@@ -647,7 +654,29 @@ compiles with `/INPUTCHARSET UTF8` (the wizard strings are Chinese), keeps maken
 prints the EXE's size and SHA-256. NSIS 3 is not vendored; the EXE is **unsigned**, because signing is still undecided
 (U4).
 
+**Packaged Host recovery (D092).** FusionTray checks every two seconds for an unexpected
+exit or a backend fence. It runs `restart-host.ps1` hidden in the current user session.
+An exit needs only a start through the logon task. For a fenced Host the script first
+requests an orderly stop. After 20 seconds it can force-stop the verified instance,
+which can lose learning since the last autosave. Intentional stops suppress recovery.
+The task's restart-on-failure setting stays off. Exiting the tray suspends automatic recovery.
+
+The tray counts up to three automatic attempts, including failures. A further trigger
+shows one balloon and blocks automatic restart until 30 minutes have passed without an
+attempt. The tray then rechecks a pending exit or a still-signalled fence. A new tray
+session starts a fresh count. Use **Restart FusionHost** for a Host already absent at
+tray startup or for manual recovery at the cap. Manual restarts do not count.
+
+**Local evidence.** Automatic attempts, skipped triggers and the cap are recorded in
+`%LOCALAPPDATA%\fusion-tray\recovery.log` even with diagnostics off. This technical log
+rotates at 256 KiB with one previous file. **Open log folder** opens the separate
+`%LOCALAPPDATA%\fusion-host` directory. Host diagnostics are opt-in. With diagnostics
+enabled, automatic recovery of an unhealthy Host can write a full memory dump before
+signalling stop, only when the log's startup time matches that process. Manual restarts
+and exits produce no automatic dump. The two newest dumps are kept. **Never upload
+dumps. They can contain recently typed text.** Uninstall leaves recovery logs and dumps in place.
+
 Known limits at this scope: an old version directory stays locked until the applications that loaded its DLL exit;
-nothing restarts the Host after a crash (WP5/U7 evidence); the task, the pipe, the claim and the stop event are all
+the task, the pipe, the claim and the stop event are all
 single user × session, so a machine with several interactive users needs the install per user; and the installer is
 unsigned — signing and the distribution channel are still undecided (U4), and no MSI is produced.

@@ -5,9 +5,9 @@
 // The packaged Host has no console, so its stderr only exists when a caller
 // redirects it. This module gives it a file to fall back on, under the same
 // policy as the TSF log (src/tsf/diag): explicit opt-in, bounded size, no key
-// or text content, and every failure ignored. It is observability only — it
-// never gates behaviour, never holds a lock across the backend, and never
-// changes HostClaim, the stop ordering or the exit code.
+// or text content, and every failure ignored. The restart tool uses the start
+// record's creation time to gate an optional local dump. Logging never
+// gates the unhealthy event, the stop request or the Host exit code.
 //
 // Opt-in: FUSION_HOST_DIAGNOSTICS = 1 / true / on (case-insensitive), read once
 // by initialize(). Unset or any other value: no directory, no file, no work.
@@ -18,7 +18,7 @@
 // recreated empty (the same behaviour as the TSF log). At startup the newest
 // kRetentionFiles-1 existing fusion-host-*.log files are kept and the older
 // ones deleted, so the directory holds at most kRetentionFiles including this
-// process's own file. Nothing else in the directory is ever touched.
+// process's own log. The restart tool handles dump retention separately.
 //
 // Content policy (U3): technical fields only — no key codes, pinyin, preedit,
 // candidate or commit text, and no per-key lines. A detail that accidentally

@@ -1,6 +1,6 @@
 # Stage 6 WP4 shared helpers for install.ps1 / uninstall.ps1 / verify-wp4.ps1.
 #
-# Everything here is read-only except two lifecycle helpers: Stop-FusionHostOrderly
+# Lifecycle helpers also maintain the tray suppression marker. Stop-FusionHostOrderly
 # asks a running Host for an *orderly* stop through the product's own named stop
 # event, and Stop-FusionTray asks the tray to exit through its window, force-stopping
 # only a verified tray that does not answer. Both act only on processes whose user,
@@ -781,7 +781,7 @@ function Stop-FusionHostOrderly {
 # starts or stops the Host; these helpers only (a) ask a running tray to exit
 # through its own window so the icon is removed and the version directory is
 # released, and (b) write the short-lived "a restart is in progress" marker that
-# keeps an intentional stop from being reported as a Host failure.
+# prevents an intentional stop from triggering automatic recovery.
 
 # The tray's product identity is its location, not its name: an installed tray is
 # always <install root>\<version>\bin\FusionTray.exe. Any version directory is

@@ -18,7 +18,9 @@
 //     top-level window receives WM_QUERYENDSESSION / WM_ENDSESSION, so logoff and
 //     shutdown still run the ordered shutdown (R26);
 //   * a named stop event (per user SID x session, user-only DACL) that an elevated
-//     install/upgrade/uninstall signals instead of terminating the Host.
+//     install/upgrade/uninstall or the restart tool signals. The separate
+//     per-process unhealthy event reports a backend fence to observers.
+//     Its creation is best effort and it cannot request a stop.
 // Both only *request* the stop: main() stays the single thread that performs the
 // ordered shutdown (stop -> shutdown_backend -> Fcitx's own save on exit), exactly
 // as the console path does. `--console` keeps the console mode with its control

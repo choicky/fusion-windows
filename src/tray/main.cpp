@@ -1,6 +1,6 @@
 // U7: the minimal per-user tray surface for the packaged product.
 //
-// Scope (accepted minimal design, docs/windows-daily-use.md §4):
+// Scope (U7 and D092, controller Stage 6 plan §8.7):
 //   - one tray icon per interactive user x session, reporting whether *this
 //     user's* Host is running in *this* session;
 //   - one balloon when the automatic restart cap blocks recovery, no
@@ -17,8 +17,9 @@
 //
 // It lives outside the Host and outside the application-local TSF DLL on
 // purpose: a crashed Host cannot report itself, and one tray per application
-// would be a second status authority. It never stops the Host - not even when
-// it exits - and writes only technical recovery.log events (always on).
+// would be a second status authority. It delegates restart to the script. Exiting
+// the tray leaves the Host running and suspends automatic recovery. Only
+// technical recovery.log events are always enabled.
 //
 // Usage:
 //   FusionTray.exe            tray icon, message loop
@@ -101,7 +102,7 @@ std::wstring local_app_data() {
   return std::wstring(buffer, length);
 }
 
-// The marker restart-host.ps1 writes for the duration of a manual restart (and
+// The marker restart-host.ps1 writes for the duration of a manual or automatic restart (and
 // that install/uninstall write around their own Host stop). It exists only to
 // tell "the Host is being restarted on purpose" apart from "the Host died".
 std::wstring restart_marker_path() {
@@ -409,7 +410,7 @@ LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPAR
     // aborted it after this process had already been told the session was ending.
     // Stop suppressing and drop the baseline: an exit that happened during the
     // attempt is not a fresh failure to report, and the Host's own cancellation
-    // trigger starts it again. A later real exit notifies normally.
+    // trigger starts it again. A later real exit is eligible for recovery.
     g_session_ending = false;
     g_watch.reset();
     g_last_pid = 0;

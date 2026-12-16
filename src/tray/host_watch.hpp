@@ -2,7 +2,7 @@
 
 // U7: read-only observation of "this user's Host is running in this session".
 //
-// The tray must report existence only. A running process says nothing about
+// This probe reports existence only. Recovery polls the fence separately. A running process says nothing about
 // responsiveness or backend health, so nothing here probes the pipe, the
 // backend or the engine.
 //

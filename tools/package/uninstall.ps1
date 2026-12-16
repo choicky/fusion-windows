@@ -12,6 +12,7 @@
 #      open in place and reporting it (never force-deleted, never partially deleted);
 #   7. keep %APPDATA%\Fcitx5 unless -RemoveUserData is given, and then remove only
 #      the current user's %APPDATA%\Fcitx5 and %LOCALAPPDATA%\Fcitx5.
+#      Host logs, local dumps and the tray recovery log remain in place.
 #
 # Failures are self-describing: every phase sets $currentStep, and the catch prints
 # "UNINSTALL FAILED at step '<x>': <message>" with the script position before exiting
@@ -66,7 +67,7 @@ try {
   }
 
   # U7: close the tray first and mark the window as intentional. The tray would
-  # otherwise report the Host stop below as a failure, and its executable would
+  # otherwise attempt recovery during the Host stop, and its executable would
   # keep the version directory in use.
   $currentStep = 'tray'
   Write-Step 'closing a running Fusion tray'

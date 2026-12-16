@@ -9,7 +9,8 @@
 #   data\       fcitx5\ (addon/input-method definitions, pinyin data) + libime\
 #   lib\libime\ zh_CN.lm
 #   tools\      register.ps1 / unregister.ps1 / check-state.ps1 (reused as-is)
-#   install.ps1, uninstall.ps1
+#   install.ps1, uninstall.ps1, restart-host.ps1 and its host-state.ps1 and
+#   host-recovery.ps1 helpers, host-diagnostics.ps1
 #   package.json  manifest: version, source commit, runtime identity and the
 #                 SHA-256 of every file
 #
