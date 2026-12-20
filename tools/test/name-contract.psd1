@@ -15,6 +15,11 @@
         CorePunctuationExpect = 'FUSION_SETTINGS_PUNCTUATION_EXPECT'
         CorePhraseFallback = 'FUSION_SETTINGS_PHRASE_FALLBACK'
     }
+    Tray = @{
+        Automatic = 'Automatic'
+        Reason = 'Reason'
+        ObservedPid = 'ObservedPid'
+    }
     Installer = @{
         StaleTsfReportParameter = 'StaleTsfReportPath'
         StaleTsfReportFormat = 'UTF8-NOBOM CRLF TAB NAME PID SESSION VERSION_DIR'

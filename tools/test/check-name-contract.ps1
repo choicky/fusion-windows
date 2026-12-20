@@ -59,6 +59,15 @@ if ($runner -notmatch 'Import-PowerShellDataFile -LiteralPath \$fixtureFile' -or
     throw 'The runner must load the name contract.'
 }
 
+$tray = Read-Source 'src/tray/recovery.hpp'
+$restart = Read-Source 'tools/package/restart-host.ps1'
+foreach ($key in 'Automatic','Reason','ObservedPid') {
+    $name = [regex]::Escape($contract.Tray[$key])
+    if ($tray -cnotmatch (" -$name\b") -or $restart -cnotmatch ("\]\x24$name\b")) {
+        throw "Tray restart parameter disagrees: $key"
+    }
+}
+
 $install = 'tools/package/install.ps1'
 $nsi = 'tools/installer/fusion-installer.nsi'
 Assert-HostName $install '(?m)^\s*\[string\]\$(\w+)\s*=.+\r?\n\)' $contract.Installer.StaleTsfReportParameter

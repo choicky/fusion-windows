@@ -248,7 +248,7 @@ function Invoke-SafeRestore {
   param([string]$Step)
   # 1. Stop a Host started from the install root, through its own stop event.
   if (Test-Path -LiteralPath $installRoot) {
-    $stop = Stop-FusionHostOrderly -TimeoutMs 20000 -InstallRoot $installRoot
+    $stop = Stop-FusionHostOrderly -InstallRoot $installRoot
     if ($stop.Found) {
       Add-Result $Step '中止清理：停止已安装的 Host' ("signalled={0} exited={1} after {2} ms" -f $stop.Signalled, $stop.Exited, $stop.WaitedMs)
     }
@@ -604,10 +604,10 @@ if ($state.stage -eq 'b') {
   if (-not $exited) {
     # Never kill it: if it really became a second server, ask it to stop the way
     # install/uninstall do.
-    $stop = Stop-FusionHostOrderly -TimeoutMs 20000 -InstallRoot $version1Dir
+    $stop = Stop-FusionHostOrderly -InstallRoot $version1Dir
     Add-Result 'b' '第二次启动的进程 15 s 内没有退出（本应是第二个服务端被拒绝）' `
       ("pid={0} stop-signalled={1} exited={2}" -f $direct.Id, $stop.Signalled, $stop.Exited)
-    $exited = $direct.WaitForExit(20000)
+    $exited = $direct.WaitForExit($script:FusionOrderlyStopMs)
   }
   $stderr = ''
   if ($exited) {

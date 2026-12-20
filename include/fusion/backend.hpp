@@ -381,6 +381,9 @@ struct BackendBatch {
   // in T cannot be handed back — it may only deliver what an active engine declined.
   bool context_was_active = false;
   std::vector<BackendOperation> operations;
+  // Client-local only, never serialized. True only for a synthetic Forward
+  // when no request bytes were written. Ambiguous delivery remains Reject.
+  bool transport_generated = false;
 };
 // R52: one observed move of a context's engine state — which input method the engine resolves
 // for it, and whether that answer is an active one rather than the group's off slot. The Host
@@ -395,6 +398,14 @@ struct EngineStateChange {
   std::string input_method;
   const char *trigger = "unknown";
 };
+// First permanent loss of an operational backend. Labels are static technical
+// constants. No input, exception message or client identity crosses this boundary.
+struct BackendFence {
+  const char *kind;
+  std::int64_t waited_ms;
+  const char *cause;
+};
+
 class Backend {
 public:
   virtual ~Backend() = default;
@@ -402,6 +413,8 @@ public:
   virtual bool reset(Binding binding) = 0;
   virtual void unbind(Binding binding) = 0;
   virtual bool healthy() const = 0;
+  // Empty for healthy, never-started and normally stopped instances. Local only.
+  virtual std::optional<BackendFence> fence_record() const { return std::nullopt; }
   virtual std::uint64_t session_id() const = 0;
   virtual BackendBatch send(const BackendStimulus &stimulus) = 0;
 

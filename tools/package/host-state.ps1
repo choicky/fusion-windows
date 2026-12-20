@@ -1,6 +1,6 @@
 # Stage 6 WP4 shared helpers for install.ps1 / uninstall.ps1 / verify-wp4.ps1.
 #
-# Everything here is read-only except two lifecycle helpers: Stop-FusionHostOrderly
+# Lifecycle helpers also maintain the tray suppression marker. Stop-FusionHostOrderly
 # asks a running Host for an *orderly* stop through the product's own named stop
 # event, and Stop-FusionTray asks the tray to exit through its window, force-stopping
 # only a verified tray that does not answer. Both act only on processes whose user,
@@ -10,9 +10,14 @@
 # user data.
 
 Set-StrictMode -Version 2.0
+$script:FusionOrderlyStopMs = 20000
 
 if (-not ('FusionNative' -as [type])) {
   Add-Type -Namespace '' -Name 'FusionNative' -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("dbghelp.dll", SetLastError = true)]
+public static extern bool MiniDumpWriteDump(System.IntPtr process, uint pid,
+    Microsoft.Win32.SafeHandles.SafeFileHandle file, uint type, System.IntPtr exception,
+    System.IntPtr stream, System.IntPtr callback);
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
 public static extern System.IntPtr OpenEventW(uint access, bool inherit, string name);
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
@@ -727,7 +732,7 @@ function Stop-FusionHostOrderly {
   # -Pids restricts the stop to an already verified set (the WP7 restart tool passes
   # this user's/this session's pids), so a waiter never waits for another session's
   # Host. The stop event is per user x session either way.
-  param([int]$TimeoutMs = 20000, [string]$InstallRoot = '', [int[]]$Pids = @())
+  param([int]$TimeoutMs = $script:FusionOrderlyStopMs, [string]$InstallRoot = '', [int[]]$Pids = @())
   $eventName = Get-FusionStopEventName
   $hosts = @(Get-FusionHostState)
   if ($InstallRoot) {
@@ -776,7 +781,7 @@ function Stop-FusionHostOrderly {
 # starts or stops the Host; these helpers only (a) ask a running tray to exit
 # through its own window so the icon is removed and the version directory is
 # released, and (b) write the short-lived "a restart is in progress" marker that
-# keeps an intentional stop from being reported as a Host failure.
+# prevents an intentional stop from triggering automatic recovery.
 
 # The tray's product identity is its location, not its name: an installed tray is
 # always <install root>\<version>\bin\FusionTray.exe. Any version directory is

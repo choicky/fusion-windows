@@ -159,6 +159,14 @@ public:
 #endif
   }
 
+#ifdef FUSION_R69_FIXTURE
+  void fixture_backend(std::unique_ptr<Backend> backend) { backend_ = std::move(backend); }
+  bool fixture_key(ContextEntry &entry, const KeyAction &action) {
+    BOOL eaten = FALSE;
+    dispatch_key_action(entry, action, &eaten, true, nullptr);
+    return eaten != FALSE;
+  }
+#endif
 private:
   ContextEntry *resolve_or_create_entry(ITfContext *pic);
   // Shared real-frontend settlement for a key dispatch and a candidate click:

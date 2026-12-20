@@ -1,4 +1,4 @@
-# Stage 6 WP7: manual Host restart for the installed package.
+# Manual and tray-initiated restart for the installed package.
 #
 # Restarts *this user's* Host in *this* session, reusing the existing lifecycle
 # mechanisms instead of adding a second one:
@@ -15,22 +15,37 @@
 # be read is *not* treated as this user's - it is reported and the tool refuses to act.
 # Another user's or session's process is never touched and never waited for.
 #
-# An absent Host is a normal restart case. Nothing here enables automatic restart or
-# changes the task's restart-on-failure setting.
+# The tray decides when to attempt automatic recovery. The task remains a launcher.
+# An Exited observation must never stop a replacement that won the race.
 #
 # Not elevated: the stop event and the task belong to the installing user.
 #
-# Usage:
-#   powershell -ExecutionPolicy Bypass -File restart-host.ps1 [-TimeoutMs 20000] [-Pause]
+# Tray invocation adds -Automatic -Reason Unhealthy|Exited -ObservedPid <pid>.
+# The observed PID identifies the previous Host for logging and guards against
+# stopping a replacement. Exited skips the stop. Unhealthy permits a local full
+# dump before the stop only with a matching diagnostic start record. A dump
+# can contain typed text. Never upload it. Dump failure does not block recovery.
+# Automatic attempts always log to %LOCALAPPDATA%\fusion-tray\recovery.log.
+# The default orderly wait is 20 seconds. A forced stop loses unsaved learning.
+#
+# Manual usage (no automatic dump):
+#   powershell -ExecutionPolicy Bypass -File restart-host.ps1 [-TimeoutMs <milliseconds>] [-Pause]
 
 param(
-  [int]$TimeoutMs = 20000,
-  [switch]$Pause
+  [int]$TimeoutMs,
+  [switch]$Pause,
+  [switch]$Automatic,
+  [ValidateSet('Unhealthy','Exited')][string]$Reason,
+  [int]$ObservedPid
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'host-state.ps1')
+
+. (Join-Path $PSScriptRoot 'host-recovery.ps1')
+if ($Automatic -and (!$Reason -or $Pause)) { throw 'Automatic recovery requires a reason and no pause.' }
+if (-not $PSBoundParameters.ContainsKey('TimeoutMs')) { $TimeoutMs = $script:FusionOrderlyStopMs }
 
 $taskName = 'FusionHost'
 $installDir = $PSScriptRoot
@@ -67,7 +82,21 @@ function Test-ExpectedPath($host_) {
 }
 
 $exitCode = 0
-# U7: a manual restart is an intentional stop. The marker tells the tray not to
+$stop = [pscustomobject]@{ Signalled = $false; Exited = $false; WaitedMs = 0 }
+$forced = @()
+$dump = 'none'
+$newPid = 0
+$pinned = @()
+$lock = [Threading.Mutex]::new($false, "Local\FusionHost-restart-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)-$sessionId")
+try { $locked = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+if (!$locked) {
+  $lock.Dispose()
+  if ($Automatic) {
+    Write-FusionRecoveryLog "reason=$($Reason.ToLowerInvariant()) old_pid=$ObservedPid signalled=False exited=False waited_ms=0 forced=False forced_pids=none dump=none new_pid=0 exit=1 busy=1"
+  }
+  exit 1
+}
+# Every restart suppresses competing tray recovery. The marker tells the tray not to
 # report the Host's absence as a failure, and is removed when this run ends - also
 # when it is started from the Start Menu shortcut rather than the tray.
 $restartMarker = ''
@@ -97,6 +126,28 @@ try {
   }
 
   $mine = @(Get-VerifiedHosts)
+  if ($Automatic -and $mine.Count -gt 0) {
+    if ($Reason -eq 'Exited' -or $mine.Count -ne 1 -or
+        ($ObservedPid -and $mine[0].Id -ne $ObservedPid) -or !(Test-ExpectedPath $mine[0])) {
+      throw 'The observed Host changed before recovery.'
+    }
+    $ObservedPid = $mine[0].Id
+    $process = $null
+    try {
+      $process = Open-FusionRecoveryProcess $mine[0] $expectedExe
+    } catch {
+      # An exit during pinning also needs startup. Never treat an access
+      # error on a surviving process as proof that it has exited.
+      if (@(Get-SessionHosts).Count -ne 0) { throw }
+    }
+    if ($process) {
+      $pinned = @($process)
+      $dump = Save-FusionRecoveryDump $process $Reason
+    }
+    if (!(Test-FusionRecoveryNeedsStop $process { Get-SessionHosts })) {
+      $mine = @()
+    }
+  }
   if ($mine.Count -eq 0) {
     Write-Step 'no Host is running for this user in this session: starting it'
   } else {
@@ -114,7 +165,16 @@ try {
         Write-Host ("  FALLBACK: the orderly stop did not finish in {0} ms; force-stopping {1}" -f
           $TimeoutMs, (($alive | ForEach-Object { $_.Id }) -join ',')) -ForegroundColor Yellow
         foreach ($host_ in $alive) { Write-Host "    $(Format-Host $host_)" }
-        foreach ($host_ in $alive) { Stop-Process -Id $host_.Id -Force -ErrorAction SilentlyContinue }
+        if ($Automatic) {
+          if (!$stop.Signalled -or $stop.WaitedMs -lt $TimeoutMs -or $alive.Count -ne 1 -or
+              $alive[0].Id -ne $ObservedPid -or $pinned[0].HasExited) {
+            throw 'Cannot verify an orderly timeout for the observed Host.'
+          }
+          $pinned[0].Kill()
+          $forced += $ObservedPid
+        } else {
+          foreach ($host_ in $alive) { Stop-Process -Id $host_.Id -Force -ErrorAction SilentlyContinue }
+        }
         $deadline = (Get-Date).AddSeconds(10)
         while ((Get-Date) -lt $deadline -and @(Get-VerifiedHosts).Count -gt 0) { Start-Sleep -Milliseconds 100 }
         if (@(Get-VerifiedHosts).Count -gt 0) { throw 'the force-stopped Host did not exit within 10 s' }
@@ -141,6 +201,7 @@ try {
     throw ("{0} Hosts from '{1}' are running; the single-instance verification failed" -f $started.Count, $expectedExe)
   }
   $host_ = $started[0]
+  $newPid = $host_.Id
   Write-Host "  started: $(Format-Host $host_)"
   if ($host_.Integrity -ne 'medium') {
     throw ("expected Medium integrity, got {0}" -f $host_.Integrity)
@@ -163,9 +224,18 @@ try {
   Write-Host ''
   Write-Host ("RESTART FAILED: {0}" -f $_.Exception.Message) -ForegroundColor Red
 } finally {
+  foreach ($process in $pinned) { $process.Dispose() }
+  if ($Automatic) {
+    $ids = if ($forced.Count) { $forced -join ',' } else { 'none' }
+    Write-FusionRecoveryLog ("reason={0} old_pid={1} signalled={2} exited={3} waited_ms={4} forced={5} forced_pids={6} dump={7} new_pid={8} exit={9}" -f
+      $Reason.ToLowerInvariant(), $ObservedPid, $stop.Signalled, $stop.Exited, $stop.WaitedMs,
+      [bool]$forced.Count, $ids, $dump, $newPid, $exitCode)
+  }
   # Before the optional pause: the restart is over, so the tray must stop
   # treating an absence as intentional.
   try { Clear-FusionRestartMarker } catch { }
+  $lock.ReleaseMutex()
+  $lock.Dispose()
   if ($Pause) {
     Write-Host ''
     Read-Host 'Press Enter to close this window' | Out-Null

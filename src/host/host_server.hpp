@@ -121,6 +121,7 @@ public:
   // already run the product Host; the product Host always uses the default (this
   // user x session), exactly like the pipe name it is paired with.
   bool create(const std::wstring &scope = std::wstring());
+  bool create_unhealthy(const std::wstring &scope);
   void release();
   bool valid() const { return handle_ != nullptr; }
   void *handle() const { return handle_; }
@@ -129,6 +130,7 @@ public:
   const std::wstring &name() const { return name_; }
 
 private:
+  bool create_event(const std::wstring &name);
   void *handle_ = nullptr;
   std::wstring name_;
 };
@@ -190,6 +192,8 @@ public:
   HostServer(std::unique_ptr<Backend> backend, std::wstring pipe_name = compute_pipe_name(),
              std::uint64_t incarnation = 0);
   ~HostServer();
+  // Borrowed until stop() joins the connections. Set only before start().
+  void set_unhealthy_event(void *event) { health_.event = event; }
 
   HostServer(const HostServer &) = delete;
   HostServer &operator=(const HostServer &) = delete;
@@ -218,12 +222,20 @@ public:
   std::uint64_t incarnation() const { return incarnation_; }
 
 private:
+  struct Health {
+    void *event = nullptr;
+    bool reported = false;
+    void observe(const Backend &backend); // caller holds backend_mutex
+  };
+  Health health_;
+
   struct Connection {
     Connection(std::unique_ptr<PipeServer> pipe_server, Backend &backend_ref,
                std::mutex &backend_mutex_ref, std::atomic<std::uint64_t> &next_context,
-               std::uint64_t host_incarnation, std::uint64_t connection_id)
+               std::uint64_t host_incarnation, std::uint64_t connection_id, Health &health_ref)
         : pipe(std::move(pipe_server)), backend(backend_ref), backend_mutex(backend_mutex_ref),
-          next_host_context(next_context), incarnation(host_incarnation), id(connection_id) {}
+          next_host_context(next_context), incarnation(host_incarnation), id(connection_id),
+          health(health_ref) {}
 
     std::unique_ptr<PipeServer> pipe;
     Backend &backend;
@@ -232,6 +244,7 @@ private:
     std::uint64_t incarnation;
     // R30: this connection's identity in the diagnostic log (no payload, no client data).
     const std::uint64_t id;
+    Health &health;
     std::map<std::uint64_t, Binding> context_map; // client_context → host binding
     bool settings_capable = false;
     std::uint32_t settings_client_api = 0;

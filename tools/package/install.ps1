@@ -4,7 +4,7 @@
 #   1. refuse to run unelevated (persistent TIP registration writes HKLM);
 #   2. verify every file against the package manifest (SHA-256);
 #   3. close a running tray and mark the window as an intentional restart (U7),
-#      so an upgrade raises no "Host stopped" balloon and the old tray releases
+#      so an upgrade suppresses automatic recovery and the old tray releases
 #      its version directory;
 #   4. ask a running Host for an orderly stop (upgrade), so Fcitx saves and no DLL
 #      is replaced under a live process;
@@ -144,8 +144,8 @@ try {
   }
 
   # U7: close a running tray before the Host stops, and mark the window as an
-  # intentional restart. Without this an upgrade would raise a "Host stopped"
-  # balloon and the old tray would keep its version directory busy.
+  # intentional restart. This prevents recovery racing the upgrade and
+  # releases the old version directory.
   $currentStep = 'tray'
   Write-Step 'closing a running Fusion tray'
   $tray = Stop-FusionTray -TimeoutMs 5000
@@ -165,7 +165,7 @@ try {
 
   $currentStep = 'stop'
   Write-Step 'asking a running Host for an orderly stop'
-  $stop = Stop-FusionHostOrderly -TimeoutMs 20000
+  $stop = Stop-FusionHostOrderly
   if ($stop.Found) {
     Write-Host "  Host pid(s) $($stop.Pids -join ','); stop event $($stop.EventName)"
     Write-Host "  signalled=$($stop.Signalled) exited=$($stop.Exited) after $($stop.WaitedMs) ms"

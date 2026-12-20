@@ -166,6 +166,7 @@ std::uint64_t IpcBackend::session_id() const { return cached_session_id_; }
 
 BackendBatch IpcBackend::forward_batch(const BackendStimulus &stimulus) const {
   BackendBatch batch;
+  batch.transport_generated = true;
   batch.disposition = BackendBatch::Disposition::Forward;
   batch.backend_session_id = cached_session_id_;
   batch.binding = stimulus.binding;

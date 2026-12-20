@@ -1,21 +1,7 @@
 #pragma once
 
-// U7: the tray's transition rules, kept free of Win32 so that the notification
-// policy can be tested without a desktop session.
-//
-// The accepted minimal design (docs/windows-daily-use.md §4) says: one balloon
-// per running -> absent transition, never per key, and no misleading balloon
-// during an intentional manual restart or a session end.
-//
-// Consequences encoded here:
-//   - the first observation only establishes the baseline, so a tray that starts
-//     while the Host is absent does not report an exit this process never saw;
-//   - a suppressed transition still updates the state, so the same absence is not
-//     reported later when the suppression ends (the balloon is dropped, not
-//     deferred);
-//   - recovery (absent -> running) is silent: the design asks for one balloon per
-//     transition, and the useful direction is the loss of the Host.
-
+// Process observations are distinct from the capped restart and notification
+// policy. Both take explicit inputs, including monotonic milliseconds, for tests.
 namespace fusion::tray {
 
 // How long a restart marker stays meaningful. A restart that takes longer than
@@ -34,8 +20,8 @@ enum class HostState { Unknown, Running, Absent };
 struct Observation {
   // The observed state differs from the previous one.
   bool changed = false;
-  // A running -> absent transition that should raise a balloon.
-  bool notify_absent = false;
+  // A running -> absent transition eligible for recovery.
+  bool exited = false;
   // Still running, but a different process: the identity the user sees must be
   // refreshed. A replacement Host is not an observed absence, so this never
   // raises a balloon and never counts as a transition.
@@ -56,7 +42,7 @@ class Watch {
       result.identity_changed = true;
     }
     if (state_ == HostState::Running && next == HostState::Absent) {
-      result.notify_absent = !suppressed;
+      result.exited = !suppressed;
     }
     state_ = next;
     pid_ = running ? pid : 0;
@@ -76,6 +62,56 @@ class Watch {
  private:
   HostState state_ = HostState::Unknown;
   unsigned long pid_ = 0;
+};
+
+enum class Action { None, Exited, Unhealthy, CapReached, Suppressed, InProgress };
+
+// One per tray session. Reset after a quiet interval, not on a successful
+// restart. A failed launch also spends an attempt. Only a capped exit is latched.
+class Recovery {
+ public:
+  static constexpr unsigned long long quiet_ms = 30ull * 60 * 1000;
+
+  void intentional_stop() { pending_pid_ = 0; }
+
+  Action poll(unsigned long long now, unsigned long previous_pid, bool running,
+              bool unhealthy, bool suppressed, bool in_progress) {
+    if (running || suppressed)
+      intentional_stop();
+    const bool lost = previous_pid && !running;
+    if (!lost && !unhealthy && !pending_pid_)
+      return Action::None;
+    if (suppressed)
+      return Action::Suppressed;
+    if (in_progress)
+      return Action::InProgress;
+    if (attempts_ && now - last_ >= quiet_ms) {
+      attempts_ = 0;
+      warned_ = false;
+    }
+    if (attempts_ >= 3) {
+      if (lost)
+        pending_pid_ = previous_pid;
+      if (warned_)
+        return Action::None;
+      warned_ = true;
+      return Action::CapReached;
+    }
+    ++attempts_;
+    last_ = now;
+    exited_pid_ = pending_pid_ ? pending_pid_ : previous_pid;
+    pending_pid_ = 0;
+    return unhealthy ? Action::Unhealthy : Action::Exited;
+  }
+
+  unsigned long exited_pid() const { return exited_pid_; }
+
+ private:
+  unsigned attempts_ = 0;
+  unsigned long long last_ = 0;
+  unsigned long pending_pid_ = 0;
+  unsigned long exited_pid_ = 0;
+  bool warned_ = false;
 };
 
 } // namespace fusion::tray
