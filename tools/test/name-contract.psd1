@@ -1,4 +1,5 @@
 @{
+    MeasurementBenchmark = 'r53_overhead.exe'
     Fixtures = @{
         Stage4aPipe = 'FUSION_STAGE4A_INTEGRATION_PIPE'
         Stage4aSkip = 'FUSION_STAGE4A_SKIP_INTEGRATION'

@@ -3,6 +3,7 @@
 // carries no key identity at all.
 
 #include "tsf/key_pairing.hpp"
+#include "tsf/diag_summary.hpp"
 
 #include <cstdio>
 #include <stdexcept>
@@ -19,6 +20,56 @@ void require(bool ok, const char *message) {
 }
 
 KeyEventId id(std::uint32_t scan, std::uint32_t time) { return KeyEventId{scan, time}; }
+
+void measurement_cases() {
+  using namespace fusion::tsf;
+  KeyPairing p;
+  KeyWindow w;
+  require(p.on_test_key(id(30, 1000), true) == 1 &&
+              p.on_key_down(id(30, 1016), &w.outcomes) == 1 && p.paired_true() &&
+              w.outcomes.t_k_time_shifted == 1 && !p.counters().t_true_without_k &&
+              !p.counters().k_without_t, "message drift split a pair");
+  p.reset();
+  for (unsigned i = 1; i <= 2; ++i)
+    require(p.on_test_key(id(0, 0), true) == i && p.on_key_down(id(0, 0)) == i,
+            "closed zero-time press reused");
+  require(!p.counters().t_repeated && !p.counters().k_without_t, "zero time totals");
+  p.reset();
+  require(p.on_test_key(id(30, 0), true) == 1 &&
+              p.on_test_key_up({30, 0, false, false, true}) == 2 &&
+              p.counters().t_true_without_k == 1, "same tick release");
+  require(p.on_test_key(id(30, 0), true) == 3 &&
+              p.on_test_key({30, 0, false, true}, true) == 4 &&
+              p.on_test_key({30, 0, true, true}, true) == 5 &&
+              p.on_test_key({30, 1, true, true}, false) == 5 &&
+              p.on_key_down({30, 1, true, true}) == 5 && p.paired_true(),
+          "repeat, extension or earlier TRUE");
+  using fusion::measurement::LatencyHistogram;
+  for (std::size_t i = 0; i < LatencyHistogram::edges.size(); ++i) {
+    LatencyHistogram h;
+    const auto edge = h.edges[i];
+    h.add(edge - 1);
+    h.add(edge);
+    require(h.buckets[i] == 1 && h.buckets[i + 1] == 1 && h.n == 2 &&
+                h.sum_us == 2 * edge - 1 && h.max_us == edge, "bucket boundary");
+  }
+  ++w.outcomes.bind_refused;
+  w.complete(true, true, false, 1, 2, 0);
+  w.complete(false, false, true, 20, 2, 5);
+  require(w.outcomes.line(w.window_seq) ==
+              "window_seq=1 t_true_k_fail_open=1 bind_refused=1 k_link_fail=1 k_rpc=1 "
+              "k_local_only=1 t_k_time_shifted=1" && w.rpc.n == 1 && w.local.sum_us == 13,
+          "outcome contract");
+  for (const auto &line : {w.outcomes.line(1), w.total.line("k_total", 1, 2, 3)})
+    require(line.find("vk") == line.npos && line.find("scan") == line.npos &&
+                line.find("0x") == line.npos, "identity in summary");
+  w.advance();
+  require(w.window_seq == 2 && !w.total.n && !w.outcomes.k_rpc && p.counters().k == 1,
+          "window reset affected cumulative counters");
+  require(diag::image_name(L"C:\\User Name/app= +.-中.exe") == "app__+.-_.exe" &&
+              diag::image_name(L"") == "unknown" && diag::image_name(L"dir/") == "unknown" &&
+              diag::image_name(std::wstring(90, L'a')) == std::string(64, 'a'), "image policy");
+}
 
 void check_pairing() {
   KeyPairing pairing;
@@ -54,13 +105,13 @@ void check_pairing() {
   (void)pairing.on_key_down(id(0x22, 600));
   require(pairing.counters().k_without_t == 1, "a K with no T was not counted");
 
-  // The same scan code at a different message time is a different press, not a repeat.
+  // The intervening K closed the earlier press of this scan code.
   (void)pairing.on_test_key(id(0x21, 700), true);
   require(pairing.counters().t_repeated == 1, "a second press was counted as a repeated T");
 
   // A release is numbered but is not a press.
   const auto before = pairing.counters();
-  const std::uint64_t release = pairing.on_test_key_up(id(0x21, 800));
+  const std::uint64_t release = pairing.on_test_key_up(KeyEventId{0x21, 800, false, true, true});
   require(release > 0, "a release was not numbered");
   require(pairing.counters().t == before.t && pairing.counters().k == before.k,
           "a release was counted as a press");
@@ -144,6 +195,7 @@ void check_summary_shape() {
 
 int main() {
   try {
+    measurement_cases();
     check_pairing();
     check_repeated_answers();
     check_summary_shape();

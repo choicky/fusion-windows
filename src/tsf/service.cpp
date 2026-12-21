@@ -4,7 +4,7 @@
 #include "tsf/anchor_probe.hpp"
 #include "tsf/candidate_presentation.hpp"
 #include "tsf/diag.hpp"
-#include "tsf/key_pairing.hpp"
+#include "tsf/key_measurement.hpp"
 #include "tsf/observation.hpp"
 
 #ifdef FUSION_WITH_FCITX5
@@ -137,23 +137,7 @@ const char *modifier_name(WPARAM wparam, LPARAM lparam) {
                            (raw & 0x01000000u) != 0);
 }
 
-// R53 measurement: the T/K pairing counters, one set per thread. TSF delivers T and K on the
-// thread that owns the context, so a per-thread counter is the per-context one.
-KeyPairing &key_pairing() {
-  thread_local KeyPairing pairing;
-  return pairing;
-}
-
-// The identity a key may be named by without naming it: its scan code and the message time of
-// the event carrying it. Both are already redacted for every key that could carry content, and
-// neither is content. An injected key can arrive with message time 0, in which case two presses
-// of the same key are indistinguishable — the counters then see a repeat, which is reported as
-// such rather than guessed away.
-KeyEventId key_event_id(WPARAM wparam, LPARAM lparam) {
-  (void)wparam;
-  const auto raw = static_cast<std::uint32_t>(lparam);
-  return KeyEventId{(raw >> 16) & 0xff, static_cast<std::uint32_t>(GetMessageTime())};
-}
+namespace measure = measurement_detail;
 
 // R52: the answer the TIP gave the application for the physical key this dispatch produced.
 // `eaten` is ownership, `forward` is the deliberate hand-back, `pass` is no claim at all.
@@ -355,8 +339,8 @@ public:
     }
     const auto before = entry->semantic.pending().size();
     const auto applied = service_->apply_frontend(*entry, ec);
-    if (applied != 0)
-      key_pairing().on_async_effects(applied);
+    if (applied != 0 && diag::enabled())
+      measure::data().pairing.on_async_effects(applied);
     service_->note_async_done(*entry, entry->semantic.pending().size() < before);
     return S_OK;
   }
@@ -803,6 +787,8 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
     try {
       backend_ = std::make_unique<fusion::ipc::IpcBackend>(
           fusion::ipc::compute_pipe_name(), [](std::uint64_t cid) noexcept {
+            if (diag::enabled())
+              ++measure::data().window.outcomes.bind_refused;
             diag::diagf("BIND_REFUSED", "cid=%" PRIu64, cid);
           });
       if (!backend_->ensure_link(std::chrono::milliseconds(200))) {
@@ -895,8 +881,10 @@ STDMETHODIMP TextService::Deactivate() {
   // R53 measurement: the last key may still be waiting for its K, and a T that answered TRUE
   // with no K is only knowable at the next key — or here, where the thread stops receiving them.
   if (diag::enabled()) {
-    key_pairing().flush();
-    diag::diagf("KEY_PAIRING", "%s", key_pairing().summary().c_str());
+    auto &state = measure::data();
+    state.pairing.flush();
+    state.deactivate = true;
+    state.flush();
   }
   // TSF contract: release the thread manager before returning.
   thread_mgr_.reset();
@@ -995,8 +983,12 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
   // R53 measurement: count every T with the answer it actually gave, on every return path —
   // the re-entrant and refusal paths answer too, and omitting them invents an unmatched K.
   // OnKeyDown counts every K before its own refusal paths; T is now the same.
-  auto record_test_key = [&]() {
-    return key_pairing().on_test_key(key_event_id(wparam, lparam), *pfEaten != FALSE);
+  std::optional<measure::Callback> timer;
+  if (diag::enabled())
+    timer.emplace();
+  auto record_test_key = [&]() -> std::uint64_t {
+    return timer ? measure::data().pairing.on_test_key(measure::identity(lparam), *pfEaten != FALSE)
+                 : 0;
   };
   if (!pic) {
     (void)record_test_key();
@@ -1058,7 +1050,8 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lpa
   // application's, exactly as before. The answer is the same predicate OnKeyUp uses, so T
   // never claims a release K would refuse.
   *pfEaten = release_admissible(*entry, action);
-  const std::uint64_t seq = key_pairing().on_test_key_up(key_event_id(wparam, lparam));
+  const std::uint64_t seq =
+      diag::enabled() ? measure::data().pairing.on_test_key_up(measure::identity(lparam)) : 0;
   if (const char *mod = modifier_name(wparam, lparam)) {
     // As in T for a press: the release test claims or declines, it never dispatches. Whether
     // the release reached the engine and what it answered is the `BACKEND` line in OnKeyUp.
@@ -1115,7 +1108,8 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
   entry->semantic.retire_terminals();
   auto lifetime_guard = hold_entry(entry);
   handling_key_ = true;
-  const std::uint64_t seq = key_pairing().on_key_up(key_event_id(wparam, lparam));
+  const std::uint64_t seq =
+      diag::enabled() ? measure::data().pairing.on_key_up(measure::identity(lparam)) : 0;
   const SemanticDecision decision = entry->semantic.release_key(action);
   if (const char *mod = modifier_name(wparam, lparam)) {
     diag::diagf("BACKEND", "mod=%s up sent=%d result=%s route=%s ops=%zu seq=%" PRIu64, mod,
@@ -1165,12 +1159,15 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   }
   // R53 measurement: every K is counted, including the ones this service refuses, because the
   // counters answer "did the host call T and K for the same key" and a refusal is still a K.
-  const std::uint64_t seq = key_pairing().on_key_down(key_event_id(wparam, lparam));
-  if (diag::enabled() && key_pairing().summary_due())
-    diag::diagf("KEY_PAIRING", "%s", key_pairing().summary().c_str());
+  std::optional<measure::Callback> timer;
+  if (diag::enabled())
+    timer.emplace(pfEaten);
+  const std::uint64_t seq = timer ? timer->arrival(lparam) : 0;
   if (handling_key_) {
     // D072 §7.5: key-callback reentrancy is not assumed impossible; refuse to
     // nest ownership handling.
+    if (timer)
+      KeySample::current->fail_open = true;
     diag::diagf("REENTRANT_KEY", "vk=0x%03llX", static_cast<unsigned long long>(wparam));
     if (auto *current = find_entry(pic);
         current &&
@@ -1182,6 +1179,8 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
     return S_OK;
   }
   ContextEntry *entry = resolve_or_create_entry(pic);
+  if (timer)
+    KeySample::current->fail_open = !entry;
   if (entry == nullptr) {
     diag::diagf("UNKNOWN_CONTEXT", "vk=0x%03llX ctx=%p", static_cast<unsigned long long>(wparam),
           static_cast<void *>(pic));
@@ -1222,6 +1221,8 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
       return !routed;
     });
     if (routed) {
+      if (KeySample::current)
+        KeySample::current->fail_open = true;
       sync_candidate_view(entry);
       entry.semantic.retire_terminals();
       return;
@@ -1230,6 +1231,8 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
     entry.semantic.observe_key_down(action);
     decision.route = SemanticDecision::Route::FailOpen;
   }
+  if (KeySample::current)
+    KeySample::current->fail_open = decision.route == SemanticDecision::Route::FailOpen;
   if (mod != nullptr) {
     diag::diagf("BACKEND", "mod=%s down sent=%d result=%s route=%s", mod,
           decision.backend_session_id != 0 ? 1 : 0, dispatch_result(decision),

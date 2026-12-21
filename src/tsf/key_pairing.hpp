@@ -7,25 +7,26 @@
 // that decides which design Fusion can use (see the key-decision survey): the Weasel model
 // processes in T and caches for K, and it only works if T and K really do pair.
 //
-// This unit counts the pairs, and nothing else. It never sees a character: the identity of a
-// key is its scan code and the message time of the event that carried it, both of which the
-// log already redacts for every key that could carry content. The counters are the only thing
-// that reaches the log, and they carry no identity at all.
+// Only hardware flags and arrival order determine identity. Message time
+// measures drift between callbacks. Neither identity nor time is logged.
 //
 // Everything here is a pure state machine so it can be unit-tested without TSF.
+
+#include "latency.hpp"
 
 #include <cstdint>
 #include <string>
 
 namespace fusion::tsf {
 
-// One physical key event, as the TIP can name it without naming the key: the scan code from the
-// lparam and the message time the event was delivered with.
+// Message time is deliberately excluded from equality (I2).
 struct KeyEventId {
   std::uint32_t scan = 0;
   std::uint32_t time = 0;
+  bool extended{}, prev_down{}, transition_up{};
   bool operator==(const KeyEventId &other) const {
-    return scan == other.scan && time == other.time;
+    return scan == other.scan && extended == other.extended && prev_down == other.prev_down &&
+           transition_up == other.transition_up;
   }
   bool operator!=(const KeyEventId &other) const { return !(*this == other); }
 };
@@ -40,15 +41,35 @@ struct KeyPairingCounters {
   std::uint64_t async_effects = 0;    // document writes that ran in an async edit session
 };
 
+struct KeyOutcomes {
+  std::uint64_t t_true_k_fail_open{}, bind_refused{}, k_link_fail{}, k_rpc{},
+      k_local_only{}, t_k_time_shifted{};
+  std::string line(std::uint64_t seq) const;
+};
+
+struct KeyWindow {
+  KeyOutcomes outcomes;
+  measurement::LatencyHistogram t, total, link, rpc, local;
+  std::uint64_t window_seq = 1;
+  void complete(bool lost, bool failed_link, bool sent, std::uint64_t elapsed,
+                std::uint64_t link_us, std::uint64_t rpc_us) noexcept;
+  void advance() noexcept {
+    const auto next = window_seq + 1;
+    *this = {};
+    window_seq = next;
+  }
+};
+
 class KeyPairing {
 public:
   // Every entry point returns the sequence number of the physical key the event belongs to, so
   // the log can pair the lines without carrying the key. T and K for one key share it; a new
   // key starts the next one.
   std::uint64_t on_test_key(KeyEventId id, bool eligible);
-  std::uint64_t on_key_down(KeyEventId id);
+  std::uint64_t on_key_down(KeyEventId id, KeyOutcomes *outcomes = nullptr);
+  bool paired_true() const { return paired_true_; }
   // Releases are numbered from the same counter so the log stays ordered, but they are not part
-  // of the press counters: a release is a different physical event with its own message time.
+  // of the press counters: a release is a different physical event with transition_up set.
   std::uint64_t on_test_key_up(KeyEventId id);
   std::uint64_t on_key_up(KeyEventId id);
   // Input: the number of document writes just applied; output: none; never throws.
@@ -74,6 +95,8 @@ private:
   KeyPairingCounters counters_{};
   KeyEventId current_{};
   std::uint64_t sequence_ = 0;
+  bool paired_true_ = false;
+  bool closed_by_k_ = false;
   bool started_ = false;
   bool seen_t_ = false;      // a T was seen for the current key
   bool unmatched_true_ = false; // an earlier TRUE for this key has not seen a K yet

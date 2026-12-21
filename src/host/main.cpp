@@ -447,6 +447,8 @@ int run_host(const std::vector<std::wstring> &arguments) {
     // none of them can race the drain or the save.
     fusion::host::diag::event("ordered_shutdown_begin", "accept_loop=ended");
     server.stop();
+    if (fusion::host::diag::enabled())
+      fusion::host::diag::flush_latency();
     fusion::host::diag::event("backend_shutdown_begin", "fcitx_save=on_exit");
     const ULONGLONG backend_shutdown_started = GetTickCount64();
     server.shutdown_backend();

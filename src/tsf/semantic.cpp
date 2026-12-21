@@ -1,4 +1,5 @@
 #include "tsf/semantic.hpp"
+#include "tsf/key_sample.hpp"
 
 #include "fusion/text_utf16.hpp"
 
@@ -323,7 +324,14 @@ SemanticDecision SemanticController::begin_real_key(const KeyAction &action, boo
   // admission, so a failed reconnect can only fail open.
   // Remember the fence across a failed rebind and non-key observations.
   // Only the TSF shell knows whether a document projection still exists.
-  if (!ensure_semantic_ready() || (stale_projection_ && clear_stale && !clear_stale())) {
+  auto *sample = KeySample::current;
+  const auto start = sample ? sample->clock() : 0;
+  const bool ready = ensure_semantic_ready();
+  if (sample) {
+    sample->link += sample->clock() - start;
+    sample->link_failed = !ready && real_backend_->link_status().state != LinkState::Established;
+  }
+  if (!ready || (stale_projection_ && clear_stale && !clear_stale())) {
     decision.route = SemanticDecision::Route::FailOpen;
     return decision;
   }
@@ -605,7 +613,13 @@ bool SemanticController::begin_candidate_cursor(int step, SemanticDecision &deci
 
 void SemanticController::dispatch_real(const BackendStimulus &stimulus,
                                        SemanticDecision &decision, bool claimed_in_t) {
+  auto *sample = KeySample::current;
+  const auto start = sample ? sample->clock() : 0;
   const auto batch = real_backend_->send(stimulus);
+  if (sample) {
+    sample->rpc += sample->clock() - start;
+    sample->sent = true;
+  }
   decision.backend_session_id = batch.backend_session_id;
   decision.stimulus_id = batch.stimulus_id;
   decision.operation_count = batch.operations.size();

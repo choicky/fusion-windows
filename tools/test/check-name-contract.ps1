@@ -90,4 +90,11 @@ if ($installerSource -cnotmatch '\$reportRow -f \$holder\.ProcessName, \$holder\
     throw 'Installer stale-holder report contract disagrees.'
 }
 
+$benchmark = $contract.MeasurementBenchmark
+$target = [IO.Path]::GetFileNameWithoutExtension($benchmark)
+$cmakeText = Read-Source 'CMakeLists.txt'
+$guardText = Read-Source 'tools/package/package-guard.ps1'
+if (!$cmakeText.Contains("add_executable($target ") -or !$guardText.Contains("-ieq '$benchmark'")) {
+    throw 'R53 measurement target and package guard disagree.'
+}
 Write-Output 'PASS R68 fixture, Host and installer name contract'

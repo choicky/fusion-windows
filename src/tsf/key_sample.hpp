@@ -1,0 +1,15 @@
+#pragma once
+
+#include <cstdint>
+
+namespace fusion::tsf {
+// Non-owning observer installed only for an opted-in synchronous K callback.
+// The semantic layer neither reads settings nor depends on a platform clock.
+struct KeySample {
+  using Tick = std::uint64_t;
+  Tick (*clock)() noexcept;
+  Tick link{}, rpc{};
+  bool sent{}, link_failed{}, fail_open{};
+  inline static thread_local KeySample *current = nullptr;
+};
+} // namespace fusion::tsf
