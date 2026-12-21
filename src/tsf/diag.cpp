@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -24,8 +25,6 @@ struct LogState {
   win32::SrwMutex mutex;
   HANDLE file = INVALID_HANDLE_VALUE;
   std::size_t written = 0;
-  bool enabled = false;
-  bool initialized = false;
 };
 
 LogState &log_state() {
@@ -43,18 +42,6 @@ void close_locked(LogState &state) {
 
 // Bounded growth: once the file exceeds kMaxFileBytes it is recreated empty.
 void ensure_open_locked(LogState &state) {
-  if (!state.initialized) {
-    state.initialized = true;
-    wchar_t opt_in[16] = {};
-    const DWORD length = GetEnvironmentVariableW(L"FUSION_TSF_DIAGNOSTICS", opt_in,
-                                                  static_cast<DWORD>(std::size(opt_in)));
-    state.enabled = length > 0 && length < std::size(opt_in) &&
-                    (_wcsicmp(opt_in, L"1") == 0 || _wcsicmp(opt_in, L"true") == 0 ||
-                     _wcsicmp(opt_in, L"on") == 0);
-  }
-  if (!state.enabled) {
-    return;
-  }
   if (state.file != INVALID_HANDLE_VALUE && state.written < kMaxFileBytes) {
     return;
   }
@@ -114,7 +101,30 @@ bool has_content(const char *name, std::string_view details) {
 
 } // namespace
 
+// One atomic load on the warm path. First use can race across UI threads.
+bool enabled() noexcept {
+  static_assert(std::atomic<int>::is_always_lock_free);
+  static constinit std::atomic<int> cached{-1};
+  const int value = cached.load(std::memory_order_relaxed);
+  if (value >= 0)
+    return value != 0;
+  static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+  InitOnceExecuteOnce(&once, [](PINIT_ONCE, PVOID, PVOID *) -> BOOL {
+    wchar_t opt_in[16]{};
+    const DWORD n = GetEnvironmentVariableW(L"FUSION_TSF_DIAGNOSTICS", opt_in,
+                                            static_cast<DWORD>(std::size(opt_in)));
+    cached.store(n && n < std::size(opt_in) &&
+                     (!_wcsicmp(opt_in, L"1") || !_wcsicmp(opt_in, L"true") ||
+                      !_wcsicmp(opt_in, L"on")),
+                 std::memory_order_relaxed);
+    return TRUE;
+  }, nullptr, nullptr);
+  return cached.load(std::memory_order_relaxed) == 1;
+}
+
 void event(const char *name, const char *details) {
+  if (!enabled())
+    return;
   LogState &state = log_state();
   std::lock_guard<win32::SrwMutex> guard(state.mutex);
   ensure_open_locked(state);
@@ -145,6 +155,8 @@ void info(const char *name, const char *details) { event(name, details); }
 void warn(const char *name, const char *details) { event(name, details); }
 
 void diagf(const char *name, const char *fmt, ...) {
+  if (!enabled())
+    return;
   char buffer[512];
   va_list args;
   va_start(args, fmt);

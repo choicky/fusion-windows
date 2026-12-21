@@ -894,8 +894,10 @@ STDMETHODIMP TextService::Deactivate() {
   client_id_ = TF_CLIENTID_NULL;
   // R53 measurement: the last key may still be waiting for its K, and a T that answered TRUE
   // with no K is only knowable at the next key — or here, where the thread stops receiving them.
-  key_pairing().flush();
-  diag::diagf("KEY_PAIRING", "%s", key_pairing().summary().c_str());
+  if (diag::enabled()) {
+    key_pairing().flush();
+    diag::diagf("KEY_PAIRING", "%s", key_pairing().summary().c_str());
+  }
   // TSF contract: release the thread manager before returning.
   thread_mgr_.reset();
   return S_OK;
@@ -1164,7 +1166,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   // R53 measurement: every K is counted, including the ones this service refuses, because the
   // counters answer "did the host call T and K for the same key" and a refusal is still a K.
   const std::uint64_t seq = key_pairing().on_key_down(key_event_id(wparam, lparam));
-  if (key_pairing().summary_due())
+  if (diag::enabled() && key_pairing().summary_due())
     diag::diagf("KEY_PAIRING", "%s", key_pairing().summary().c_str());
   if (handling_key_) {
     // D072 §7.5: key-callback reentrancy is not assumed impossible; refuse to

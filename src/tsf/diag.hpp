@@ -8,6 +8,9 @@
 
 namespace fusion::tsf::diag {
 
+// Process opt-in, cached on first use. Missing or invalid settings disable logging.
+bool enabled() noexcept;
+
 // Append one structured line: event name plus pre-formatted details.
 // Thread-safe. First use opens the log file lazily; the path is taken from the
 // FUSION_TSF_LOG environment variable (exact file path) and otherwise defaults
