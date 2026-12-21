@@ -4,6 +4,7 @@
 
 #include "tsf/key_pairing.hpp"
 #include "tsf/diag_summary.hpp"
+#include "tsf/key_sample.hpp"
 
 #include <cstdio>
 #include <stdexcept>
@@ -53,6 +54,11 @@ void measurement_cases() {
     require(h.buckets[i] == 1 && h.buckets[i + 1] == 1 && h.n == 2 &&
                 h.sum_us == 2 * edge - 1 && h.max_us == edge, "bucket boundary");
   }
+  KeySample sample{[]() noexcept -> KeySample::Tick { return 13; }};
+  sample.finish_send(1, true);
+  require(!sample.sent && !sample.rpc, "unwritten request counted as RPC");
+  sample.finish_send(8, false);
+  require(sample.sent && sample.rpc == 5, "missing RPC sample");
   ++w.outcomes.bind_refused;
   w.complete(true, true, false, 1, 2, 0);
   w.complete(false, false, true, 20, 2, 5);

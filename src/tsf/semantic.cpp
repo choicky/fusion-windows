@@ -616,10 +616,8 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   auto *sample = KeySample::current;
   const auto start = sample ? sample->clock() : 0;
   const auto batch = real_backend_->send(stimulus);
-  if (sample) {
-    sample->rpc += sample->clock() - start;
-    sample->sent = true;
-  }
+  if (sample)
+    sample->finish_send(start, batch.transport_generated);
   decision.backend_session_id = batch.backend_session_id;
   decision.stimulus_id = batch.stimulus_id;
   decision.operation_count = batch.operations.size();

@@ -10,6 +10,15 @@ struct KeySample {
   Tick (*clock)() noexcept;
   Tick link{}, rpc{};
   bool sent{}, link_failed{}, fail_open{};
+  // A transport-generated Forward proves no request bytes were written.
+  // Keep its elapsed time local. Uncertain writes and timeouts still count.
+  void finish_send(Tick start, bool transport_generated) noexcept {
+    if (!transport_generated) {
+      rpc += clock() - start;
+      sent = true;
+    }
+  }
+
   inline static thread_local KeySample *current = nullptr;
 };
 } // namespace fusion::tsf
