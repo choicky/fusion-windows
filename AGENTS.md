@@ -26,9 +26,12 @@ build a parallel Windows governance framework.
   authority; current Windows stage status is read from D072 §22/§25 plus the merged
   `main` reality.
 - Important assumptions must be checked against the current source and real tests, not
-  against document wording, history, memory, or interface names alone. If accepted
-  design conflicts with latest source/API/tests, STOP and report the conflict; do not
-  silently pick one side.
+  against document wording, history, memory, or interface names alone. Any difference
+  between an accepted design and the latest source/API/tests is handled per
+  `fusion-controller/AGENTS.md` → 「事实来源与设计核对」: a substantive conflict stops
+  work and is reported; a pure clarification proceeds and is listed under
+  "Design clarifications" in the PR body; when unsure, treat it as a substantive
+  conflict; never silently pick one side.
 
 ## 9.2 Task scope / Change Contract
 
@@ -96,9 +99,10 @@ current authority). Distinguish `CLOSED / VERIFIED`, `BLOCKER`, `VALIDATION DEBT
 
 ## 9.8 Windows Hard Stop
 
-Hard Stop only for architecture-level conflicts, for example: an accepted D072
-responsibility boundary cannot be implemented; a backend would have to become the
-Windows ownership authority; recovery would redefine ownership; two document
+Hard Stop for any substantive conflict (`fusion-controller/AGENTS.md` →
+「事实来源与设计核对」) and for these Windows architecture-level conflicts: an
+accepted D072 responsibility boundary cannot be implemented; a backend would have to
+become the Windows ownership authority; recovery would redefine ownership; two document
 materialization authorities would become necessary; correctness would require competing
 causal ledgers; or a forbidden dependency/layer must be modified. Ordinary
 compiler / CMake / test / harness / format problems are **not** Hard Stops — fix them
@@ -118,10 +122,11 @@ normal review handoff. Do not treat `/tmp` as project authority.
 
 ## 9.10 Git / PR workflow
 
-For meaningful implementation: authority/current-source check → task branch/worktree →
-Change Contract → minimal implementation → local validation → complete actual + negative
-diff review → commit → push → one coherent PR → independent review → blocker-only repair
-if needed → targeted re-review → owner merge decision.
+For meaningful implementation: authority/current-source check (including the
+pre-implementation design check in `fusion-controller/AGENTS.md` → 「实现与验证流程」)
+→ task branch/worktree → Change Contract → minimal implementation → local validation →
+complete actual + negative diff review → commit → push → one coherent PR → independent
+review → blocker-only repair if needed → targeted re-review → owner merge decision.
 
 - Branch namespace follows D076 §1a: `main` is the only long-lived trunk; task branches
   use `feature/*`, `fix/*`, `docs/*`, optional `experiment/*`, `integration/*` (only when
@@ -138,7 +143,8 @@ editing, building, testing, formatting, ordinary in-scope build/test repair, com
 pushing the task branch, and opening the requested PR. Do not repeatedly ask permission
 for routine steps. Stop for genuine product/architecture ambiguity, scope expansion, a
 destructive/irreversible action, credentials/secrets/signing/payment/security-sensitive
-action, a conflict with Accepted Authority, or an explicit Hard Stop.
+action, a substantive conflict with Accepted Authority (`fusion-controller/AGENTS.md` →
+「事实来源与设计核对」), or an explicit Hard Stop; pure clarifications proceed as in §9.1.
 
 ## 9.12 Documentation maintenance
 
