@@ -1,6 +1,7 @@
 #include "host/host_server.hpp"
 
 #include "host/host_diag.hpp"
+#include <chrono>
 #include "fusion/host_health.hpp"
 #include "fusion/settings_protocol.hpp"
 
@@ -1148,11 +1149,21 @@ void HostServer::Connection::handle_send(const std::vector<std::uint8_t> &payloa
   host_stimulus.binding = it->second;
 
   BackendBatch batch;
+  using Clock = std::chrono::steady_clock;
+  const bool measure = fusion::host::diag::enabled();
+  const auto start_ms = measure ? GetTickCount64() : 0;
+  const auto start = measure ? Clock::now() : Clock::time_point{};
+  Clock::time_point end{};
   {
     std::lock_guard lock(backend_mutex);
     batch = backend.send(host_stimulus);
+    if (measure)
+      end = Clock::now();
     health.observe(backend);
   }
+  if (measure)
+    fusion::host::diag::sample_send(start_ms, static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(end - start).count()));
 
   // Return the client's full original binding in the response.
   batch.binding = stimulus->binding;

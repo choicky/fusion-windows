@@ -237,8 +237,15 @@ powershell -ExecutionPolicy Bypass -File tools/tsf/unregister.ps1 <build>\Fusion
 
 Activate the service per application through the input-method switcher
 ("Fusion Stage 2.5"). With `FUSION_TSF_DIAGNOSTICS=1`, technical diagnostics go to `%LOCALAPPDATA%\fusion-tsf\`
-(or exactly `FUSION_TSF_LOG` when set, one file per process, bounded 2 MiB);
-they trace key arrival → classification → ownership → backend verdict →
+in `fusion-tsf-<pid>.log` and `fusion-summary-tsf-<pid>.log`. Setting `FUSION_TSF_LOG`
+selects the exact detail path and a sibling `fusion-summary-<basename>` (add `.log` if absent).
+The summary starts with `PROCESS exe=<name>`, the executable basename only, sanitized
+to `[A-Za-z0-9._+-]` and limited to 64 characters. It records cumulative pairing and
+windowed latency and outcomes every 200 key-down callbacks and on deactivation.
+Each stream has its own 2 MiB limit. Detail starts over, summary stops appending.
+No TIP log pruning runs. Delete both logs after measurement. Share the archive
+only with people you trust to see the application names.
+Detail events trace key arrival → classification → ownership → backend verdict →
 edit-session request/outer/inner results → mutation/readback → terminal
 disposition, plus focus/context/fencing events. Diagnostics never change
 behavior. `FusionTsfProfile.exe on|off|query` activates the fixture, restores the
@@ -670,7 +677,14 @@ tray startup or for manual recovery at the cap. Manual restarts do not count.
 **Local evidence.** Automatic attempts, skipped triggers and the cap are recorded in
 `%LOCALAPPDATA%\fusion-tray\recovery.log` even with diagnostics off. This technical log
 rotates at 256 KiB with one previous file. **Open log folder** opens the separate
-`%LOCALAPPDATA%\fusion-host` directory. Host diagnostics are opt-in. With diagnostics
+`%LOCALAPPDATA%\fusion-host` directory. With `FUSION_HOST_DIAGNOSTICS=1`,
+`fusion-host-<pid>.log` recreates at 2 MiB (five newest files kept). A separate
+`fusion-summary-host-<pid>.log` records latency windows and sends taking at least
+50 ms, without application names. It stops appending at 2 MiB and keeps the
+20 newest summary files. Delete both sets after measurement. On a name collision, both TIP and Host
+summaries take the first free suffix before `.log` (`-2`, `-3`, …), including
+TIP overrides. Treat each file as a separate process lifetime. Suffixed Host
+files count toward the same 20-file limit. With diagnostics
 enabled, automatic recovery of an unhealthy Host can write a full memory dump before
 signalling stop, only when the log's startup time matches that process. Manual restarts
 and exits produce no automatic dump. The two newest dumps are kept. **Never upload

@@ -20,10 +20,13 @@
 // ones deleted, so the directory holds at most kRetentionFiles including this
 // process's own log. The restart tool handles dump retention separately.
 //
+// Opt-in fusion-summary-host-<pid>.log stops at 2 MiB. Keep the newest
+// 20 independently, including numeric suffixes used on collisions. No application identities. Delete logs after measurement.
 // Content policy (U3): technical fields only — no key codes, pinyin, preedit,
 // candidate or commit text, and no per-key lines. A detail that accidentally
 // carries one of the privacy markers is replaced by "privacy=redacted".
 
+#include "latency.hpp"
 #include <cstddef>
 #include <string>
 
@@ -35,13 +38,18 @@ void initialize();
 
 // True when the log is enabled (reads the opt-in if initialize() has not run).
 bool enabled();
+// Call after opt-in only. Aggregate one backend send and flush the tail after join.
+void sample_send(std::uint64_t start_ms, std::uint64_t elapsed_us) noexcept;
+void flush_latency() noexcept;
 
 // Append one structured line: event name plus pre-formatted technical details.
 // Thread-safe; a no-op while disabled; any failure is silently ignored.
 void event(const char *name, const char *details);
+// Technical summary only. Silently stops at the first line exceeding the cap.
+void summary(const char *name, const char *details);
 
 // Upper bound honored for the auto-truncate behaviour (same as the TSF log).
-inline constexpr std::size_t kMaxFileBytes = 2u * 1024u * 1024u;
+inline constexpr std::size_t kMaxFileBytes = measurement::file_limit;
 
 // Files kept in the directory, including this process's own.
 inline constexpr int kRetentionFiles = 5;

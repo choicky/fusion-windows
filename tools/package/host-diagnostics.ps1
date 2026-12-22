@@ -3,6 +3,11 @@
 # Opting in also allows a local full-memory dump before automatic recovery
 # of a fenced Host with matching startup evidence. Dumps can contain typed
 # text. Never upload them. The technical tray recovery.log is always enabled.
+# Opt-in only: fusion-host-<pid>.log recreates at 2 MiB (five files).
+# fusion-summary-host-<pid>.log stops appending at 2 MiB (20 newest files,
+# including suffixed files created on PID reuse).
+# Only separate TIP summaries contain PROCESS exe=<sanitized basename>.
+# Delete diagnostic logs after measurement. Status checks the detail file.
 # The Host log default stays OFF. This helper turns the log on or off for *this user*
 # only, through the same environment variable the Host reads at startup
 # (FUSION_HOST_DIAGNOSTICS = 1), restarts the Host, and then **verifies the effect on

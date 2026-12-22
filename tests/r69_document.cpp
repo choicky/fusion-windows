@@ -1,6 +1,7 @@
 #include "tsf_edit_fixture.hpp"
 #include "ipc/ipc_backend.hpp"
 #include "tray/recovery.hpp"
+#include "r53_transport.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -115,6 +116,7 @@ void run(std::string_view test) {
       const Binding binding{31, 1, 1};
       require(client.bind(binding), "fault binding");
       const auto batch = client.send({binding, 1});
+      require(measured_send_matches(batch, true), "post-write response timeout RPC accounting");
       require(batch.disposition == BackendBatch::Disposition::Reject &&
               !batch.transport_generated, "post-write timeout rejects");
     }

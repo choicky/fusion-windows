@@ -1,6 +1,7 @@
 #include "tsf/context_registry.hpp"
 
 #include "tsf/diag.hpp"
+#include "tsf/key_sample.hpp"
 #include "tsf/lifecycle.hpp"
 #include "tsf/observation.hpp"
 
@@ -151,6 +152,15 @@ ContextEntry *ContextRegistry::resolve(ITfContext *pic, ITfThreadMgr *thread_mgr
     touch(*found);
     return found;
   }
+  // Only cold resolution belongs to k_link. A warm lookup is local work.
+  struct ColdSpan {
+    KeySample *sample = KeySample::current;
+    KeySample::Tick start = sample ? sample->clock() : 0;
+    ~ColdSpan() {
+      if (sample)
+        sample->link += sample->clock() - start;
+    }
+  } span;
   if (!qi<IUnknown>(pic, IID_IUnknown) || !backend)
     return nullptr;
 
@@ -158,8 +168,11 @@ ContextEntry *ContextRegistry::resolve(ITfContext *pic, ITfThreadMgr *thread_mgr
   // Bounded reconnect on the context path: a Host that became available after
   // the context was first needed is reachable without an IME switch. Failure is
   // fail-open (the key stays application-owned), never a semantic verdict.
-  if (!backend->ensure_link(std::chrono::milliseconds(200)))
+  if (!backend->ensure_link(std::chrono::milliseconds(200))) {
+    if (span.sample)
+      span.sample->link_failed = true;
     return nullptr;
+  }
 #endif
   sweep_dead(teardown);
   ComRef<ITfDocumentMgr> document;
