@@ -11,9 +11,12 @@ struct KeySample {
   Tick link{}, rpc{};
   bool sent{}, link_failed{}, fail_open{};
   // A transport-generated Forward proves no request bytes were written.
-  // Keep its elapsed time local. Uncertain writes and timeouts still count.
+  // Count that key as a link failure. Uncertain writes and post-write
+  // timeouts still contribute to the RPC series.
   void finish_send(Tick start, bool transport_generated) noexcept {
-    if (!transport_generated) {
+    if (transport_generated) {
+      link_failed = true;
+    } else {
       rpc += clock() - start;
       sent = true;
     }

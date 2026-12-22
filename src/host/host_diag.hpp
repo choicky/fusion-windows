@@ -21,7 +21,7 @@
 // process's own log. The restart tool handles dump retention separately.
 //
 // Opt-in fusion-summary-host-<pid>.log stops at 2 MiB. Keep the newest
-// 20 independently. No application identities. Delete logs after measurement.
+// 20 independently, including numeric suffixes used on collisions. No application identities. Delete logs after measurement.
 // Content policy (U3): technical fields only — no key codes, pinyin, preedit,
 // candidate or commit text, and no per-key lines. A detail that accidentally
 // carries one of the privacy markers is replaced by "privacy=redacted".

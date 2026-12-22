@@ -681,9 +681,10 @@ rotates at 256 KiB with one previous file. **Open log folder** opens the separat
 `fusion-host-<pid>.log` recreates at 2 MiB (five newest files kept). A separate
 `fusion-summary-host-<pid>.log` records latency windows and sends taking at least
 50 ms, without application names. It stops appending at 2 MiB and keeps the
-20 newest summary files. Delete both sets after measurement. A pre-existing
-summary path (including a reused PID) is left untouched by the new writer,
-so start with a clean measurement directory. With diagnostics
+20 newest summary files. Delete both sets after measurement. On a name collision, both TIP and Host
+summaries take the first free suffix before `.log` (`-2`, `-3`, …), including
+TIP overrides. Treat each file as a separate process lifetime. Suffixed Host
+files count toward the same 20-file limit. With diagnostics
 enabled, automatic recovery of an unhealthy Host can write a full memory dump before
 signalling stop, only when the log's startup time matches that process. Manual restarts
 and exits produce no automatic dump. The two newest dumps are kept. **Never upload

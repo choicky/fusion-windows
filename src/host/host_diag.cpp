@@ -152,9 +152,12 @@ void initialize_locked(LogState &state) {
     apply_retention(kFilePattern, kRetentionFiles);
     open_locked(state);
     const auto directory = directory_path();
-    const auto name = summary_prefix + std::to_wstring(GetCurrentProcessId()) + L".log";
-    if (!directory.empty() && state.summary.open(directory + L'\\' + name))
-      apply_retention(std::wstring(summary_prefix) + L"*.log", summary_retention, name);
+    if (!directory.empty()) {
+      auto path = directory + L'\\' + summary_prefix + std::to_wstring(GetCurrentProcessId()) + L".log";
+      if (state.summary.open(path))
+        apply_retention(std::wstring(summary_prefix) + L"*.log", summary_retention,
+                        path.substr(directory.size() + 1));
+    }
   }
   state.initialized = true;
 }

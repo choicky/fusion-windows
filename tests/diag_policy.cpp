@@ -125,6 +125,51 @@ void privacy(const fs::path &detail, const fs::path &summary, auto event, auto w
   }
 }
 
+void collision_checks(const std::string &mode) {
+  const bool is_host = mode == "collision-host";
+  const bool custom = mode == "collision-override";
+  const auto pid = std::to_string(GetCurrentProcessId());
+  const auto root = fs::temp_directory_path() / (mode + pid);
+  const auto dir = root / (is_host ? "fusion-host" : "fusion-tsf");
+  require(fs::create_directories(dir), "collision scratch");
+  const auto stem = custom ? "fusion-summary-probe" :
+      (is_host ? "fusion-summary-host-" : "fusion-summary-tsf-") + pid;
+  const auto path = [&](const char *suffix) { return dir / (stem + suffix + ".log"); };
+  const std::string prior = "ts=1 pid=1 tid=1 PROCESS exe=previous.exe\r\n";
+  for (const char *suffix : {"", "-2", "-4"})
+    std::ofstream(path(suffix), std::ios::binary) << prior;
+  require(SetEnvironmentVariableW(L"LOCALAPPDATA", root.c_str()), "collision root");
+  if (is_host) {
+    require(SetEnvironmentVariableW(L"FUSION_HOST_DIAGNOSTICS", L"1"), "host diagnostics");
+    host::initialize();
+    host::sample_send(1, 7);
+    host::flush_latency();
+  } else {
+    const auto override_path = dir / "probe";
+    require(SetEnvironmentVariableW(L"FUSION_TSF_LOG", custom ? override_path.c_str() : nullptr) &&
+                SetEnvironmentVariableW(L"FUSION_TSF_DIAGNOSTICS", L"1"), "TIP diagnostics");
+    tip::event("START", "");
+    tip::summary("KEY_PAIRING", "t=1");
+    tip::summary("DEACTIVATE", "");
+  }
+  for (const char *suffix : {"", "-2", "-4"}) {
+    std::ifstream input(path(suffix), std::ios::binary);
+    require(std::string(std::istreambuf_iterator<char>(input), {}) == prior, "old file changed");
+  }
+  const auto log = read_log(path("-3"));
+  require(log.find(" pid=" + pid + " ") != log.npos, "missing new process");
+  if (is_host) {
+    require(log.find("HOST_LATENCY series=host_invoke") != log.npos &&
+                log.find(" PROCESS ") == log.npos, "Host collision");
+    host::reset_for_tests();
+  } else {
+    require(log.find(" PROCESS exe=diag_policy.exe\n") < log.find('\n') &&
+                log.find(" PROCESS ") == log.rfind(" PROCESS ") &&
+                log.find(" KEY_PAIRING t=1\n") != log.npos &&
+                log.ends_with(" DEACTIVATE \n"), "incomplete suffixed summary");
+  }
+}
+
 void host_checks(bool on) {
   const auto root = fs::temp_directory_path() / ("host-policy-" + std::to_string(GetCurrentProcessId()));
   const auto dir = root / "fusion-host";
@@ -137,7 +182,8 @@ void host_checks(bool on) {
     fs::create_directories(dir);
     for (int i = 0; i < 24; ++i) {
       for (const char *prefix : {"fusion-host-", "fusion-summary-host-"}) {
-        const auto f = dir / (prefix + std::to_string(900000 + i) + ".log");
+        const auto f = dir / (prefix + std::to_string(900000 + i) +
+                              (i == 23 ? "-2.log" : ".log"));
         std::ofstream(f).put('x');
         fs::last_write_time(f, fs::file_time_type::clock::now() - std::chrono::hours(24 - i));
       }
@@ -215,6 +261,10 @@ int main(int argc, char **argv) {
   try {
     require(argc == 2, "mode required");
     const std::string mode(argv[1]);
+    if (mode.starts_with("collision-")) {
+      collision_checks(mode);
+      return 0;
+    }
     if (mode == "host-off" || mode == "host-on") {
       host_checks(mode == "host-on");
       return 0;

@@ -18,6 +18,7 @@ bool enabled() noexcept;
 // to %LOCALAPPDATA%\fusion-tsf\fusion-tsf-<pid>.log.
 // Opt-in fusion-summary-tsf-<pid>.log (override: sibling fusion-summary-<basename>
 // with .log added if missing) starts with PROCESS exe=<sanitized basename>.
+// Collisions use the first free numeric suffix starting at -2 before .log.
 // Only detail recreates. No TIP pruning. Delete both after measurement.
 void event(const char *name, const char *details);
 // Technical summary only. Silently stops at the first line exceeding the cap.

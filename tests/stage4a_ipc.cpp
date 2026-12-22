@@ -58,6 +58,7 @@
 #include "ipc/pipe_security.hpp"
 #include "ipc/pipe_server.hpp"
 #include "tsf/semantic.hpp"
+#include "r53_transport.hpp"
 #ifdef FUSION_WITH_FCITX5
 #include "stage4a_libime_prefix.h"
 #endif
@@ -2302,6 +2303,8 @@ void test_hostserver_multi_client() {
         const auto stimulus =
             character_stimulus(client_binding, static_cast<std::uint64_t>(i), 'a');
         const BackendBatch batch = client.send(stimulus);
+        if (i == 1)
+          require(fusion::test::measured_send_matches(batch, true), "Written RPC accounting");
         if (batch.disposition != BackendBatch::Disposition::Consumed ||
             batch.binding != client_binding || batch.stimulus_id != stimulus.stimulus_id ||
             batch.backend_session_id != fake->sid || batch.operations.size() != 1) {
@@ -2403,6 +2406,7 @@ void test_hostserver_transport_failure() {
     IpcBackend client(test_pipe_name(L"never-connected"));
     const auto stimulus = character_stimulus({42, 7, 3}, 99, 'a');
     const BackendBatch batch = client.send(stimulus);
+    require(fusion::test::measured_send_matches(batch, false), "link down accounting");
     require(batch.disposition == BackendBatch::Disposition::Forward, "never connected -> Forward");
     require(batch.operations.empty(), "never connected -> no operations");
     require(batch.binding == stimulus.binding, "never connected -> binding preserved");
@@ -2448,6 +2452,7 @@ void test_hostserver_transport_failure() {
 
     const auto stimulus = character_stimulus({5, 1, 2}, 7, 'a');
     const BackendBatch batch = client.send(stimulus);
+    require(fusion::test::measured_send_matches(batch, false), "NotWritten accounting");
     require(batch.disposition == BackendBatch::Disposition::Forward, "write failure -> Forward");
     require(batch.operations.empty(), "write failure -> no operations");
     require(batch.binding == stimulus.binding, "write failure -> binding preserved");
@@ -2527,6 +2532,7 @@ void test_hostserver_transport_failure() {
 
     const auto stimulus = character_stimulus({11, 1, 1}, 21, 'c');
     const BackendBatch batch = client.send(stimulus);
+    require(fusion::test::measured_send_matches(batch, true), "Uncertain accounting");
     require(partial_seen.load() && partial_bytes.load() > 0,
             "uncertain-write: server accepted part of the request frame");
     require(batch.disposition != BackendBatch::Disposition::Forward,

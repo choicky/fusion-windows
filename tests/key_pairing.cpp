@@ -56,15 +56,19 @@ void measurement_cases() {
   }
   KeySample sample{[]() noexcept -> KeySample::Tick { return 13; }};
   sample.finish_send(1, true);
-  require(!sample.sent && !sample.rpc, "unwritten request counted as RPC");
+  require(sample.link_failed && !sample.sent && !sample.rpc, "unwritten request counted as RPC");
+  sample.link_failed = false;
   sample.finish_send(8, false);
   require(sample.sent && sample.rpc == 5, "missing RPC sample");
   ++w.outcomes.bind_refused;
   w.complete(true, true, false, 1, 2, 0);
+  require(w.outcomes.k_link_fail == 1 && !w.outcomes.k_local_only && !w.rpc.n,
+          "link failure counted as local or RPC");
+  w.complete(false, false, false, 1, 0, 0);
   w.complete(false, false, true, 20, 2, 5);
   require(w.outcomes.line(w.window_seq) ==
               "window_seq=1 t_true_k_fail_open=1 bind_refused=1 k_link_fail=1 k_rpc=1 "
-              "k_local_only=1 t_k_time_shifted=1" && w.rpc.n == 1 && w.local.sum_us == 13,
+              "k_local_only=1 t_k_time_shifted=1" && w.rpc.n == 1 && w.local.sum_us == 14,
           "outcome contract");
   for (const auto &line : {w.outcomes.line(1), w.total.line("k_total", 1, 2, 3)})
     require(line.find("vk") == line.npos && line.find("scan") == line.npos &&

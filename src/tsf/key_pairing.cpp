@@ -112,8 +112,12 @@ std::string KeyOutcomes::line(std::uint64_t seq) const {
 void KeyWindow::complete(bool lost, bool failed_link, bool sent, std::uint64_t elapsed,
                          std::uint64_t link_us, std::uint64_t rpc_us) noexcept {
   outcomes.t_true_k_fail_open += lost;
-  outcomes.k_link_fail += failed_link;
-  ++(sent ? outcomes.k_rpc : outcomes.k_local_only);
+  if (sent)
+    ++outcomes.k_rpc;
+  else if (failed_link)
+    ++outcomes.k_link_fail;
+  else
+    ++outcomes.k_local_only;
   total.add(elapsed);
   link.add(link_us);
   if (sent)

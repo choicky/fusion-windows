@@ -352,6 +352,7 @@ if(BUILD_TESTING)
     # FusionHost.exe + real Fcitx mode needs FUSION_WITH_FCITX5.
     add_executable(stage4a
       tests/stage4a_ipc.cpp
+      src/tsf/key_pairing.cpp
       src/ipc/pipe_client.cpp
       src/ipc/pipe_server.cpp
       src/ipc/pipe_security.cpp
@@ -496,6 +497,9 @@ if(BUILD_TESTING)
     target_compile_options(r53_overhead PRIVATE /W4 /WX /utf-8)
     add_executable(diag_policy tests/diag_policy.cpp src/tsf/diag.cpp src/tsf/key_map.cpp
       src/tsf/key_pairing.cpp src/host/host_diag.cpp)
+    foreach(mode tip override host)
+      add_test(NAME diag_collision_${mode} COMMAND diag_policy collision-${mode})
+    endforeach()
     add_test(NAME diag_host_default_off COMMAND diag_policy host-off)
     add_test(NAME diag_host_summary_retention COMMAND diag_policy host-on)
     target_include_directories(diag_policy PRIVATE src)
