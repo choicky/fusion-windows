@@ -12,6 +12,7 @@
 
 - **中英文混合输入**：不用切换到英文，拼音和英文可以连着打。例如全拼输入 `woxiangmaiiphone`，候选里就有“我想买iPhone”。
 - **词库管理**：在设置里直接下载雾凇、白霜、万象、中文维基等第三方词库，也可以导入自己的 `.dict` 或 `.txt` 词库。每个词库都能单独启用、停用或删除，下载的词库还能更新。
+- **墨奇辅助码筛选**：同音字太多时，按筛选键再输入一两位墨奇码，就能缩小候选范围。也可以改用笔画筛选，或者关闭。
 - **三种候选窗口布局**：竖排、横排和自动卷轴。自动卷轴平时只有一行，翻页时展开成多行。
 - **中文设置界面**：常用选项都能在窗口里改，不用编辑配置文件。
 - **按键在本机处理**：安装和日常输入都不需要联网。选择下载第三方词库时才需要网络。
@@ -103,6 +104,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 
 - **Mixed Chinese–English typing.** Type Pinyin and English together without switching modes. In full Pinyin, `woxiangmaiiphone` offers 我想买iPhone as a candidate.
 - **Dictionary management.** Download third-party dictionaries such as Rime Ice, Rime Frost, Wanxiang and Chinese Wikipedia from the settings app, or import your own `.dict` or `.txt` files. Each one can be enabled, disabled or removed separately, and downloaded ones can be updated.
+- **MoQi auxiliary-code filtering.** When many characters share a reading, press the filter key and type one or two MoQi code letters to narrow the list. You can use stroke filtering instead or turn it off.
 - **Three candidate layouts.** Vertical, horizontal and auto-scroll, which starts as one row and expands when you page.
 - **A settings app in Chinese.** Change common options in a window instead of editing configuration files.
 - **Keys are processed on your PC.** Installation and everyday typing need no network connection. Downloading an optional third-party dictionary does.
