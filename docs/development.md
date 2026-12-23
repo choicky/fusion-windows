@@ -1,24 +1,8 @@
-# Fusion Windows
+# Fusion Windows development notes
 
-Windows product implementation for the Fusion Enhanced IME line. Today it is a
-portable, sans-IO C++20 correctness core (`FusionCore`), a deterministic test-only
-scheduler and fault harness (`FusionMock`), a minimal semantic Mock Backend with
-an explicit Host-side boundary (`fusion::Host`) that translates backend semantic
-intent into existing FusionCore operations, and a Stage 2.5 real Windows TSF/COM
-development shell (`FusionTsf`). Stage 3B/3C provide the real Fcitx5 backend PoC
-and faithful frontend path. Stage 4A adds an out-of-process Fcitx Host
-(`FusionHost.exe`) connected by length-prefixed binary IPC over a local Named Pipe;
-Stage 4B adds Host-incarnation identity, a bounded product-path reconnect, explicit
-semantic readiness and incarnation fencing. Stage 5 projects the engine's candidate
-page, its panel text rows and the displayed preedit (format segments + engine cursor)
-across that same IPC path, presents the preedit as a styled TSF composition with the
-engine caret, and renders a first minimal in-process candidate surface that turns a
-pointer hit into an explicit non-key candidate action.
-There is no end-user Windows input product yet; independent review is required
-before further integration.
-
-**Current implementation snapshot.** Current Windows stage status is authoritative in D072
-§22/§25 and is not duplicated here.
+Implementation notes, local validation and build instructions for contributors. The product
+overview is in the [README](../README.md). Stage sections describe the design as each stage
+introduced it. For current status read the controller authorities below.
 
 ## Project authority
 
@@ -29,7 +13,7 @@ Normative cross-platform requirements, decisions, roadmap and architecture live 
   [fusion-controller D072 / windows-architecture.md](https://github.com/choicky/fusion-controller/blob/main/docs/windows-architecture.md)
 - Branch governance authority —
   [fusion-controller D076 / branch-policy.md](https://github.com/choicky/fusion-controller/blob/main/docs/branch-policy.md)
-- Repository-local execution rules — [AGENTS.md](AGENTS.md)
+- Repository-local execution rules — [AGENTS.md](../AGENTS.md)
 
 `fusion-windows` owns the Windows product implementation, its tests, and this
 repository entry point only.
@@ -39,7 +23,7 @@ repository entry point only.
 - `include/fusion/core.hpp` — portable FusionCore public model (Key/Kind/Result/Ticket, …).
 - `include/fusion/host.hpp` — Stage 2 `fusion::Host` Host-side boundary (backend `Intent` → Core operations).
 - `include/fusion/backend.hpp` — Stage 3B/4A/5 `fusion::Backend` interface and `BackendStimulus`/`BackendBatch`/`BackendOperation` types, plus the Stage 5 `CandidatePage`/`CandidateEntry`/`CandidateLayout` page projection and the non-key candidate action stimulus types.
-- `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is 4 since the Stage 5 closure (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows).
+- `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is defined there (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows).
 - `src/core.cpp` — FusionCore implementation.
 - `src/tsf/` — Stage 2.5 real TSF/COM development shell (`FusionTsf` DLL): service, edit sessions, key map, semantic adapter, diagnostics, registration; `lifecycle.hpp` (Stage 4C) holds the lifecycle obligation table and the teardown summary shared by the sinks and their tests; `candidate_view.{hpp,cpp}` (Stage 5) is the minimal in-process candidate surface that paints the projected panel (geometry and hit testing live in the portable `candidate_layout.hpp`) and reports a pointer hit as a non-key action (the DLL links only GDI32/USER32 for it, never Fcitx/LibIME); `display_attribute.{hpp,cpp}` + `preedit_presentation.hpp` present the Fcitx preedit format as TSF display attributes and the engine cursor as the composition caret. The TSF DLL builds on WIN32+MSVC regardless of `FUSION_WITH_FCITX5`. When `FUSION_WITH_FCITX5` is ON, it additionally links the IPC backend to talk to FusionHost.exe.
 - `src/ipc/` — Stage 4A IPC transport: `pipe_client.{hpp,cpp}` (overlapped I/O client), `pipe_server.{hpp,cpp}` (per-connection multi-instance server, Host-side only), `pipe_security.{hpp,cpp}` (per-user pipe name, server identity verification, security descriptor), `ipc_backend.{hpp,cpp}` (Backend over IPC).
@@ -236,7 +220,7 @@ powershell -ExecutionPolicy Bypass -File tools/tsf/unregister.ps1 <build>\Fusion
 ```
 
 Activate the service per application through the input-method switcher
-("Fusion Stage 2.5"). With `FUSION_TSF_DIAGNOSTICS=1`, technical diagnostics go to `%LOCALAPPDATA%\fusion-tsf\`
+(the entry is named by `kProfileDescription` in `src/tsf/register.cpp`). With `FUSION_TSF_DIAGNOSTICS=1`, technical diagnostics go to `%LOCALAPPDATA%\fusion-tsf\`
 in `fusion-tsf-<pid>.log` and `fusion-summary-tsf-<pid>.log`. Setting `FUSION_TSF_LOG`
 selects the exact detail path and a sibling `fusion-summary-<basename>` (add `.log` if absent).
 The summary starts with `PROCESS exe=<name>`, the executable basename only, sanitized
@@ -268,7 +252,7 @@ backend and serves IPC requests from connected TSF DLL clients.
 payload_length][1 byte: message_type][N bytes: payload]`. Strict
 request/response alternation per connection. All deserialization is fail-closed
 and rejects trailing bytes. Message types: Hello, Bind, Reset, Unbind, Send.
-The Hello handshake exchanges `protocol_version` (currently 4) and the backend
+The Hello handshake exchanges `protocol_version` and the backend
 `session_id`; since Stage 4B every Host response payload is prefixed with the
 responding Host incarnation (`[8 bytes: host_incarnation]`). Version mismatch
 returns version=0 and the client disconnects, so a mixed Stage 4B/Stage 5 pairing
@@ -601,7 +585,7 @@ with `$?`/`try`/`catch`, never with `$LASTEXITCODE` (a script call does not set 
 
 Settings and the Host check the exact IPC protocol version during Hello. Windows `0.1.0` adds the required dictionary-import state field in protocol 10. If a newer Settings window meets an older running Host during an upgrade, the handshake refuses the connection before any dictionary request is sent. Relaunch components from the same build after upgrading.
 
-**Windows release versions.** [`VERSION`](VERSION) starts at `0.1.0`. Versions in the `0.x` series are for pre-1.0 testing. Increment the patch for each owner-test release and the minor version for a notable feature set. The first public release is `1.0.0`. Tag an owner-test release `v<version>`, mark it as a GitHub pre-release, and title it `Fusion for Windows <version>（测试版）`. Publish only `fusion-windows-<version>-setup.exe` and keep `fusion-windows-<version>.zip` locally as evidence. The package manifest, versioned install directory, installer display version and Settings diagnostics use `<version>+<short commit>` as the build identity. Earlier `owner-test-0.0.0-winui3+…` tags retain their original names.
+**Windows release versions.** [`VERSION`](../VERSION) starts at `0.1.0`. Versions in the `0.x` series are for pre-1.0 testing. Increment the patch for each owner-test release and the minor version for a notable feature set. The first public release is `1.0.0`. Tag an owner-test release `v<version>`, mark it as a GitHub pre-release, and title it `Fusion for Windows <version>（测试版）`. Publish only `fusion-windows-<version>-setup.exe` and keep `fusion-windows-<version>.zip` locally as evidence. The package manifest, versioned install directory, installer display version and Settings diagnostics use `<version>+<short commit>` as the build identity. Earlier `owner-test-0.0.0-winui3+…` tags retain their original names.
 
 **The single EXE installer.** `fusion-windows-<version>-setup.exe` is the distribution entry point: the user downloads it and
 runs it, with no unzip and no script. It is an NSIS 3 wrapper around the package above and adds nothing to the install
@@ -646,7 +630,7 @@ cmake -S . -B "$WorkRoot/build-release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DFU
 cmake --build "$WorkRoot/build-release"
 ```
 
-Publish the Release client using the [WinUI build instructions](src/settings-winui3/README.md#build-and-test),
+Publish the Release client using the [WinUI build instructions](../src/settings-winui3/README.md#build-and-test),
 with `"$WorkRoot/publish"` as the publish directory. Then assemble the ZIP and EXE
 with the same native roots used for the build. Packaging checks the resolved WinUI package versions against the runtime notice inventory. The dictionary catalog is staged at `bin/settings/dictionary-catalog/` and its pinned index hash, repository and release tag are recorded in `package.json`:
 
