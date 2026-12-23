@@ -2,7 +2,7 @@
 
 **中文** | [English](#fusion-input-method-for-windows)
 
-一款基于 [Fcitx5](https://github.com/fcitx/fcitx5) 的 Windows 中文输入法，支持全拼和双拼，重点改进了**中英文混合输入**和**墨奇辅助码筛选**。
+一款基于 [Fcitx5](https://github.com/fcitx/fcitx5) 的 Windows 中文输入法，支持全拼和双拼，重点改进了**中英文混合输入**和**词库管理**。
 
 > **目前是测试版**，可以日常试用，但还没有正式发布。[下载最新版本](https://github.com/choicky/fusion-windows/releases)
 
@@ -11,7 +11,7 @@
 ## 特色
 
 - **中英文混合输入**：不用切换到英文，拼音和英文可以连着打。例如全拼输入 `woxiangmaiiphone`，候选里就有“我想买iPhone”。
-- **墨奇 / 笔画筛选**：重码多时，按筛选键再输入辅助码，快速找到想要的字。
+- **词库管理**：在设置里直接下载雾凇、白霜、万象、中文维基等第三方词库，也可以导入自己的 `.dict` 或 `.txt` 词库。每个词库都能单独启用、停用或删除，下载的词库还能更新。
 - **三种候选窗口布局**：竖排、横排和自动卷轴。自动卷轴平时只有一行，翻页时展开成多行。
 - **中文设置界面**：常用选项都能在窗口里改，不用编辑配置文件。
 - **按键在本机处理**：安装和日常输入都不需要联网。选择下载第三方词库时才需要网络。
@@ -23,7 +23,8 @@
 | 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文 |
 | 中英混输 | 英文单词候选、中英混合候选、中英文之间自动加空格（可选） |
 | 候选窗口 | 三种布局、字体和字号、每页候选数、鼠标点选、长候选查看全文 |
-| 词库 | 自动学习、第三方词库下载、导入 `.dict` 和 `.txt` 词库 |
+| 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看词库来源与许可证，导入自己的词库，自动学习，忘记词语 |
+| 筛选 | 笔画或墨奇辅助码筛选（可选） |
 | 短语与符号 | 自定义短语、快捷短语、中文标点映射、符号和表情候选 |
 | 运行维护 | 单文件安装包、托盘程序、后台意外退出或卡住时自动重启 |
 
@@ -62,9 +63,10 @@
 | 输入法框架 | [Fcitx5](https://github.com/fcitx/fcitx5) |
 | 拼音引擎和整句转换 | [LibIME](https://github.com/fcitx/libime)，未修改 |
 | 拼音、双拼、标点和快捷短语 | [fcitx5-chinese-addons](https://github.com/fcitx/fcitx5-chinese-addons)，使用本项目的[分支](https://github.com/choicky/fcitx5-chinese-addons) |
-| 中英混输、墨奇筛选 | **本项目新增**，在上述分支中开发，与安卓版共用 |
+| 中英混输、墨奇辅助码筛选 | **本项目新增**，在上述分支中开发，与安卓版共用 |
+| 第三方词库目录 | **本项目整理**，由 [fusion-dictionaries](https://github.com/choicky/fusion-dictionaries) 转换和发布，与安卓版共用；词库内容来自各上游项目 |
 | Windows 输入接口（TSF）、候选窗口、后台服务 | **本项目新开发**，C++20 |
-| 设置程序 | **本项目新开发**，C# 和 WinUI 3 |
+| 设置程序（含词库管理） | **本项目新开发**，C# 和 WinUI 3 |
 | 托盘、安装包、自动恢复 | **本项目新开发** |
 | 墨奇码表 | [gaboolic/moqima-tables](https://github.com/gaboolic/moqima-tables) |
 | 英文词表 | 整理自[雾凇拼音](https://github.com/iDvel/rime-ice)和[白霜拼音](https://github.com/gaboolic/rime-frost)，另加自选词 |
@@ -91,7 +93,7 @@
 
 [中文](#fusion-输入法-windows-版) | **English**
 
-A Chinese input method for Windows built on [Fcitx5](https://github.com/fcitx/fcitx5). It supports full Pinyin and Shuangpin, with a focus on **mixed Chinese–English typing** and **MoQi auxiliary-code filtering**.
+A Chinese input method for Windows built on [Fcitx5](https://github.com/fcitx/fcitx5). It supports full Pinyin and Shuangpin, with a focus on **mixed Chinese–English typing** and **dictionary management**.
 
 > **This is a test version.** It is usable day to day but has not had a formal release. [Download the latest version](https://github.com/choicky/fusion-windows/releases)
 
@@ -100,7 +102,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 ## Highlights
 
 - **Mixed Chinese–English typing.** Type Pinyin and English together without switching modes. In full Pinyin, `woxiangmaiiphone` offers 我想买iPhone as a candidate.
-- **MoQi and stroke filtering.** When many characters share a reading, press the filter key and type an auxiliary code to narrow the list.
+- **Dictionary management.** Download third-party dictionaries such as Rime Ice, Rime Frost, Wanxiang and Chinese Wikipedia from the settings app, or import your own `.dict` or `.txt` files. Each one can be enabled, disabled or removed separately, and downloaded ones can be updated.
 - **Three candidate layouts.** Vertical, horizontal and auto-scroll, which starts as one row and expands when you page.
 - **A settings app in Chinese.** Change common options in a window instead of editing configuration files.
 - **Keys are processed on your PC.** Installation and everyday typing need no network connection. Downloading an optional third-party dictionary does.
@@ -112,7 +114,8 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 | Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English |
 | Mixed input | English word candidates, mixed Chinese–English candidates, optional automatic spacing |
 | Candidate window | Three layouts, font and size, candidates per page, mouse selection, full text for long candidates |
-| Dictionaries | Learning, third-party dictionary downloads, `.dict` and `.txt` import |
+| Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own, learning, forget a word |
+| Filtering | Optional stroke or MoQi auxiliary-code filtering |
 | Phrases and symbols | Custom phrases, quick phrases, punctuation mapping, symbol and emoji candidates |
 | Maintenance | Single-file installer, tray app, automatic restart when the background process exits unexpectedly or hangs |
 
@@ -151,9 +154,10 @@ You can keep or delete your personal data when uninstalling. The [user guide](ht
 | Input method framework | [Fcitx5](https://github.com/fcitx/fcitx5) |
 | Pinyin engine and sentence conversion | [LibIME](https://github.com/fcitx/libime), unmodified |
 | Pinyin, Shuangpin, punctuation and quick phrases | [fcitx5-chinese-addons](https://github.com/fcitx/fcitx5-chinese-addons), through this project's [fork](https://github.com/choicky/fcitx5-chinese-addons) |
-| Mixed Chinese–English input and MoQi filtering | **Added by this project** in that fork and shared with Android |
+| Mixed Chinese–English input and MoQi auxiliary-code filtering | **Added by this project** in that fork and shared with Android |
+| Third-party dictionary catalogue | **Curated by this project**, converted and published in [fusion-dictionaries](https://github.com/choicky/fusion-dictionaries) and shared with Android. The words come from the upstream projects |
 | Windows text input (TSF) component, candidate window and background service | **New in this project**, C++20 |
-| Settings app | **New in this project**, C# and WinUI 3 |
+| Settings app, including dictionary management | **New in this project**, C# and WinUI 3 |
 | Tray app, installer and automatic recovery | **New in this project** |
 | MoQi code table | [gaboolic/moqima-tables](https://github.com/gaboolic/moqima-tables) |
 | English word list | Derived from [Rime Ice](https://github.com/iDvel/rime-ice) and [Rime Frost](https://github.com/gaboolic/rime-frost), plus words selected by this project |
