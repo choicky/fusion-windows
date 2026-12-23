@@ -56,7 +56,7 @@ target_include_directories(MockBackend PUBLIC tests)
 if(WIN32 AND MSVC)
   add_executable(FusionTsfProfile tools/tsf/profile.cpp)
   target_link_libraries(FusionTsfProfile PRIVATE ole32)
-  # Stage 2.5 real TSF/COM development shell (x64; see README for registration).
+  # Stage 2.5 real TSF/COM development shell (x64; see docs/development.md for registration).
   # Stage 4A: FusionTsf.dll no longer links Fcitx runtime directly.
   # When FUSION_WITH_FCITX5 is ON, it uses the IPC backend to talk to FusionHost.exe.
   add_library(FusionTsf SHARED
