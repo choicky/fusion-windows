@@ -26,12 +26,10 @@ build a parallel Windows governance framework.
   authority; current Windows stage status is read from D072 §22/§25 plus the merged
   `main` reality.
 - Important assumptions must be checked against the current source and real tests, not
-  against document wording, history, memory, or interface names alone. Any difference
-  between an accepted design and the latest source/API/tests is handled per
-  `fusion-controller/AGENTS.md` → 「事实来源与设计核对」: a substantive conflict stops
-  work and is reported; a pure clarification proceeds and is listed under
-  "Design clarifications" in the PR body; when unsure, treat it as a substantive
-  conflict; never silently pick one side.
+  against document wording, history, memory, or interface names alone. For differences
+  between accepted design and current source, APIs or tests, follow
+  `fusion-controller/AGENTS.md` → 「事实来源与设计核对」 for classification, reporting,
+  PR handling and merge conditions.
 
 ## 9.2 Task scope / Change Contract
 
@@ -99,8 +97,8 @@ current authority). Distinguish `CLOSED / VERIFIED`, `BLOCKER`, `VALIDATION DEBT
 
 ## 9.8 Windows Hard Stop
 
-Hard Stop for any substantive conflict (`fusion-controller/AGENTS.md` →
-「事实来源与设计核对」) and for these Windows architecture-level conflicts: an
+Apply the stop rules in `fusion-controller/AGENTS.md` → 「事实来源与设计核对」.
+Also stop for these Windows architecture-level conflicts: an
 accepted D072 responsibility boundary cannot be implemented; a backend would have to
 become the Windows ownership authority; recovery would redefine ownership; two document
 materialization authorities would become necessary; correctness would require competing
@@ -141,10 +139,11 @@ review → blocker-only repair if needed → targeted re-review → owner merge 
 Within a clear approved scope, ordinary reversible steps are pre-authorized: inspection,
 editing, building, testing, formatting, ordinary in-scope build/test repair, committing,
 pushing the task branch, and opening the requested PR. Do not repeatedly ask permission
-for routine steps. Stop for genuine product/architecture ambiguity, scope expansion, a
-destructive/irreversible action, credentials/secrets/signing/payment/security-sensitive
-action, a substantive conflict with Accepted Authority (`fusion-controller/AGENTS.md` →
-「事实来源与设计核对」), or an explicit Hard Stop; pure clarifications proceed as in §9.1.
+for routine steps. Handle design differences under `fusion-controller/AGENTS.md` →
+「事实来源与设计核对」 and retain the Windows Hard Stops in §9.8. Stop for unresolved
+product or architecture ambiguity outside that rule, scope expansion, destructive or
+irreversible actions, credentials, secrets, signing, payment, security-sensitive actions
+or an explicit task Hard Stop.
 
 ## 9.12 Documentation maintenance
 
