@@ -38,6 +38,7 @@ public:
   ~IpcBackend() override;
 
   bool bind(Binding binding) override;
+  bool bind_with_mode(Binding binding, std::uint8_t &mode) override;
   bool reset(Binding binding) override;
   void unbind(Binding binding) override;
   bool healthy() const override;

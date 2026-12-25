@@ -51,6 +51,8 @@ internal static class ProtocolVersionTests
         Console.WriteLine($"   C++ {cpp} ({header}) vs C# {WireLimits.ProtocolVersion}");
         Harness.CheckEqual(WireLimits.ProtocolVersion, cpp,
             "WireLimits.ProtocolVersion matches fusion::ipc::protocol_version");
+        Harness.CheckEqual(11u, cpp, "transport protocol literal is 11 at both ends");
+        Harness.CheckEqual(5u, WireLimits.SettingsApiVersion, "settings API version stays 5");
 
         var settingsHeader = FindSource("include", "fusion", "settings_protocol.hpp");
         Harness.Check(settingsHeader is not null, "the C++ settings protocol header is reachable");

@@ -74,7 +74,9 @@ namespace fusion::ipc {
 // 9: the backend batch carries whether the context was already active when the engine
 // answered a key it declined (see BackendBatch::context_was_active).
 // 10: dictionary import carries a required initial enabled state.
-inline constexpr std::uint32_t protocol_version = 10;
+// 11: BindResponse appends a mode byte after acceptance; SendResponse uses bits 1-7 of
+//     the existing activity byte for the independent input-mode code.
+inline constexpr std::uint32_t protocol_version = 11;
 
 // Size of the Stage 4B response envelope (one host_incarnation field).
 inline constexpr std::size_t response_envelope_size = 8;
@@ -597,7 +599,9 @@ inline void serialize(std::vector<std::uint8_t> &buf, const BackendBatch &batch)
   serialize(buf, batch.binding);
   detail::write_u64(buf, batch.stimulus_id);
   detail::write_u8(buf, static_cast<std::uint8_t>(batch.disposition));
-  detail::write_u8(buf, batch.context_was_active ? 1 : 0);
+  detail::write_u8(buf, static_cast<std::uint8_t>(
+                            (batch.context_was_active ? 1u : 0u) |
+                            ((static_cast<std::uint8_t>(batch.mode) & input_mode_bits_mask) << 1)));
   detail::write_u32(buf, static_cast<std::uint32_t>(batch.operations.size()));
   for (const auto &op : batch.operations)
     serialize(buf, op);
@@ -631,9 +635,32 @@ inline std::optional<BackendBatch> deserialize_batch(const std::uint8_t *data, s
   batch.binding = *binding;
   batch.stimulus_id = *stimulus_id;
   batch.disposition = static_cast<BackendBatch::Disposition>(*disp_byte);
-  batch.context_was_active = *was_active_byte != 0;
+  batch.context_was_active = (*was_active_byte & 1u) != 0;
+  batch.mode = static_cast<std::uint8_t>((*was_active_byte >> 1) & input_mode_bits_mask);
   batch.operations = std::move(operations);
   return batch;
+}
+
+// R76 v11 BindResponse body (after the 8-byte Host incarnation envelope): the acceptance
+// byte followed by one mode byte. A refused bind carries mode = 0. Reset keeps the
+// one-byte Boolean below and Unbind keeps its existing reply.
+struct BindReply {
+  bool accepted = false;
+  std::uint8_t mode = 0;
+};
+
+inline void serialize(std::vector<std::uint8_t> &buf, const BindReply &reply) {
+  detail::write_u8(buf, reply.accepted ? 1 : 0);
+  detail::write_u8(buf, static_cast<std::uint8_t>(reply.mode & input_mode_bits_mask));
+}
+
+inline std::optional<BindReply> deserialize_bind_reply(const std::uint8_t *data, std::size_t size) {
+  detail::Reader r{data, size};
+  auto accepted = r.read_u8();
+  auto mode = r.read_u8();
+  if (!accepted || !mode || !r.at_end())
+    return std::nullopt;
+  return BindReply{*accepted != 0, static_cast<std::uint8_t>((*mode) & input_mode_bits_mask)};
 }
 
 inline void serialize(std::vector<std::uint8_t> &buf, bool value) {

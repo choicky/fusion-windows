@@ -1,9 +1,12 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO.Pipes;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Fusion.Settings.Client;
+using Fusion.Settings.Ipc;
 using Fusion.Settings.Model;
 
 namespace Fusion.Settings.Tests;
@@ -185,5 +188,82 @@ internal static class IntegrationTests
         Harness.Check(unknown.Status is SettingsStatus.Invalid or SettingsStatus.Unsupported,
             "the Host reports an invalid or unsupported URI");
         Harness.Check(unknown.Error.Length > 0, "with an explanation");
+
+        Harness.Section("integration: raw cross-language transport 10/12 refusal and 11 success");
+        await VerifyTransportVersionsAsync(endpoint, cancellation.Token).ConfigureAwait(false);
+    }
+
+    private static async Task VerifyTransportVersionsAsync(string endpoint, CancellationToken token)
+    {
+        foreach (var offered in new uint[] { 10u, WireLimits.ProtocolVersion + 1 })
+        {
+            using var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
+                                                       PipeOptions.None);
+            pipe.Connect(5000);
+            await WriteFrameAsync(pipe, (byte)MessageType.SettingsHelloRequest,
+                EncodeSettingsHello(offered, WireLimits.SettingsApiVersion), token).ConfigureAwait(false);
+            var (type, payload) = await ReadFrameAsync(pipe, token).ConfigureAwait(false);
+            Harness.Check(type == (byte)MessageType.SettingsHelloResponse,
+                $"raw SettingsHello({offered}) receives a SettingsHelloResponse");
+            Harness.Check(BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(8, 4)) == 0u,
+                $"raw SettingsHello({offered}) to the C++ Host returns version field 0");
+            Harness.Check(BinaryPrimitives.ReadUInt64LittleEndian(payload.AsSpan(12, 8)) == 0UL,
+                $"raw SettingsHello({offered}) to the C++ Host returns session 0");
+            Harness.CheckEqual(5u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
+                $"raw SettingsHello({offered}) still reports settings API 5");
+            Harness.CheckEqual((byte)SettingsStatus.VersionMismatch, payload[24],
+                $"raw SettingsHello({offered}) status is VersionMismatch");
+        }
+
+        using (var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
+                                                    PipeOptions.None))
+        {
+            pipe.Connect(5000);
+            await WriteFrameAsync(pipe, (byte)MessageType.SettingsHelloRequest,
+                EncodeSettingsHello(WireLimits.ProtocolVersion, WireLimits.SettingsApiVersion), token)
+                .ConfigureAwait(false);
+            var (type, payload) = await ReadFrameAsync(pipe, token).ConfigureAwait(false);
+            Harness.Check(type == (byte)MessageType.SettingsHelloResponse &&
+                BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(8, 4)) == WireLimits.ProtocolVersion,
+                "raw C# SettingsHello(11, 5) succeeds against the C++ v11 Host");
+            Harness.CheckEqual(5u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
+                "matching raw handshake reports settings API 5");
+            Harness.CheckEqual((byte)SettingsStatus.Ok, payload[24], "matching raw handshake status Ok");
+        }
+
+        var after = await new SettingsClient(endpoint, TimeSpan.FromSeconds(10))
+            .GetSelectionAsync(token).ConfigureAwait(false);
+        Harness.CheckEqual(SettingsStatus.Ok, after.Status,
+            "refused raw cross-language clients leave the C++ Host serving matching v11 clients");
+    }
+
+    private static byte[] EncodeSettingsHello(uint protocol, uint api)
+    {
+        var body = new byte[8];
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0, 4), protocol);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(4, 4), api);
+        return body;
+    }
+
+    private static async Task WriteFrameAsync(NamedPipeClientStream pipe, byte type, byte[] body,
+                                              CancellationToken token)
+    {
+        var header = new byte[5];
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0, 4), (uint)body.Length);
+        header[4] = type;
+        await pipe.WriteAsync(header.AsMemory(), token).ConfigureAwait(false);
+        await pipe.WriteAsync(body.AsMemory(), token).ConfigureAwait(false);
+    }
+
+    private static async Task<(byte Type, byte[] Payload)> ReadFrameAsync(
+        NamedPipeClientStream pipe, CancellationToken token)
+    {
+        var header = new byte[5];
+        await pipe.ReadExactlyAsync(header.AsMemory(), token).ConfigureAwait(false);
+        var length = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0, 4));
+        Harness.Check(length <= WireLimits.MaxMessagePayload, "raw response frame within bound");
+        var payload = new byte[length];
+        await pipe.ReadExactlyAsync(payload.AsMemory(), token).ConfigureAwait(false);
+        return (header[4], payload);
     }
 }

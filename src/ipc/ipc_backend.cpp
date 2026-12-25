@@ -127,13 +127,25 @@ std::optional<WireFrame> IpcBackend::rpc(MessageType request_type,
 }
 
 bool IpcBackend::bind(Binding binding) {
+  std::uint8_t ignored_mode = 0;
+  return bind_with_mode(binding, ignored_mode);
+}
+
+bool IpcBackend::bind_with_mode(Binding binding, std::uint8_t &mode) {
+  mode = 0;
   std::vector<std::uint8_t> payload;
   serialize(payload, binding);
   auto response = rpc(MessageType::BindRequest, payload, MessageType::BindResponse);
-  const bool accepted =
-      response && deserialize_bool(response->payload.data() + response_envelope_size,
-                                   response->payload.size() - response_envelope_size)
-                      .value_or(false);
+  std::optional<BindReply> reply;
+  if (response) {
+    reply = deserialize_bind_reply(response->payload.data() + response_envelope_size,
+                                   response->payload.size() - response_envelope_size);
+    if (!reply)
+      drop_link(); // malformed v11 BindResponse body: same protocol failure handling as Send
+  }
+  const bool accepted = reply && reply->accepted;
+  if (accepted)
+    mode = reply->mode;
   if (!accepted && on_bind_refused_)
     on_bind_refused_(binding.context);
   return accepted;

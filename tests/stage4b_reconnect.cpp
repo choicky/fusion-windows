@@ -609,7 +609,7 @@ void test_fencing() {
           break;
         if (frame->type == MessageType::BindRequest) {
           std::vector<std::uint8_t> body;
-          serialize(body, true);
+          serialize(body, BindReply{true, 3});
           send_enveloped(s.pipe(), MessageType::BindResponse, kIncarnationA, body);
           continue;
         }
@@ -669,7 +669,7 @@ void test_fencing() {
           break;
         if (frame->type == MessageType::BindRequest) {
           std::vector<std::uint8_t> body;
-          serialize(body, true);
+          serialize(body, BindReply{true, 3});
           send_enveloped(s.pipe(), MessageType::BindResponse, kIncarnationA, body);
           continue;
         }

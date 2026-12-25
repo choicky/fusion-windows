@@ -152,6 +152,25 @@ if(BUILD_TESTING)
     target_link_libraries(stage3c PRIVATE FusionFcitxHost MockBackend)
     add_test(NAME stage3c_faithful_frontend COMMAND stage3c)
 
+    # R76 protocol 11 wire and real-engine mode samples. Always runs (never skips) on its own
+    # private pipe names and in-process user_path=false Fcitx instances.
+    add_executable(r76_wire_modes
+      tests/r76_wire_modes.cpp
+      src/ipc/pipe_client.cpp
+      src/ipc/pipe_server.cpp
+      src/ipc/pipe_security.cpp
+      src/ipc/pipe_security_server.cpp
+      src/ipc/ipc_backend.cpp
+      src/host/host_server.cpp
+      src/host/host_diag.cpp)
+    target_include_directories(r76_wire_modes PRIVATE src)
+    target_compile_features(r76_wire_modes PRIVATE cxx_std_20)
+    target_compile_definitions(r76_wire_modes PRIVATE FUSION_WITH_FCITX5 NOMINMAX WIN32_LEAN_AND_MEAN
+      _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(r76_wire_modes PRIVATE /W4 /WX /utf-8)
+    target_link_libraries(r76_wire_modes PRIVATE FusionFcitxHost MockBackend userenv)
+    add_test(NAME r76_wire_modes COMMAND r76_wire_modes)
+
     # R53 measurement: a long-run soak of the real Host with Fcitx user data disabled. Not a
     # ctest entry — it runs for hours and measures rather than asserts.
     add_executable(soak

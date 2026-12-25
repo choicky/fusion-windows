@@ -570,21 +570,25 @@ public:
   // names this sample point — the context entering use, a key, a modifier release, a page action
   // — and nothing else: it is not a claim that this event caused the move. One line is queued
   // only when the pair (active, name) actually differs from what was last seen here.
-  void note_engine_state(const char *trigger) {
+  std::uint8_t note_engine_state(const char *trigger) {
     if (!instance_)
-      return;
+      return static_cast<std::uint8_t>(InputModeCode::Unknown);
     const auto &group = instance_->inputMethodManager().currentGroup();
     if (group.inputMethodList().empty())
-      return;
+      return static_cast<std::uint8_t>(InputModeCode::Unknown);
     const auto off_slot = group.inputMethodList()[0].name();
     if (off_slot.empty())
-      return;
+      return static_cast<std::uint8_t>(InputModeCode::Unknown);
     const auto im = instance_->inputMethod(this);
-    if (!im.empty() && im != off_slot)
-      ever_active_ = true;
     const bool active = !im.empty() && im != off_slot;
+    // R76: the indicator's per-call sample is captured before repeat suppression, so an
+    // unchanged state still answers the current call while the R52 log/history below keeps
+    // its original sampling, suppression and ordering untouched.
+    const std::uint8_t mode = classify_input_mode(true, active, im, off_slot);
+    if (active)
+      ever_active_ = true;
     if (state_observed_ && active == state_active_ && im == state_method_) {
-      return; // nothing moved since the last sample: report nothing
+      return mode; // nothing moved since the last sample: report nothing to the log
     }
     state_observed_ = true;
     state_active_ = active;
@@ -592,6 +596,7 @@ public:
     std::lock_guard lock(engine_states_.mutex);
     engine_states_.changes.push_back(EngineStateChange{
         identity_.client_context, identity_.owner_pid, active, state_method_, trigger});
+    return mode;
   }
   void commitStringImpl(const std::string &text) override {
     observe({BackendOperation::Type::CommitText, text, {}});
@@ -825,7 +830,16 @@ public:
   }
   std::uint64_t session_id() const override { return session_; }
   bool bind(Binding binding) override {
-    return invoke("bind", [this, binding] {
+    std::uint8_t ignored_mode = 0;
+    return bind_with_mode(binding, ignored_mode);
+  }
+  bool bind_with_mode(Binding binding, std::uint8_t &mode) override {
+    mode = 0;
+    // Shared for the same reason as send's output batch: on an invoke timeout the loop lambda
+    // may finish later and must never write through a dead stack reference. Only a completed
+    // successful bind publishes the sample to the caller.
+    auto observed = std::make_shared<std::uint8_t>(0);
+    const bool ok = invoke("bind", [this, binding, observed] {
       const bool live = contexts_.contains(binding.context);
       if (live || contexts_.size() >= context_bound) {
         // R51: the owner note is recorded before this call, because a context must never be
@@ -865,11 +879,14 @@ public:
       // key that arrives before the first dispatch would otherwise be reported as "this
       // context was never active" and the character the engine declines for it would not be
       // delivered (the engine is already active — the first letter composes).
-      context->note_engine_state("focus");
+      *observed = context->note_engine_state("focus");
       context->lifecycle = false;
       contexts_.emplace(binding.context, std::move(context));
       return true;
     });
+    if (ok)
+      mode = *observed;
+    return ok;
   }
   bool reset(Binding binding) override {
     return invoke("reset", [this, binding] {
@@ -960,7 +977,7 @@ public:
               }
             }
             context->observe_candidate_page();
-            context->note_engine_state(engine_state_trigger(stimulus.type));
+            output->mode = context->note_engine_state(engine_state_trigger(stimulus.type));
           } catch (...) {
             context->batch = nullptr;
             context->invalid = true;
