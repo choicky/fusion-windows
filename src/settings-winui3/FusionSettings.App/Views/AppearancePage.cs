@@ -134,26 +134,54 @@ public sealed class AppearancePage : SettingsPageBase
             Orientation = snapshot.Layout == "Vertical" ? Orientation.Vertical : Orientation.Horizontal,
             Spacing = 3,
         };
+        var bodySize = Math.Clamp(snapshot.Points * 96.0 / 72.0, 6.0, 96.0);
+        // The active engine row carries the smaller dotless indices; the expanded sample
+        // row is unnumbered, just as the candidate projection numbers only one row.
+        bool numbered = offset == 0;
         for (var index = 0; index < snapshot.Count; index++)
         {
-            bool selected = offset == 0 && index == 0;
+            bool selected = numbered && index == 0;
             var text = new TextBlock
             {
-                Text = $"{index + 1}. {Samples[(offset + index) % Samples.Length]}",
-                FontSize = Math.Clamp(snapshot.Points * 96.0 / 72.0, 6.0, 96.0),
+                Text = Samples[(offset + index) % Samples.Length],
+                FontSize = bodySize,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             if (!string.IsNullOrWhiteSpace(snapshot.Font))
                 text.FontFamily = new FontFamily(snapshot.Font);
-            if (selected)
-                text.Foreground = (Brush)Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"];
+            text.Foreground = (Brush)Application.Current.Resources[selected
+                ? "TextOnAccentFillColorPrimaryBrush"
+                : "TextFillColorPrimaryBrush"];
+
+            FrameworkElement content = text;
+            if (numbered)
+            {
+                var withIndex = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = Math.Max(2, bodySize * 0.25),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                withIndex.Children.Add(new TextBlock
+                {
+                    Text = (index + 1).ToString(CultureInfo.InvariantCulture),
+                    FontSize = Math.Max(6.0, bodySize * 0.8),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Foreground = (Brush)Application.Current.Resources[selected
+                        ? "TextOnAccentFillColorPrimaryBrush"
+                        : "TextFillColorSecondaryBrush"],
+                    FontFamily = text.FontFamily,
+                });
+                withIndex.Children.Add(text);
+                content = withIndex;
+            }
 
             panel.Children.Add(new Border
             {
                 Padding = new Thickness(8, 3, 8, 3),
                 CornerRadius = new CornerRadius(4),
                 Background = selected ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"] : null,
-                Child = text,
+                Child = content,
             });
         }
 

@@ -24,8 +24,9 @@ repository entry point only.
 - `include/fusion/host.hpp` — Stage 2 `fusion::Host` Host-side boundary (backend `Intent` → Core operations).
 - `include/fusion/backend.hpp` — Stage 3B/4A/5 `fusion::Backend` interface and `BackendStimulus`/`BackendBatch`/`BackendOperation` types, plus the Stage 5 `CandidatePage`/`CandidateEntry`/`CandidateLayout` page projection and the non-key candidate action stimulus types.
 - `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is defined there (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows).
+- `include/fusion/tray_settings_request.hpp` — R75/D093 single naming authority for the private, versioned, asynchronous, payload-free candidate-window Settings request and availability notification. Its registered message names carry the installation version directory, user SID and session id; the TIP and `FusionTray` share only this header.
 - `src/core.cpp` — FusionCore implementation.
-- `src/tsf/` — Stage 2.5 real TSF/COM development shell (`FusionTsf` DLL): service, edit sessions, key map, semantic adapter, diagnostics, registration; `lifecycle.hpp` (Stage 4C) holds the lifecycle obligation table and the teardown summary shared by the sinks and their tests; `candidate_view.{hpp,cpp}` (Stage 5) is the minimal in-process candidate surface that paints the projected panel (geometry and hit testing live in the portable `candidate_layout.hpp`) and reports a pointer hit as a non-key action (the DLL links only GDI32/USER32 for it, never Fcitx/LibIME); `display_attribute.{hpp,cpp}` + `preedit_presentation.hpp` present the Fcitx preedit format as TSF display attributes and the engine cursor as the composition caret. The TSF DLL builds on WIN32+MSVC regardless of `FUSION_WITH_FCITX5`. When `FUSION_WITH_FCITX5` is ON, it additionally links the IPC backend to talk to FusionHost.exe.
+- `src/tsf/` — Stage 2.5 real TSF/COM development shell (`FusionTsf` DLL): service, edit sessions, key map, semantic adapter, diagnostics, registration; `lifecycle.hpp` (Stage 4C) holds the lifecycle obligation table and the teardown summary shared by the sinks and their tests; `candidate_view.{hpp,cpp}` (Stage 5, refreshed in R75) is the in-process candidate surface split by responsibility into `candidate_view.cpp` (lifetime, reflow, window messages, tray bridge and hit testing), `candidate_view_paint.cpp` (panel drawing) and `candidate_view_detail.cpp` (full-text box, shared wrapping and pointer crossing). Geometry, displayed runs and half-open hit targets live once in the portable `candidate_layout.hpp`; colours, contrast and High Contrast live once in `candidate_palette.{hpp,cpp}`, shared by the panel and the detail box. A pointer hit reports a non-key action, while the gear bypasses candidate dispatch and asks a compatible live tray for its existing Settings action (the DLL links only GDI32/USER32 for the surface, never Fcitx/LibIME); `display_attribute.{hpp,cpp}` + `preedit_presentation.hpp` present the Fcitx preedit format as TSF display attributes and the engine cursor as the composition caret. The TSF DLL builds on WIN32+MSVC regardless of `FUSION_WITH_FCITX5`. When `FUSION_WITH_FCITX5` is ON, it additionally links the IPC backend to talk to FusionHost.exe.
 - `src/ipc/` — Stage 4A IPC transport: `pipe_client.{hpp,cpp}` (overlapped I/O client), `pipe_server.{hpp,cpp}` (per-connection multi-instance server, Host-side only), `pipe_security.{hpp,cpp}` (per-user pipe name, server identity verification, security descriptor), `ipc_backend.{hpp,cpp}` (Backend over IPC).
 - `src/host/` — Stage 4A FusionHost.exe: `main.cpp` (entry point), `host_server.{hpp,cpp}` (multi-client accept loop, per-connection threads, backend mutex, context remapping).
 - `src/fcitx/` — Host-side real Fcitx backend: `backend.cpp` (Fcitx thread, InputContext frontend, dispatch and candidate actions) and `candidate_projection.{hpp,cpp}` (the engine's candidate page flattened to the transport `CandidatePage`, observing `Instance::outputFilter` per display field like the mature classic-ui display path).
@@ -38,13 +39,13 @@ repository entry point only.
 - `tests/stage4a_ipc.cpp` — Stage 4A IPC tests: protocol serialization, loopback pipe, HostServer (multi-client, transport-failure separation, clean shutdown) and the FusionHost.exe integration mode. The first three modes run in the Mock-only build too; only the integration mode needs `FUSION_WITH_FCITX5=ON`.
 - `tests/tsf_semantic.cpp` — Stage 2.5 deterministic tests for the key map and semantic adapter.
 - `tests/tsf_lifecycle.cpp` — Stage 4C lifecycle obligation and teardown-reconciliation tests (context identity, unresolved responsibility, external termination, cross-context isolation).
-- `tests/stage5_candidates.cpp` — Stage 5 candidate projection/action tests (platform-free): page STATE, placeholder index alignment, select-to-EFFECT ordering, paging highlight, stale-page and out-of-range refusal, truncated-page cursor normalization, focus-loss/presentation-failure invariants, and the closure modes (`utf16`, `preedit`, `panel`, `comment`). Runs in the Mock-only build; the Win32 painting itself is covered on the real product path.
+- `tests/stage5_candidates.cpp` — Stage 5 candidate projection/action tests (platform-free): page STATE, placeholder index alignment, select-to-EFFECT ordering, paging highlight, stale-page and out-of-range refusal, truncated-page cursor normalization, focus-loss/presentation-failure invariants, and the closure modes (`utf16`, `preedit`, `panel`, `comment`). Runs in the Mock-only build; the Win32 painting itself is covered on the real product path by `candidate_window_layout`, `candidate_refresh`, `candidate_settings_gear` (isolated tray receiver and gear) and `candidate_appearance` (palette, contrast, control placement, capacity and live changes).
 - `tests/stage5_real_projection.cpp` — Stage 5 closure against the real pinned pinyin engine (in-process `FusionFcitxHost`, `FUSION_WITH_FCITX5` build): preedit segments/format/cursor and their movement with Left/Right, partial selection and continued composition, stroke-filter and QuickPhrase auxUp, and the empty-panel hide signal.
 - `tests/fcitx_candidate_filter.cpp` — Stage 5 display outputFilter contract against the real Fcitx5 core (Windows `FUSION_WITH_FCITX5` build against the pinned runtime, and non-Windows builds with Fcitx5 dev libraries): candidate label/text/comment like classic-ui, the client preedit like the dbus frontend (segments, flags, cursor, engine password masking), and the panel rows like classic-ui.
 - `tools/tsf/*.ps1` — reversible development registration/unregistration/state check for the TSF service.
 - `tools/package/` — Stage 6 WP4 owner-only test packaging: `build-package.ps1` (zip + manifest from a fresh Release build), `source-access.ps1` (writes the built addon revision into the shipped source-access text), `install.ps1` / `uninstall.ps1` (elevated; versioned install directory, logon task, orderly stop through the Host's stop event), `host-state.ps1` (shared read-only state/identity helpers), `walkthrough-assertions.ps1` (the argument formatter, the elevated launcher and the assertions on the installed TIP) and `verify-wp4.ps1` (the on-demand owner install and lifecycle walkthrough).
 - `tools/installer/` — the single-EXE install entry point: `fusion-installer.nsi` (NSIS 3; unpacks the package, runs its own `install.ps1`/`uninstall.ps1`, and writes the "installed apps" entry) and `build-installer.ps1` (package zip → EXE, with the payload verified before it is compressed).
-- `CMakeLists.txt` — C++20 library plus CTest targets; the TSF DLL builds on WIN32+MSVC; FusionHost.exe builds when `FUSION_WITH_FCITX5=ON`.
+- `CMakeLists.txt` — C++20 library plus CTest targets; the TSF DLL builds on WIN32+MSVC; FusionHost.exe builds when `FUSION_WITH_FCITX5=ON`. The test-only `r75_candidate_bench` target measures first-show and paint duration and GDI object count; it is never registered as a CTest and is excluded from the package by `tools/test/name-contract.psd1` and `tools/package/package-guard.ps1`.
 
 ## Local validation
 
@@ -482,12 +483,24 @@ user was shown, or no page is present; `fence_previous_incarnation`, external co
 context replacement and destroy all drop the projection, so a page can never materialize or fire against a
 new context or incarnation.
 
-**Minimal in-process surface.** `src/tsf/candidate_view.{hpp,cpp}` is a non-activating, owned `WS_POPUP`
-that paints the projected page (horizontal/vertical layout, placeholder indices preserved, cursor
-highlight) and maps a `WM_LBUTTONUP` hit to a page-local index or a pager request. It owns no semantic state
-and no engine; a click reports the index+generation and the service re-validates it through the same
-stale-entry fence the edit sessions use before dispatching. `dumpbin /dependents` confirms the TSF DLL links
-only Windows system libs plus the new `GDI32` — never Fcitx or LibIME; the engine stays solely in
+**In-process surface, refreshed in R75 (D093).** `src/tsf/candidate_view.{hpp,cpp}` (with its
+`candidate_view_paint.cpp` and `candidate_view_detail.cpp` translation units) is a non-activating, owned
+`WS_POPUP` that paints the projected page and maps a `WM_LBUTTONUP` hit to a page-local index or a pager
+request. `candidate_layout.hpp` owns the geometry and half-open hit targets for horizontal, vertical and
+automatic-scrolling arrangements, a smaller dotless index measured independently from the user's font,
+control placement in the existing pager band or inline beside the first visible row (never adding a row),
+hidden-row indicators and the shared wrapping rule for the full-text detail box; the R42 vertical capacity
+budget is unchanged. `candidate_palette.{hpp,cpp}` owns light/dark, system accent, High Contrast and
+Windows 10/11 fallback colours for both surfaces, including rounded opaque accent selection with black/white
+text chosen by WCAG contrast (≥ 4.5). Theme, accent, system-colour, High Contrast, DPI, display, work-area
+and tray-availability notifications refresh visible surfaces together without changing process-wide state,
+and a hidden page never reappears from a notification. The gear and its separator appear only while a live
+compatible `FusionTray` of the same installation version, user and session advertises availability; a gear
+click bypasses candidate dispatch and sends a private, versioned, payload-free request through the
+`TrayBridge` seam, with no process launch, Host contact or protocol change. It owns no semantic state
+and no engine; a candidate or pager click reports the index+generation and the service re-validates it
+through the same stale-entry fence the edit sessions use before dispatching. `dumpbin /dependents` confirms
+the TSF DLL links only Windows system libs plus `GDI32` — never Fcitx or LibIME; the engine stays solely in
 `FusionHost.exe`. The caret anchor is resolved inside the read-only probe session from the authoritative
 active view of the context itself (`ITfContext::GetActiveView`); a failing HRESULT, a null view or no active
 view is a presentation failure only — the page is hidden, never shown unanchored, and no engine semantic
@@ -537,9 +550,10 @@ not a numeric candidate key.
   `CandidatePage::panel_empty()` (no non-placeholder candidate and no row text), not on "no candidates": QuickPhrase
   (`;`, auxUp only, zero candidates) and the stroke filter (`` ` ``) stay visible. Candidate actions still need a
   candidate slot. No new identity or counter: the snapshot keeps the dispatch's `PageFence`.
-- *Comment.* The renderer paints the already-projected, already-filtered comment after the candidate text (one
-  space, the classic-ui default) in a secondary color; the slot rect covers label, text and comment, so the hit
-  index stays `CandidateList::candidate(i)`.
+- *Comment.* The renderer paints the already-projected, already-filtered comment after a complete candidate
+  text (one space, the classic-ui default) in a secondary color; the slot rect covers the independently
+  measured smaller dotless index, text and comment, so the hit index stays `CandidateList::candidate(i)`.
+  Past the eight-ideograph cap the cell is ellipsized and the detail box carries the whole displayed string.
 
 P0-A/P0-B/P0-D remain OPEN. Stage 5 does not freeze D072 §16 renderer placement or the wire format, and does not
 decide multi-window/fixed-position or full keyboard-candidate UX; `customLabel`, `spaceBetweenComment`,
@@ -657,6 +671,16 @@ shows one balloon and blocks automatic restart until 30 minutes have passed with
 attempt. The tray then rechecks a pending exit or a still-signalled fence. A new tray
 session starts a fresh count. Use **Restart FusionHost** for a Host already absent at
 tray startup or for manual recovery at the cap. Manual restarts do not count.
+
+**Candidate Settings request (R75/D093).** For its ready lifetime in the current user ×
+session, `FusionTray` publishes availability with the private registered message from
+`include/fusion/tray_settings_request.hpp` and accepts only payload-free requests on the
+matching version/user/session-scoped message. A valid request calls the existing
+`open_settings()` policy (`settings_window.hpp/.cpp` instance discovery, activation and the
+15 s `LaunchGuard`); no second launch path or process is added. Tray exit and a pending
+session end withdraw availability, so the candidate window drops the gear and separator.
+With no compatible tray, the TIP shows no gear and never launches a process or contacts the
+Host for Settings.
 
 **Local evidence.** Automatic attempts, skipped triggers and the cap are recorded in
 `%LOCALAPPDATA%\fusion-tray\recovery.log` even with diagnostics off. This technical log
