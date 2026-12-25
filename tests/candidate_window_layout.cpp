@@ -1849,7 +1849,8 @@ int main() {
       CHECK(ime_show_events == 0);
       auto page = make_page(fusion::CandidateLayout::Vertical, 5);
       CHECK(fusion::tsf::place_candidate_popup(deferred_view, deferred, true, &page, POINT{300, 300},
-                                               88) == fusion::tsf::RepositionFence::kPlaced);
+                                               88, nullptr, nullptr, 0, nullptr,
+                                               false) == fusion::tsf::RepositionFence::kPlaced);
       drain_thread_messages();
       CHECK(deferred_view.visible());
       CHECK(!deferred);

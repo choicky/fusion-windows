@@ -221,6 +221,23 @@ if(BUILD_TESTING)
     target_link_libraries(candidate_auto_scroll PRIVATE FusionFcitxHost)
     add_test(NAME candidate_auto_scroll COMMAND candidate_auto_scroll)
 
+    # R75: the candidate presentation transitions through the real TextService, CandidateView
+    # and SemanticController, with test-owned windows and a scripted isolated backend.
+    add_executable(candidate_refresh tests/candidate_refresh.cpp
+      src/tsf/key_map.cpp src/tsf/semantic.cpp src/tsf/service.cpp
+      src/tsf/context_registry.cpp src/tsf/candidate_view.cpp
+      src/tsf/display_attribute.cpp src/tsf/key_pairing.cpp src/tsf/diag.cpp src/tsf/guids.cpp
+      src/ipc/pipe_client.cpp src/ipc/pipe_security.cpp src/ipc/ipc_backend.cpp)
+    target_include_directories(candidate_refresh PRIVATE include src tests
+      "${FUSION_GENERATED_INCLUDE_DIR}")
+    target_compile_features(candidate_refresh PRIVATE cxx_std_20)
+    target_compile_definitions(candidate_refresh PRIVATE FUSION_WITH_FCITX5 FUSION_R69_FIXTURE
+      UNICODE _UNICODE)
+    target_compile_options(candidate_refresh PRIVATE /W4 /WX /utf-8)
+    target_link_libraries(candidate_refresh PRIVATE MockBackend FusionFcitxHost ole32 advapi32
+      user32 gdi32)
+    add_test(NAME candidate_refresh_ownership COMMAND candidate_refresh ownership)
+
     # The enhanced Chinese runtime inside the Host: the packed English lexicon supplies a
     # candidate for a Latin word and commits it, a Chinese syllable still commits the
     # Chinese word, and the auxiliary filter still defaults to Stroke (MoQi is a value of

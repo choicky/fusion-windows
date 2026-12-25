@@ -58,7 +58,10 @@ enum class RepositionFence {
 // hidden for any other reason is not this request's business, and says so in one line.
 inline RepositionFence place_candidate_popup(CandidateView &popup, bool &page_deferred,
                                              bool anchor_valid, const CandidatePage *page,
-                                             POINT anchor, std::uint64_t context_id) {
+                                             POINT anchor, std::uint64_t context_id,
+                                             TextService *service, void *entry,
+                                             std::uint64_t generation, HWND owner,
+                                             bool owner_from_view) {
   if (!popup_may_be_placed(popup.visible(), page_deferred)) {
     char details[96];
     std::snprintf(details, sizeof(details), "kind=reposition hidden cid=%" PRIu64, context_id);
@@ -74,6 +77,16 @@ inline RepositionFence place_candidate_popup(CandidateView &popup, bool &page_de
     // The page went away between the notification and here (a commit, a fenced dispatch): there
     // is nothing left to place, and nothing left to wait for either.
     page_deferred = false;
+    return RepositionFence::kNoPage;
+  }
+  // Ownership comes from the latest probe. Reuse the same ownership check the normal
+  // presentation path uses: a changed or dead owner recreates the window under the resolved
+  // one before the page is placed.
+  if (!popup.ensure_created(service, entry, generation, owner, owner_from_view)) {
+    char details[96];
+    std::snprintf(details, sizeof(details), "kind=reposition create-failed cid=%" PRIu64,
+                  context_id);
+    diag::event("FENCE", details);
     return RepositionFence::kNoPage;
   }
   popup.show(*page, anchor);

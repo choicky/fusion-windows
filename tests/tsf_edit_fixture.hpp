@@ -134,6 +134,42 @@ public:
   }
 };
 
+// The context's active view for the candidate-presentation checks: one caller-supplied
+// screen rectangle and application window, so the real anchor probe, owner resolution and
+// placement path can run without a real TSF application.
+class ContextView final : public TestCom<ITfContextView> {
+public:
+  RECT text_ext{100, 100, 160, 124};
+  HWND window = nullptr;
+  bool text_ext_ok = true;
+  STDMETHODIMP GetRangeFromPoint(TfEditCookie, const POINT *, DWORD, ITfRange **out) override {
+    if (out != nullptr)
+      *out = nullptr;
+    return E_NOTIMPL;
+  }
+  STDMETHODIMP GetTextExt(TfEditCookie, ITfRange *, RECT *rect, BOOL *clipped) override {
+    if (rect == nullptr || clipped == nullptr)
+      return E_POINTER;
+    *clipped = FALSE;
+    if (!text_ext_ok)
+      return E_FAIL;
+    *rect = text_ext;
+    return S_OK;
+  }
+  STDMETHODIMP GetScreenExt(RECT *rect) override {
+    if (rect == nullptr)
+      return E_POINTER;
+    *rect = text_ext;
+    return S_OK;
+  }
+  STDMETHODIMP GetWnd(HWND *out) override {
+    if (out == nullptr)
+      return E_POINTER;
+    *out = window;
+    return S_OK;
+  }
+};
+
 class EditingContext final : public Context,
                              public ITfContextComposition,
                              public ITfInsertAtSelection,
@@ -146,12 +182,16 @@ public:
   Range composed{store};
   Range inserted{store};
   LiveComposition composition{composed};
+  ContextView view;
+  bool active_view = false;
+  bool allow_read_sessions = false;
   bool refuse_start = false;
   bool refuse_sync = false;
   bool refuse_async = false;
   bool keyboard_disabled = false;
   unsigned write_sync_requests = 0;
   unsigned write_async_requests = 0;
+  unsigned read_async_requests = 0;
   unsigned insertions = 0;
 
   STDMETHODIMP QueryInterface(REFIID iid, void **out) override {
@@ -176,14 +216,24 @@ public:
   }
   STDMETHODIMP ClearCompartment(TfClientId, REFGUID) override { return E_NOTIMPL; }
   STDMETHODIMP EnumCompartments(IEnumGUID **) override { return E_NOTIMPL; }
+  STDMETHODIMP GetActiveView(ITfContextView **out) override {
+    if (!active_view)
+      return Context::GetActiveView(out);
+    return get<ITfContextView>(&view, out);
+  }
   STDMETHODIMP RequestEditSession(TfClientId, ITfEditSession *session, DWORD flags,
                                   HRESULT *result) override {
-    if ((flags & TF_ES_READWRITE) != TF_ES_READWRITE) {
+    const bool write = (flags & TF_ES_READWRITE) == TF_ES_READWRITE;
+    if (!write && !(allow_read_sessions && (flags & TF_ES_ASYNC) != 0 &&
+                    (flags & TF_ES_READ) == TF_ES_READ)) {
       *result = E_FAIL;
       return S_OK;
     }
     if ((flags & TF_ES_ASYNC) != 0) {
-      ++write_async_requests;
+      if (write)
+        ++write_async_requests;
+      else
+        ++read_async_requests;
       *result = refuse_async ? E_FAIL : TF_S_ASYNC;
       if (!refuse_async) {
         session->AddRef();
