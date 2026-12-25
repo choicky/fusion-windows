@@ -2359,9 +2359,6 @@ void TextService::sync_candidate_view(ContextEntry &entry) {
   }
   entry.candidates->show(*page, entry.candidate_anchor);
   entry.candidate_page_deferred = false;
-  // The window has just measured itself, so it now knows how many rows fit. The next key
-  // carries that number to the Host, which groups scroll pages by it.
-  entry.semantic.set_window_rows(entry.candidates->row_capacity());
 }
 
 void TextService::advise_layout_sink(ContextEntry &entry) {
