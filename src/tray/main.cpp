@@ -26,6 +26,7 @@
 //   FusionTray.exe --status   one-shot read-only probe, no window, no icon:
 //                             exit 0 host=running, 1 host=absent, 2 unverified
 
+#include "fusion/tray_settings_request.hpp"
 #include "tray/host_watch.hpp"
 #include "tray/settings_window.hpp"
 #include "tray/tray_state.hpp"
@@ -48,7 +49,9 @@ namespace {
 // The window class is also the handle the installer uses to ask for an orderly
 // exit (FindWindow + WM_CLOSE). It must be a top-level window: a message-only
 // window receives neither the session-end broadcast nor FindWindow.
-constexpr wchar_t tray_window_class[] = L"FusionTrayWindow";
+// Kept in include/fusion/tray_settings_request.hpp so the TIP and the tray derive the
+// same private, versioned, user-and-session-scoped names without including each other.
+constexpr const wchar_t *tray_window_class = fusion::tray_settings::kTrayWindowClass;
 constexpr UINT tray_callback_message = WM_APP + 1;
 constexpr UINT_PTR poll_timer = 1;
 constexpr UINT poll_interval_ms = 2000;
@@ -68,6 +71,8 @@ std::wstring g_version_dir;
 bool g_session_ending = false;
 bool g_icon_added = false;
 UINT g_taskbar_created = 0;
+UINT g_settings_request_message = 0;
+UINT g_settings_availability_message = 0;
 unsigned long g_last_pid = 0;
 
 std::wstring module_directory() {
@@ -267,7 +272,17 @@ void open_settings() {
   g_settings_launch.started(info.hProcess, now);
 }
 
+// Publish readiness to the candidate windows of this installation, user and session.
+// Availability belongs to this live tray instance: withdrawing it on exit or session end
+// removes the gear without any TIP-side fallback or process launch.
+void publish_settings_availability(bool available) {
+  if (g_settings_availability_message == 0)
+    return;
+  PostMessageW(HWND_BROADCAST, g_settings_availability_message, available ? 1 : 0, 0);
+}
+
 void exit_tray(HWND window) {
+  publish_settings_availability(false);
   if (g_icon_added) {
     Shell_NotifyIconW(NIM_DELETE, &g_icon);
     g_icon_added = false;
@@ -352,6 +367,14 @@ LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPAR
     add_icon(window);
     return 0;
   }
+  if (g_settings_request_message != 0 && message == g_settings_request_message) {
+    // The message name carries installation version, user SID and session; only a payload-free
+    // request is honoured. This is the tray's own Settings action, not a new launch path:
+    // open_settings() still enforces the existing SettingsInstance policy and LaunchGuard.
+    if (wparam == 0 && lparam == 0)
+      open_settings();
+    return 0;
+  }
   switch (message) {
   case WM_TIMER:
     if (wparam == poll_timer) {
@@ -399,6 +422,7 @@ LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPAR
     // session end proceed.
     g_recovery.intentional_stop();
     g_session_ending = true;
+    publish_settings_availability(false);
     return TRUE;
   case WM_ENDSESSION:
     if (wparam != 0) {
@@ -412,6 +436,7 @@ LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPAR
     // attempt is not a fresh failure to report, and the Host's own cancellation
     // trigger starts it again. A later real exit is eligible for recovery.
     g_session_ending = false;
+    publish_settings_availability(true);
     g_watch.reset();
     g_last_pid = 0;
     poll();
@@ -479,6 +504,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
 
   const std::wstring exe_directory = module_directory();
   g_version_dir = parent_directory(exe_directory); // <version>\bin -> <version>
+  const std::wstring request_dir =
+      fusion::tray_settings::version_dir_of(GetModuleHandleW(nullptr));
+  const std::wstring request_scope = fusion::tray_settings::scope_suffix();
+  g_settings_request_message =
+      fusion::tray_settings::request_message(request_dir, request_scope);
+  g_settings_availability_message =
+      fusion::tray_settings::availability_message(request_dir, request_scope);
   g_icon_running = LoadIconW(nullptr, IDI_APPLICATION);
   g_icon_absent = LoadIconW(nullptr, IDI_WARNING);
 
@@ -511,6 +543,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
   // notification is bounded, not per key, and 2 s is well inside "noticeable".
   poll();
   SetTimer(window, poll_timer, poll_interval_ms, nullptr);
+  publish_settings_availability(true);
 
   MSG message{};
   while (GetMessageW(&message, nullptr, 0, 0) > 0) {

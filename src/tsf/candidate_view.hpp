@@ -68,6 +68,9 @@ public:
   bool tray_available() const { return tray_available_; }
   // Re-check appearance and tray availability on a visible page after a stale click.
   void refresh_visible(bool allow_move);
+  // Isolated checks can supply a service identity for the callback fence without a TSF
+  // thread manager; the immersive probe then records -1 instead of dereferencing it.
+  void set_immersive_probe(bool enabled) { probe_immersive_ = enabled; }
 
   CandidateView() = default;
   // The close timer passes a writable POINT to reader for screen coordinates.
@@ -204,6 +207,7 @@ private:
 
   CursorReader read_cursor_ = GetCursorPos;
   DisplayReader display_reader_ = nullptr;
+  bool probe_immersive_ = true;
   TrayBridge tray_bridge_{};
   bool tray_available_ = false;
   CandidatePalette palette_{};

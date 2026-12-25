@@ -669,6 +669,18 @@ if(BUILD_TESTING)
       target_compile_options(candidate_window_layout PRIVATE /W4 /WX /utf-8)
     endif()
     add_test(NAME candidate_window_layout COMMAND candidate_window_layout)
+    # R75/D093: isolated tray receiver and the candidate-window Settings gear.
+    add_executable(candidate_settings_gear tests/candidate_settings_gear.cpp
+      src/tsf/candidate_view.cpp src/tsf/candidate_view_paint.cpp
+      src/tsf/candidate_view_detail.cpp src/tsf/candidate_palette.cpp src/tsf/diag.cpp)
+    target_include_directories(candidate_settings_gear PRIVATE include src tests)
+    target_link_libraries(candidate_settings_gear PRIVATE MockBackend)
+    target_compile_features(candidate_settings_gear PRIVATE cxx_std_20)
+    target_compile_definitions(candidate_settings_gear PRIVATE UNICODE _UNICODE)
+    if(MSVC)
+      target_compile_options(candidate_settings_gear PRIVATE /W4 /WX /utf-8)
+    endif()
+    add_test(NAME candidate_settings_gear COMMAND candidate_settings_gear)
     # R46: which anchor a page is placed at is a decision about data the probe already holds,
     # so it is tested without TSF, a Host or an application. Windows-only because the result
     # code and the rectangles it reasons about are Win32's.

@@ -509,7 +509,7 @@ void CandidateView::note_shown() {
   // Recorded, never decided on: no behaviour in this surface depends on immersive mode, and
   // the flag is here so a field report can say which mode the thread was in.
   int immersive = -1; // no service (an isolated check) means no thread manager to ask
-  if (service_ != nullptr) {
+  if (service_ != nullptr && probe_immersive_) {
     ITfThreadMgr *tim = service_->thread_mgr();
     ITfThreadMgrEx *tim_ex = nullptr;
     if (tim != nullptr &&
