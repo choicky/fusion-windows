@@ -85,8 +85,19 @@ void CandidateView::update_tip(std::int32_t index) {
     return;
   HGDIOBJ previous_font = SelectObject(dc, font_for(page_.font, dpi_));
   TEXTMETRICW metrics{};
-  GetTextMetricsW(dc, &metrics);
-  tip_line_height_ = (std::max)(1, static_cast<int>(metrics.tmHeight));
+  if (GetTextMetricsW(dc, &metrics)) {
+    tip_line_height_ = (std::max)(1, static_cast<int>(metrics.tmHeight));
+    if (metrics.tmAscent > 0)
+      body_ascent_ = metrics.tmAscent;
+  } else {
+    tip_line_height_ = (std::max)(1, line_height_);
+  }
+  HGDIOBJ previous_index = SelectObject(dc, index_font_for(page_.font, dpi_));
+  TEXTMETRICW index_metrics{};
+  if (GetTextMetricsW(dc, &index_metrics) && index_metrics.tmAscent > 0)
+    index_ascent_ = index_metrics.tmAscent;
+  if (previous_index != nullptr)
+    SelectObject(dc, previous_index);
 
   // One wrapping rule shared by the panel and this box: the displayed runs (smaller
   // dotless index, candidate text and comment) are measured with the same two fonts that
@@ -271,19 +282,24 @@ void CandidateView::paint_tip_surface(HDC dc, int width, int height) {
   SetBkMode(dc, TRANSPARENT);
   // Scrolled by moving the origin, not by re-wrapping: the wrapped fragments are laid out
   // once and the reader moves over them, so the last line is reachable exactly like the
-  // first. Both fonts are restored before the scrollbar is drawn.
+  // first. Both fonts are restored before the scrollbar is drawn. Every fragment on a line
+  // shares the body font's baseline: the smaller index is lowered by the difference between
+  // the two fonts' ascents.
+  const int body_ascent = body_ascent_ > 0 ? body_ascent_ : (std::max)(1, tip_line_height_);
+  const int index_ascent = index_ascent_ > 0 ? index_ascent_ : body_ascent;
   SetViewportOrgEx(dc, tip_padding_, tip_padding_ - tip_scroll_, nullptr);
   for (std::size_t line = 0; line < tip_lines_.size(); ++line) {
     int x = 0;
-    const int y = static_cast<int>(line) * tip_line_height_;
+    const int line_top = static_cast<int>(line) * tip_line_height_;
     for (const auto &fragment : tip_lines_[line]) {
       if (fragment.text.empty())
         continue;
       const std::wstring wide = detail::to_wide(fragment.text);
-      const HGDIOBJ previous =
-          SelectObject(dc, fragment.role == TextRole::Index ? index_font_ : font_);
+      const bool index_run = fragment.role == TextRole::Index;
+      const HGDIOBJ previous = SelectObject(dc, index_run ? index_font_ : font_);
       SetTextColor(dc, text_color_for(palette, fragment.role, false));
-      TextOutW(dc, x, y, wide.c_str(), static_cast<int>(wide.size()));
+      const int top = line_top + (index_run ? body_ascent - index_ascent : 0);
+      TextOutW(dc, x, top, wide.c_str(), static_cast<int>(wide.size()));
       if (previous != nullptr)
         SelectObject(dc, previous);
       x += fragment.width;

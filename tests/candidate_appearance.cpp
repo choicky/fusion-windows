@@ -17,9 +17,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -44,6 +46,96 @@ void (*g_settings_hook)(void *, std::uint64_t) = nullptr;
 
 HRESULT WINAPI refuse_dwm(HWND, DWORD, LPCVOID, DWORD) { return E_FAIL; }
 HRESULT WINAPI accept_dwm(HWND, DWORD, LPCVOID, DWORD) { return S_OK; }
+
+bool always_available_tray(void *) { return true; }
+
+fusion::tsf::SystemAppearance render_appearance(bool dark, bool hc) {
+  using fusion::tsf::SystemAppearance;
+  SystemAppearance appearance;
+  appearance.windows_11 = true;
+  appearance.theme_known = true;
+  appearance.light_theme = !dark;
+  appearance.accent_known = true;
+  appearance.accent = dark ? RGB(0x4C, 0xC2, 0xFF) : RGB(0x00, 0x67, 0xC0);
+  if (hc) {
+    appearance.high_contrast = true;
+    appearance.window = RGB(0, 0, 0);
+    appearance.window_text = RGB(255, 255, 255);
+    appearance.highlight = RGB(255, 255, 0);
+    appearance.highlight_text = RGB(0, 0, 0);
+    appearance.gray_text = RGB(128, 128, 128);
+    appearance.scrollbar = RGB(0, 0, 0);
+  }
+  return appearance;
+}
+
+struct PixelSurface {
+  HDC dc = nullptr;
+  HBITMAP bitmap = nullptr;
+  HGDIOBJ old = nullptr;
+  std::uint8_t *bits = nullptr;
+  int width = 0;
+  int height = 0;
+  bool create(int w, int h) {
+    width = w;
+    height = h;
+    dc = CreateCompatibleDC(nullptr);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void *ptr = nullptr;
+    bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &ptr, nullptr, 0);
+    if (dc == nullptr || bitmap == nullptr)
+      return false;
+    bits = static_cast<std::uint8_t *>(ptr);
+    old = SelectObject(dc, bitmap);
+    return true;
+  }
+  ~PixelSurface() {
+    if (dc != nullptr && old != nullptr)
+      SelectObject(dc, old);
+    if (bitmap != nullptr)
+      DeleteObject(bitmap);
+    if (dc != nullptr)
+      DeleteDC(dc);
+  }
+  PixelSurface() = default;
+  PixelSurface(const PixelSurface &) = delete;
+  PixelSurface &operator=(const PixelSurface &) = delete;
+  COLORREF pixel(int x, int y) const {
+    if (x < 0 || y < 0 || x >= width || y >= height || bits == nullptr)
+      return CLR_INVALID;
+    const std::uint8_t *p = bits + (static_cast<std::size_t>(y) * width + x) * 4;
+    return RGB(p[2], p[1], p[0]);
+  }
+};
+
+int color_distance(COLORREF a, COLORREF b) {
+  return std::abs(static_cast<int>(GetRValue(a)) - static_cast<int>(GetRValue(b))) +
+         std::abs(static_cast<int>(GetGValue(a)) - static_cast<int>(GetGValue(b))) +
+         std::abs(static_cast<int>(GetBValue(a)) - static_cast<int>(GetBValue(b)));
+}
+
+void configure_pixel_view(fusion::tsf::CandidateView &view, bool dark, bool hc) {
+  view.set_display_reader(read_test_display);
+  view.set_immersive_probe(false);
+  view.set_tray_bridge(fusion::tsf::CandidateView::TrayBridge{always_available_tray, nullptr,
+                                                              nullptr});
+  view.set_appearance_override(render_appearance(dark, hc));
+  view.set_dwm_applier(&accept_dwm);
+}
+
+bool capture_panel(fusion::tsf::CandidateView &view, PixelSurface &surface) {
+  const auto &layout = view.layout();
+  if (!surface.create(layout.width, layout.height))
+    return false;
+  view.paint_panel_surface(surface.dc);
+  return true;
+}
 
 } // namespace
 
@@ -114,6 +206,10 @@ void check_control_groups(fusion::CandidateLayout arrangement, int dpi, bool pag
   CHECK(disjoint(geared.gear, geared.next));
   CHECK(disjoint(geared.prev, geared.next));
   CHECK(disjoint(geared.separator, geared.gear));
+  // V6: the separator is inset from the top and bottom of its row or band, less when a
+  // reduced band cannot hold the full inset.
+  CHECK(geared.separator.top == geared.gear.top + metrics.separator_inset);
+  CHECK(geared.separator.bottom == geared.gear.bottom - metrics.separator_inset);
   for (std::size_t i = 0; i < geared.slots.size(); ++i) {
     CHECK(disjoint(geared.gear, geared.slots[i]));
     CHECK(disjoint(geared.prev, geared.slots[i]));
@@ -316,6 +412,342 @@ void check_geometry_coverage() {
       for (std::size_t index = 0; index < page.entries.size(); ++index)
         CHECK(!layout.slot_clipped(index));
       check_layout_geometry(layout, 1920, 1080);
+    }
+  }
+}
+
+// V3/V6 do not trade appearance for capacity: every arrangement keeps the same capacity,
+// visible rows, first row and row count as the pre-fix metrics (the horizontal padding is the
+// only height change and is dropped first when the work area is too short).
+void check_capacity_unchanged() {
+  using namespace fusion;
+  using namespace fusion::tsf;
+  const auto measure = synthetic_measure;
+  auto make_layout_page = [](CandidateLayout layout, CandidateArrangement arrangement, bool pager) {
+    CandidatePage page;
+    page.layout = layout;
+    page.arrangement = arrangement;
+    page.page_size = 5;
+    page.has_prev = pager;
+    page.has_next = pager;
+    page.cursor_index = 7;
+    page.current_page = 1;
+    page.window_first_page = 1;
+    page.total_pages = 3;
+    for (int i = 0; i < 10; ++i) {
+      CandidateEntry entry;
+      entry.label = std::to_string(i + 1) + ".";
+      entry.text = "候选" + std::to_string(i);
+      entry.comment = "c" + std::to_string(i);
+      page.entries.push_back(entry);
+    }
+    return page;
+  };
+  for (int dpi : {96, 144, 192}) {
+    for (bool gear : {false, true}) {
+      LayoutMetrics current = layout_metrics_for(20, dpi);
+      current.allow_settings = gear;
+      LayoutMetrics previous = current;
+      previous.panel_padding = 0;
+      previous.selection_inset = 0;
+      previous.separator_inset = 0;
+      for (int height : {120, 200, 600}) {
+        LayoutLimits limits;
+        limits.max_width = 800 * dpi / 96;
+        limits.max_height = height * dpi / 96;
+        for (bool pager : {false, true}) {
+          const CandidatePage horizontal = make_layout_page(
+              CandidateLayout::Horizontal, CandidateArrangement::Page, pager);
+          const CandidatePage vertical = make_layout_page(
+              CandidateLayout::Vertical, CandidateArrangement::Page, pager);
+          const CandidatePage scroll = make_layout_page(
+              CandidateLayout::Horizontal, CandidateArrangement::Scroll, pager);
+          for (const CandidatePage *page : {&horizontal, &vertical, &scroll}) {
+            const auto before = layout_candidate_panel(*page, measure, previous, limits);
+            const auto after = layout_candidate_panel(*page, measure, current, limits);
+            CHECK(before.row_capacity == after.row_capacity);
+            CHECK(before.visible_rows == after.visible_rows);
+            CHECK(before.first_row == after.first_row);
+            CHECK(before.total_rows == after.total_rows);
+            int before_shown = 0;
+            int after_shown = 0;
+            for (const auto &slot : before.slots)
+              before_shown += slot.empty() ? 0 : 1;
+            for (const auto &slot : after.slots)
+              after_shown += slot.empty() ? 0 : 1;
+            CHECK(before_shown == after_shown);
+            const bool ordinary_horizontal =
+                page->layout == CandidateLayout::Horizontal &&
+                page->arrangement == CandidateArrangement::Page;
+            if (ordinary_horizontal) {
+              // With room to spare the padding is present; vertical and scroll keep their
+              // exact height.
+              CHECK(after.height ==
+                    before.height + 2 * current.panel_padding);
+            } else {
+              CHECK(after.height == before.height);
+            }
+          }
+        }
+      }
+    }
+  }
+  // The ordinary horizontal padding is dropped first when the work area is too short.
+  {
+    const LayoutMetrics metrics = layout_metrics_for(20, 96);
+    LayoutMetrics current = metrics;
+    current.panel_padding = 4;
+    LayoutMetrics previous = current;
+    previous.panel_padding = 0;
+    CandidatePage page;
+    page.layout = CandidateLayout::Horizontal;
+    page.cursor_index = 0;
+    CandidateEntry entry;
+    entry.label = "1.";
+    entry.text = "候";
+    page.entries.push_back(entry);
+    const int base = layout_candidate_panel(page, measure, previous).height;
+    LayoutLimits justTooShort;
+    justTooShort.max_width = 800;
+    justTooShort.max_height = base + 2 * current.panel_padding - 1;
+    const auto dropped = layout_candidate_panel(page, measure, current, justTooShort);
+    CHECK(dropped.height == base);
+    LayoutLimits fits;
+    fits.max_width = 800;
+    fits.max_height = base + 2 * current.panel_padding;
+    const auto kept = layout_candidate_panel(page, measure, current, fits);
+    CHECK(kept.height == base + 2 * current.panel_padding);
+  }
+}
+
+struct GlyphGroup {
+  int left = 0;
+  int right = 0;
+  int top = 0;
+  int bottom = 0;
+};
+
+std::vector<GlyphGroup> glyph_groups(const PixelSurface &surface, COLORREF background, int left,
+                                     int right, int top, int bottom) {
+  std::vector<GlyphGroup> groups;
+  bool open = false;
+  GlyphGroup current;
+  for (int x = left; x < right; ++x) {
+    int column_top = 1 << 30;
+    int column_bottom = -1;
+    for (int y = top; y < bottom; ++y) {
+      if (color_distance(surface.pixel(x, y), background) > 60) {
+        column_top = (std::min)(column_top, y);
+        column_bottom = (std::max)(column_bottom, y);
+      }
+    }
+    if (column_bottom >= 0) {
+      if (!open) {
+        current = GlyphGroup{x, x + 1, column_top, column_bottom};
+        open = true;
+      } else {
+        current.right = x + 1;
+        current.top = (std::min)(current.top, column_top);
+        current.bottom = (std::max)(current.bottom, column_bottom);
+      }
+    } else if (open) {
+      groups.push_back(current);
+      open = false;
+    }
+  }
+  if (open)
+    groups.push_back(current);
+  return groups;
+}
+
+// Rendered-pixel checks through the product drawing code for V1-V6.
+void check_rendered_pixels() {
+  using namespace fusion;
+  using namespace fusion::tsf;
+  for (int dpi : {96, 144}) {
+    g_dpi = dpi;
+    g_work = RECT{0, 0, 1920 * dpi / 96, 1080 * dpi / 96};
+    for (int mode = 0; mode < 3; ++mode) {
+      const bool dark = mode == 1;
+      const bool hc = mode == 2;
+      CandidateView view(read_test_cursor);
+      configure_pixel_view(view, dark, hc);
+      CHECK(view.ensure_created(nullptr, nullptr, 0, nullptr, false));
+      auto page = candidate_window_layout::detail::make_page(CandidateLayout::Horizontal, 5);
+      page.cursor_index = 0;
+      view.show(page, POINT{40, 40});
+      const auto &layout = view.layout();
+      const auto palette = view.palette();
+      const auto metrics = layout_metrics_for(view.line_height(), view.dpi());
+      PixelSurface surface;
+      CHECK(capture_panel(view, surface));
+
+      // V1/V2: the gear has a transparent centre (background colour), an icon-coloured
+      // ring, and antialiased coverage between the two.
+      CHECK(!layout.gear.empty());
+      if (!layout.gear.empty()) {
+        const int cx = (layout.gear.left + layout.gear.right) / 2;
+        const int cy = (layout.gear.top + layout.gear.bottom) / 2;
+        CHECK(surface.pixel(cx, cy) == palette.background);
+        const int offset =
+            static_cast<int>(std::lround(3.4 * static_cast<double>(dpi) / 96.0));
+        CHECK(surface.pixel(cx + offset, cy) == palette.icon);
+        bool saw_blend = false;
+        for (int y = layout.gear.top; y < layout.gear.bottom && !saw_blend; ++y) {
+          for (int x = layout.gear.left; x < layout.gear.right; ++x) {
+            const COLORREF pixel = surface.pixel(x, y);
+            if (pixel != palette.background && pixel != palette.icon) {
+              saw_blend = true;
+              break;
+            }
+          }
+        }
+        CHECK(saw_blend);
+      }
+
+      // V3: the top and bottom border pixels beside the selected first candidate keep the
+      // border colour in the ordinary horizontal arrangement.
+      const int border_x = (layout.slots[0].left + layout.slots[0].right) / 2;
+      CHECK(surface.pixel(border_x, 0) == palette.border);
+      CHECK(surface.pixel(border_x, layout.height - 1) == palette.border);
+
+      // V3: the same border protection for vertical without paging, whose first row starts
+      // at the top of the panel.
+      auto vertical = candidate_window_layout::detail::make_page(CandidateLayout::Vertical, 5);
+      vertical.has_prev = false;
+      vertical.has_next = false;
+      vertical.cursor_index = 0;
+      view.show(vertical, POINT{40, 40});
+      PixelSurface vertical_surface;
+      CHECK(capture_panel(view, vertical_surface));
+      const auto &vertical_layout = view.layout();
+      const int vertical_border_x =
+          (vertical_layout.slots[0].left + vertical_layout.slots[0].right) / 2;
+      CHECK(vertical_surface.pixel(vertical_border_x, 0) == palette.border);
+      CHECK(vertical_surface.pixel(vertical_border_x, vertical_layout.height - 1) ==
+            palette.border);
+
+      // V5: index and body baselines are equal in the panel.
+      CandidatePage baseline_page;
+      baseline_page.layout = CandidateLayout::Horizontal;
+      baseline_page.cursor_index = -1;
+      CandidateEntry baseline_entry;
+      baseline_entry.label = "1.";
+      baseline_entry.text = "1";
+      baseline_page.entries.push_back(baseline_entry);
+      view.show(baseline_page, POINT{40, 40});
+      PixelSurface baseline_surface;
+      CHECK(capture_panel(view, baseline_surface));
+      {
+        const auto &slot = view.layout().slots[0];
+        const LayoutRect text_cell = view.layout().text_rect(0);
+        const auto groups =
+            glyph_groups(baseline_surface, palette.background, text_cell.left, text_cell.right,
+                         slot.top, slot.bottom);
+        CHECK(groups.size() >= 2);
+        if (groups.size() >= 2)
+          CHECK(groups[0].bottom == groups[1].bottom);
+      }
+
+      // V5: the full-text box shares the same baseline rule.
+      {
+        CandidatePage detail_page;
+        detail_page.layout = CandidateLayout::Horizontal;
+        detail_page.cursor_index = 0;
+        CandidateEntry entry;
+        entry.label = "1.";
+        entry.text = "1 ";
+        for (int i = 0; i < 20; ++i)
+          entry.text += "很";
+        detail_page.entries.push_back(entry);
+        view.show(detail_page, POINT{40, 40});
+        CHECK(view.tip_window() != nullptr && IsWindowVisible(view.tip_window()));
+        if (view.tip_window() != nullptr) {
+          RECT tip_rect{};
+          GetClientRect(view.tip_window(), &tip_rect);
+          PixelSurface tip_surface;
+          CHECK(tip_surface.create(static_cast<int>(tip_rect.right),
+                                   static_cast<int>(tip_rect.bottom)));
+          view.paint_tip_surface(tip_surface.dc, tip_surface.width, tip_surface.height);
+          const int padding = 6 * dpi / 96;
+          const auto groups = glyph_groups(
+              tip_surface, palette.background, padding, tip_surface.width - padding, padding,
+              tip_surface.height - padding);
+          CHECK(groups.size() >= 2);
+          if (groups.size() >= 2)
+            CHECK(groups[0].bottom == groups[1].bottom);
+        }
+      }
+
+      // V4: hidden-row bars span the whole candidate area and leave the selection intact.
+      for (bool hidden_above : {false, true}) {
+        g_work = RECT{0, 0, 1920 * dpi / 96, 65 * dpi / 96};
+        CandidatePage scroll =
+            candidate_window_layout::detail::make_page(CandidateLayout::Horizontal, 10);
+        scroll.arrangement = CandidateArrangement::Scroll;
+        scroll.page_size = 5;
+        scroll.has_prev = true;
+        scroll.has_next = true;
+        scroll.current_page = hidden_above ? 1 : 0;
+        scroll.window_first_page = 0;
+        scroll.total_pages = 3;
+        scroll.cursor_index = hidden_above ? 9 : 4;
+        view.show(scroll, POINT{40, 40});
+        const auto &scroll_layout = view.layout();
+        CHECK(scroll_layout.total_rows > scroll_layout.visible_rows);
+        CHECK(scroll_layout.rows_hidden_above() == hidden_above);
+        PixelSurface scroll_surface;
+        CHECK(capture_panel(view, scroll_surface));
+        int left = 0;
+        int right = 0;
+        int first_top = 0;
+        int last_bottom = 0;
+        bool any = false;
+        for (const auto &slot : scroll_layout.slots) {
+          if (slot.empty())
+            continue;
+          if (!any) {
+            any = true;
+            left = slot.left;
+            right = slot.right;
+            first_top = slot.top;
+            last_bottom = slot.bottom;
+          } else {
+            left = (std::min)(left, slot.left);
+            right = (std::max)(right, slot.right);
+            first_top = (std::min)(first_top, slot.top);
+            last_bottom = (std::max)(last_bottom, slot.bottom);
+          }
+        }
+        CHECK(any);
+        if (any) {
+          const auto &selected = scroll_layout.slots[static_cast<std::size_t>(
+              hidden_above ? 9 : 4)];
+          CHECK(!selected.empty());
+          if (hidden_above) {
+            const int bar_y = first_top;
+            bool spans = true;
+            for (int x = left; x < right; ++x)
+              spans = spans && scroll_surface.pixel(x, bar_y) == palette.indicator;
+            CHECK(spans);
+            const int selection_x = (selected.left + selected.right) / 2;
+            CHECK(scroll_surface.pixel(selection_x, first_top + metrics.selection_inset + 1) ==
+                  palette.selection);
+          } else {
+            const int bar_y = last_bottom - 1;
+            bool spans = true;
+            for (int x = left; x < right; ++x)
+              spans = spans && scroll_surface.pixel(x, bar_y) == palette.indicator;
+            CHECK(spans);
+            const int selection_x = (selected.left + selected.right) / 2;
+            CHECK(scroll_surface.pixel(
+                      selection_x, last_bottom - metrics.selection_inset - 1) ==
+                  palette.selection);
+          }
+        }
+      }
+      g_work = RECT{0, 0, 1920 * dpi / 96, 1080 * dpi / 96};
+      view.destroy();
     }
   }
 }
@@ -608,6 +1040,8 @@ int main() {
 
   // 7. D4 geometry coverage across layouts, widths, paging states and gear on/off.
   check_geometry_coverage();
+  check_capacity_unchanged();
+  check_rendered_pixels();
 
   // 8. B5: the palette and rounding seam. A refused compositor rounding falls back to
   //    square outline (rounded_applied false) while the palette keeps its shadow; an

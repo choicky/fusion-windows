@@ -33,6 +33,9 @@
 namespace fusion::tsf {
 
 class TextService;
+namespace candidate_view_detail {
+class ShapeMaskCache;
+}
 
 // One popup window per live context, created lazily on the owning UI thread.
 // Mouse messages arrive through the application's own message loop (same thread,
@@ -156,6 +159,11 @@ public:
   // The full-text popup's window handle, null while no clipped slot is being shown.
   // Exposed for the same reason `window()` is; the product path never touches it.
   HWND tip_window() const { return tip_hwnd_; }
+  // Paint the panel and the full-text box into a caller-provided surface at their laid-out
+  // size. Shared by WM_PAINT, the visual renderer and the rendered-pixel checks so evidence
+  // comes from this exact drawing code; the product path never calls these directly.
+  void paint_panel_surface(HDC dc);
+  void paint_tip_surface(HDC dc, int width, int height);
   // The timer identity used for the delayed close. A check that has no message pump drives
   // the delay by posting that WM_TIMER itself instead of waiting for it; the product path
   // only ever receives the real timer.
@@ -211,9 +219,6 @@ private:
   // Show (or hide) the full text of a clipped slot. `index` is a page-local slot index or
   // -1 for "nothing to show".
   void update_tip(std::int32_t index);
-  // Paint the full-text box content into `dc` at the placed size. Shared by WM_PAINT and the
-  // visual evidence renderer so the PNGs come from this exact drawing code.
-  void paint_tip_surface(HDC dc, int width, int height);
   void destroy_tip();
   // The accessibility announcements of a candidate surface: shown, hidden, or moved while
   // shown. Screen readers and the focus-tracking machinery a modern application runs on
@@ -263,7 +268,10 @@ private:
   int index_font_size_pt_ = 0;
   int index_font_dpi_ = 0;
   int line_height_ = 20;
+  int body_ascent_ = 16;
+  int index_ascent_ = 12;
   int dpi_ = 96;
+  candidate_view_detail::ShapeMaskCache *shape_cache_ = nullptr;
   RECT work_area_{};
   POINT anchor_{};
   TextService *service_ = nullptr;

@@ -158,6 +158,8 @@ CandidateView::~CandidateView() {
   index_font_family_.clear();
   index_font_size_pt_ = 0;
   index_font_dpi_ = 0;
+  delete shape_cache_;
+  shape_cache_ = nullptr;
 }
 
 bool CandidateView::ensure_created(TextService *service, void *entry, std::uint64_t generation,
@@ -431,13 +433,23 @@ void CandidateView::reflow() {
     return;
   HDC dc = GetDC(hwnd_);
   HGDIOBJ previous_font = nullptr;
+  index_font_for(page_.font, dpi_);
   if (dc != nullptr) {
     previous_font = SelectObject(dc, font_for(page_.font, dpi_));
     TEXTMETRICW metrics{};
-    if (GetTextMetricsW(dc, &metrics) && metrics.tmHeight > 0)
-      line_height_ = metrics.tmHeight;
+    if (GetTextMetricsW(dc, &metrics)) {
+      if (metrics.tmHeight > 0)
+        line_height_ = metrics.tmHeight;
+      if (metrics.tmAscent > 0)
+        body_ascent_ = metrics.tmAscent;
+    }
+    HGDIOBJ previous_index = SelectObject(dc, index_font_);
+    TEXTMETRICW index_metrics{};
+    if (GetTextMetricsW(dc, &index_metrics) && index_metrics.tmAscent > 0)
+      index_ascent_ = index_metrics.tmAscent;
+    if (previous_index != nullptr)
+      SelectObject(dc, previous_index);
   }
-  index_font_for(page_.font, dpi_);
   if (dc != nullptr && previous_font != nullptr)
     SelectObject(dc, previous_font);
   // Measurement and drawing share these one fonts and these one metrics, so a slot is

@@ -4,6 +4,7 @@
 // and never included by tests or other modules.
 
 #include "tsf/candidate_view.hpp"
+#include "tsf/candidate_view_shapes.hpp"
 
 #include <windows.h>
 

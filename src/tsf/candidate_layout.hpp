@@ -385,6 +385,9 @@ struct LayoutMetrics {
   // shrunk, and the border/inner padding fit inside the existing side_margin allowance.
   int corner_radius = 10;
   int selection_radius = 4;
+  int selection_inset = 2;
+  int panel_padding = 4;
+  int separator_inset = 5;
   int border = 1;
   int icon_gap = 4;
   int separator_width = 1;
@@ -408,6 +411,9 @@ inline LayoutMetrics layout_metrics_for(int line_height, int dpi) {
   metrics.min_width = (std::max)(24, scaled(40));
   metrics.corner_radius = (std::max)(4, scaled(10));
   metrics.selection_radius = (std::max)(2, scaled(4));
+  metrics.selection_inset = (std::max)(1, scaled(2));
+  metrics.panel_padding = (std::max)(1, scaled(4));
+  metrics.separator_inset = (std::max)(1, scaled(5));
   metrics.border = (std::max)(1, scaled(1));
   metrics.icon_gap = (std::max)(2, scaled(4));
   metrics.separator_width = (std::max)(1, scaled(1));
@@ -436,8 +442,14 @@ inline void place_control_group(const LayoutMetrics &metrics, int right, const L
     cursor -= width;
     gear = LayoutRect{cursor, band.top, cursor + width, band.bottom};
     cursor -= metrics.icon_gap + metrics.separator_width;
-    separator = LayoutRect{cursor, band.top + metrics.border,
-                           cursor + metrics.separator_width, band.bottom - metrics.border};
+    // Inset the separator from the top and bottom of its row or band, and reduce the inset
+    // when the band itself is shorter than two full insets plus a visible separator.
+    const int band_height = (std::max)(0, band.bottom - band.top);
+    const int separator_inset =
+        (std::min)((std::max)(0, metrics.separator_inset),
+                   (std::max)(0, (band_height - 1) / 2));
+    separator = LayoutRect{cursor, band.top + separator_inset, cursor + metrics.separator_width,
+                           band.bottom - separator_inset};
     cursor -= metrics.icon_gap;
   }
   cursor -= width;
@@ -501,7 +513,32 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
   // One content column: the panel never draws wider than the budget, and an auxiliary row
   // is ellipsized inside it like a slot is. Nothing here can be wider than the screen, so
   // there is no state in which a long preedit or prompt pushes the panel off the display.
-  int top = 0;
+  const std::string upper = panel_upper_text(page);
+  const int aux_rows = (upper.empty() ? 0 : 1) + (page.aux_down.empty() ? 0 : 1);
+  bool any_slot = false;
+  for (const auto &entry : page.entries)
+    any_slot = any_slot || !entry.placeholder;
+  const bool pager = page.has_prev || page.has_next;
+  // Ordinary horizontal panels use the page arrangement; the scrolling grid adds no outer
+  // padding of its own.
+  const bool ordinary_horizontal =
+      page.layout == CandidateLayout::Horizontal && page.arrangement == CandidateArrangement::Page;
+  // Ordinary horizontal panels get one outer padding band above the first row (auxiliary
+  // rows included) and below the last one, so the selection block never reaches the panel
+  // outline. Vertical and automatic scrolling add no height; the band is dropped first when
+  // the work area is too short.
+  int panel_pad = ordinary_horizontal ? (std::max)(0, metrics.panel_padding) : 0;
+  const bool has_candidate_row = any_slot || pager;
+  if (panel_pad > 0) {
+    if (aux_rows == 0 && !has_candidate_row) {
+      panel_pad = 0;
+    } else if (bounded_height) {
+      const int base = aux_rows * row_height + (has_candidate_row ? row_height : 0);
+      if (base + 2 * panel_pad > limits.max_height)
+        panel_pad = 0;
+    }
+  }
+  int top = panel_pad;
   int width = (std::max)(1, metrics.min_width);
   const auto place_text_row = [&](const std::string &text, LayoutRect &rect) {
     const int natural = (measure.text ? measure.text(text) : 0) + side_margin;
@@ -512,20 +549,15 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
     width = (std::max)(width, right + side_margin);
     top += row_height;
   };
-  const std::string upper = panel_upper_text(page);
   if (!upper.empty())
     place_text_row(upper, out.upper);
   if (!page.aux_down.empty())
     place_text_row(page.aux_down, out.lower);
 
-  bool any_slot = false;
-  for (const auto &entry : page.entries)
-    any_slot = any_slot || !entry.placeholder;
-  const bool pager = page.has_prev || page.has_next;
   if (!any_slot && !pager) {
     // Auxiliary-only panels stay visible and non-selectable, without candidate controls.
     out.width = width;
-    out.height = top;
+    out.height = top + panel_pad;
     return out;
   }
 
@@ -748,7 +780,7 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
                         LayoutRect{0, top, 0, top + row_height}, page.has_prev, page.has_next,
                         out.prev, out.next, out.prev_paint, out.next_paint, out.separator,
                         out.gear);
-    top += row_height;
+    top += row_height + panel_pad;
   } else {
     // One column, in page order — always one column. A column taller than the space it is
     // given is shown through a bounded viewport that keeps the highlighted candidate in

@@ -13,6 +13,7 @@ namespace detail = candidate_view_detail;
 
 namespace {
 
+// Auxiliary text rows and any remaining vertical centring use DrawText's own line box.
 void draw_text(HDC dc, const std::wstring &text, const LayoutRect &rect, COLORREF color,
                UINT format) {
   if (rect.empty() || text.empty())
@@ -22,47 +23,78 @@ void draw_text(HDC dc, const std::wstring &text, const LayoutRect &rect, COLORRE
   DrawTextW(dc, text.c_str(), -1, &cell, format | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
 
-// Drawn chevrons (not text glyphs): an unavailable direction keeps its paint geometry and
-// is dimmed, but never gets an actionable hit rectangle.
-void draw_chevron(HDC dc, const LayoutRect &rect, bool left, COLORREF color, int stroke) {
-  if (rect.empty())
+// Slot text is positioned by its baseline so the smaller index, candidate body and comment
+// share one baseline. DrawText's DT_TOP puts the font's ascent below the rect top.
+void draw_text_at_baseline(HDC dc, const std::wstring &text, int left, int right,
+                           int text_bottom, int top, COLORREF color, UINT format) {
+  if (text.empty() || right <= left)
     return;
-  const int cx = (rect.left + rect.right) / 2;
-  const int cy = (rect.top + rect.bottom) / 2;
-  const int reach = (std::max)(2, (std::min)(rect.right - rect.left, rect.bottom - rect.top) / 4);
-  detail::ScopedPen pen(color, stroke);
-  HGDIOBJ previous = SelectObject(dc, pen.handle);
-  const int tip = left ? cx - reach / 2 : cx + reach / 2;
-  const int heel = left ? cx + reach / 2 : cx - reach / 2;
-  MoveToEx(dc, heel, cy - reach, nullptr);
-  LineTo(dc, tip, cy);
-  LineTo(dc, heel, cy + reach);
-  SelectObject(dc, previous);
+  SetTextColor(dc, color);
+  RECT cell{left, top, right, text_bottom};
+  DrawTextW(dc, text.c_str(), -1, &cell, format | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
 }
 
-// A simple gear silhouette: a ring and eight radial teeth, all inside `rect`.
-void draw_gear(HDC dc, const LayoutRect &rect, COLORREF color, int stroke) {
+void draw_chevron(HDC dc, const LayoutRect &cell, bool left, COLORREF color, COLORREF background,
+                  int dpi, detail::ShapeMaskCache &cache) {
+  if (cell.empty())
+    return;
+  const int width = cell.right - cell.left;
+  const int height = cell.bottom - cell.top;
+  const double base = static_cast<double>(dpi) / 96.0;
+  // 96-DPI chevron: half width 2, half height 4, stroke 1.5 (half stroke 0.75).
+  const double fit_width = static_cast<double>(width) / (2.0 * (2.0 + 0.75));
+  const double fit_height = static_cast<double>(height) / (2.0 * (4.0 + 0.75));
+  const double scale = (std::min)({base, fit_width, fit_height});
+  if (scale <= 0.0)
+    return;
+  detail::ShapeMaskSpec spec;
+  spec.kind = left ? detail::ShapeMaskKind::ChevronLeft : detail::ShapeMaskKind::ChevronRight;
+  spec.width = width;
+  spec.height = height;
+  spec.scale_q8 = static_cast<int>(std::lround(scale * 256.0));
+  const auto &mask = cache.get(spec);
+  detail::blend_shape_mask(dc, cell.left, cell.top, mask, color, background);
+}
+
+// Filled gear silhouette with a transparent centre: body radius 5.2, outer radius 7, hole
+// radius 2.3 and eight teeth at 45-degree steps, scaled by DPI and centred in the icon cell.
+// When the cell is smaller than the shape, the whole shape is scaled down to fit.
+void draw_gear(HDC dc, const LayoutRect &cell, COLORREF color, COLORREF background, int dpi,
+               detail::ShapeMaskCache &cache) {
+  if (cell.empty())
+    return;
+  const int width = cell.right - cell.left;
+  const int height = cell.bottom - cell.top;
+  const double base = static_cast<double>(dpi) / 96.0;
+  const double fit = static_cast<double>((std::min)(width, height)) / 14.0;
+  const double scale = (std::min)(base, fit);
+  if (scale <= 0.0)
+    return;
+  detail::ShapeMaskSpec spec;
+  spec.kind = detail::ShapeMaskKind::Gear;
+  spec.width = width;
+  spec.height = height;
+  spec.scale_q8 = static_cast<int>(std::lround(scale * 256.0));
+  const auto &mask = cache.get(spec);
+  detail::blend_shape_mask(dc, cell.left, cell.top, mask, color, background);
+}
+
+void draw_selection(HDC dc, const LayoutRect &rect, COLORREF fill, COLORREF background,
+                    int radius, detail::ShapeMaskCache &cache) {
   if (rect.empty())
     return;
-  const int cx = (rect.left + rect.right) / 2;
-  const int cy = (rect.top + rect.bottom) / 2;
-  const int radius = (std::max)(2, (std::min)(rect.right - rect.left, rect.bottom - rect.top) / 4);
-  detail::ScopedPen pen(color, stroke);
-  HGDIOBJ previous = SelectObject(dc, pen.handle);
-  Ellipse(dc, cx - radius, cy - radius, cx + radius, cy + radius);
-  for (int i = 0; i < 8; ++i) {
-    const double angle = i * 3.14159265358979323846 / 4.0;
-    const int x1 = cx + static_cast<int>(radius * 1.15 * std::cos(angle));
-    const int y1 = cy + static_cast<int>(radius * 1.15 * std::sin(angle));
-    const int x2 = cx + static_cast<int>(radius * 1.65 * std::cos(angle));
-    const int y2 = cy + static_cast<int>(radius * 1.65 * std::sin(angle));
-    MoveToEx(dc, x1, y1, nullptr);
-    LineTo(dc, x2, y2);
-  }
-  SelectObject(dc, previous);
+  detail::ShapeMaskSpec spec;
+  spec.kind = detail::ShapeMaskKind::RoundedRect;
+  spec.width = rect.right - rect.left;
+  spec.height = rect.bottom - rect.top;
+  spec.radius = radius;
+  const auto &mask = cache.get(spec);
+  detail::blend_shape_mask(dc, rect.left, rect.top, mask, fill, background);
 }
 
 } // namespace
+
+void CandidateView::paint_panel_surface(HDC dc) { draw(dc); }
 
 void CandidateView::draw(HDC dc) {
   RECT bounds{};
@@ -72,12 +104,14 @@ void CandidateView::draw(HDC dc) {
   detail::fill_rect(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background);
   // One-pixel outline inside the client area; rounded on Windows 11, square on Windows 10
   // and in High Contrast. No compositor effect is required for legibility.
-  detail::draw_rounded_surface(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background,
-                       palette.border, metrics.corner_radius,
-                       palette.rounded && rounded_applied());
+  detail::draw_rounded_surface(dc, LayoutRect{0, 0, bounds.right, bounds.bottom},
+                               palette.background, palette.border, metrics.corner_radius,
+                               palette.rounded && rounded_applied());
   SetBkMode(dc, TRANSPARENT);
   HGDIOBJ previous_font = SelectObject(dc, font_for(page_.font, dpi_));
   const LayoutMeasure measure = layout_measure(dc);
+  if (shape_cache_ == nullptr)
+    shape_cache_ = new detail::ShapeMaskCache();
 
   // Panel text rows (classic-ui upper: auxUp + panel preedit; lower: auxDown).
   draw_text(dc, detail::to_wide(panel_upper_text(page_)), layout_.upper, palette.text,
@@ -87,14 +121,19 @@ void CandidateView::draw(HDC dc) {
 
   // Chevron group, separator and gear: ordered left to right, with dimmed paint geometry
   // for unavailable directions and no action in gaps or separators.
-  const int stroke = (std::max)(1, metrics.border);
   draw_chevron(dc, layout_.prev_paint, true,
-               page_.has_prev ? palette.icon : palette.disabled, stroke);
+               page_.has_prev ? palette.icon : palette.disabled, palette.background, dpi_,
+               *shape_cache_);
   draw_chevron(dc, layout_.next_paint, false,
-               page_.has_next ? palette.icon : palette.disabled, stroke);
+               page_.has_next ? palette.icon : palette.disabled, palette.background, dpi_,
+               *shape_cache_);
   detail::fill_rect(dc, layout_.separator, palette.border);
   if (tray_available_)
-    draw_gear(dc, layout_.gear, palette.icon, stroke);
+    draw_gear(dc, layout_.gear, palette.icon, palette.background, dpi_, *shape_cache_);
+
+  const int line_height = (std::max)(1, line_height_);
+  const int body_ascent = body_ascent_ > 0 ? body_ascent_ : line_height;
+  const int index_ascent = index_ascent_ > 0 ? index_ascent_ : line_height;
 
   for (std::size_t index = 0; index < page_.entries.size() && index < layout_.slots.size();
        ++index) {
@@ -104,65 +143,94 @@ void CandidateView::draw(HDC dc) {
     const CandidateEntry &entry = page_.entries[index];
     const bool selected = static_cast<std::int32_t>(index) == page_.cursor_index;
     if (selected) {
-      // Opaque rounded accent block; the hit rectangle stays rectangular and unchanged.
-      detail::draw_rounded_surface(dc, slot, palette.selection, palette.selection,
-                           metrics.selection_radius, true);
+      // Opaque rounded accent block, inset vertically so it never reaches the panel outline;
+      // the slot and hit rectangle stay rectangular and unchanged.
+      const LayoutRect block{slot.left, slot.top + metrics.selection_inset, slot.right,
+                             slot.bottom - metrics.selection_inset};
+      if (block.bottom > block.top)
+        draw_selection(dc, block, palette.selection, palette.background, metrics.selection_radius,
+                       *shape_cache_);
     }
     const SlotDisplayRuns runs = slot_display_runs(entry, measure);
     const LayoutRect text_cell = layout_.text_rect(index);
+    const int text_height = text_cell.bottom - text_cell.top;
+    const int line_top = text_cell.top + (std::max)(0, (text_height - line_height) / 2);
+    const int baseline = line_top + body_ascent;
     int x = text_cell.left;
     const int right = text_cell.right;
     if (!runs.index.empty()) {
       HGDIOBJ previous_index = SelectObject(dc, index_font_);
-      draw_text(dc, detail::to_wide(runs.index),
-                LayoutRect{x, text_cell.top, right, text_cell.bottom},
-                text_color_for(palette, TextRole::Index, selected), DT_LEFT);
-      x += runs.index_width;
-      if (runs.gap_width > 0)
-        draw_text(dc, L" ", LayoutRect{x, text_cell.top, right, text_cell.bottom},
-                  text_color_for(palette, TextRole::Index, selected), DT_LEFT);
-      x += runs.gap_width;
+      draw_text_at_baseline(dc, detail::to_wide(runs.index), x, right, text_cell.bottom,
+                            baseline - index_ascent,
+                            text_color_for(palette, TextRole::Index, selected), DT_LEFT);
+      x += runs.index_width + runs.gap_width;
       SelectObject(dc, previous_index);
     }
     const int body_width = (std::max)(0, right - x);
     const std::wstring body = detail::to_wide(runs.body);
     SIZE body_extent{};
     GetTextExtentPoint32W(dc, body.c_str(), static_cast<int>(body.size()), &body_extent);
-    draw_text(dc, body, LayoutRect{x, text_cell.top, right, text_cell.bottom},
-              text_color_for(palette, TextRole::Body, selected), DT_LEFT | DT_END_ELLIPSIS);
+    draw_text_at_baseline(dc, body, x, right, text_cell.bottom, baseline - body_ascent,
+                          text_color_for(palette, TextRole::Body, selected),
+                          DT_LEFT | DT_END_ELLIPSIS);
     // A comment is drawn only beside a complete main text: once the main text itself is
     // ellipsized, there is no honest place to put it, and the full-text box carries both.
     if (!runs.comment.empty() && body_extent.cx <= body_width) {
       const int comment_left = x + body_extent.cx + runs.space_width;
       if (comment_left < right) {
-        draw_text(dc, detail::to_wide(runs.comment),
-                  LayoutRect{comment_left, text_cell.top, right, text_cell.bottom},
-                  text_color_for(palette, TextRole::Comment, selected),
-                  DT_LEFT | DT_END_ELLIPSIS);
+        draw_text_at_baseline(dc, detail::to_wide(runs.comment), comment_left, right,
+                              text_cell.bottom, baseline - body_ascent,
+                              text_color_for(palette, TextRole::Comment, selected),
+                              DT_LEFT | DT_END_ELLIPSIS);
       }
     }
   }
   // A hidden-row bar inside the candidate area's own edge padding says which way the rest
-  // of the page continues; it is decoration only and never obscures text.
+  // of the page continues; it spans the whole candidate area, is decoration only and never
+  // touches text, the selection block or the panel border.
   if (layout_.total_rows > layout_.visible_rows) {
-    const int bar = (std::max)(1, metrics.hidden_bar);
-    const LayoutRect *first = nullptr;
-    const LayoutRect *last = nullptr;
+    bool any = false;
+    int left = 0;
+    int right = 0;
+    int first_top = 0;
+    int last_bottom = 0;
     for (const auto &slot : layout_.slots) {
       if (slot.empty())
         continue;
-      if (first == nullptr || slot.top < first->top)
-        first = &slot;
-      if (last == nullptr || slot.bottom > last->bottom)
-        last = &slot;
+      if (!any) {
+        any = true;
+        left = slot.left;
+        right = slot.right;
+        first_top = slot.top;
+        last_bottom = slot.bottom;
+        continue;
+      }
+      left = (std::min)(left, slot.left);
+      right = (std::max)(right, slot.right);
+      first_top = (std::min)(first_top, slot.top);
+      last_bottom = (std::max)(last_bottom, slot.bottom);
     }
-    if (first != nullptr && last != nullptr) {
-      if (layout_.rows_hidden_above())
-        detail::fill_rect(dc, LayoutRect{first->left, first->top, first->right, first->top + bar},
-                  palette.indicator);
-      if (layout_.rows_hidden_below())
-        detail::fill_rect(dc, LayoutRect{last->left, last->bottom - bar, last->right, last->bottom},
-                  palette.indicator);
+    if (any) {
+      const int bar = (std::max)(1, metrics.hidden_bar);
+      const int inset = (std::max)(0, metrics.selection_inset);
+      const int border = (std::max)(1, metrics.border);
+      if (layout_.rows_hidden_above()) {
+        const int selection_top = first_top + inset;
+        const int limit_top = (std::max)(first_top, border);
+        const int top = (std::max)(limit_top, selection_top - bar);
+        const int bottom = (std::min)(selection_top, top + bar);
+        if (bottom > top)
+          detail::fill_rect(dc, LayoutRect{left, top, right, bottom}, palette.indicator);
+      }
+      if (layout_.rows_hidden_below()) {
+        const int selection_bottom = last_bottom - inset;
+        const int limit_bottom =
+            (std::min)(last_bottom, static_cast<int>(bounds.bottom) - border);
+        const int top = (std::max)(selection_bottom, limit_bottom - bar);
+        const int bottom = (std::min)(limit_bottom, top + bar);
+        if (bottom > top)
+          detail::fill_rect(dc, LayoutRect{left, top, right, bottom}, palette.indicator);
+      }
     }
   }
 
