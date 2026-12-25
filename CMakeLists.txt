@@ -619,6 +619,19 @@ if(BUILD_TESTING)
                identity_across_focus context_isolation open_declaration deferred_reset)
     add_test(NAME tsf_lifecycle_${test} COMMAND tsf_lifecycle ${test})
   endforeach()
+  # R76 Display: per-binding mode sample and pure indicator decision. Always runs
+  # (never skips), no TSF manager, registry or installed Host.
+  add_executable(r76_indicator_display tests/r76_indicator_display.cpp src/tsf/key_map.cpp
+    src/tsf/semantic.cpp)
+  target_link_libraries(r76_indicator_display PRIVATE MockBackend FusionMock)
+  target_include_directories(r76_indicator_display PRIVATE src)
+  target_compile_features(r76_indicator_display PRIVATE cxx_std_20)
+  if(MSVC)
+    target_compile_options(r76_indicator_display PRIVATE /W4 /WX /utf-8)
+  else()
+    target_compile_options(r76_indicator_display PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME r76_indicator_display COMMAND r76_indicator_display)
   # Stage 6 WP3 input-method selection is a platform-free decision (no Fcitx
   # instance), so it is tested without the engine.
   add_executable(wp3_input_methods tests/wp3_input_methods.cpp)

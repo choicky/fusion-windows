@@ -255,6 +255,18 @@ public:
   // Current link identity, for observability and tests.
   LinkStatus link_status() const;
 
+  // R76 input indicator read-only projection of this context's mode sample.
+  // Purely local: never connects, binds, probes, resets or queries the engine.
+  // `host_link_established` is false when link loss, incompatibility or bind/reset
+  // refusal has been observed (display row 3 -> 英); `mode` is this binding's
+  // still-valid sample or nullopt (display row 5 -> BrandOnly). Never read by T/K,
+  // admission, composition, recovery or context_was_active.
+  struct IndicatorModeView {
+    bool host_link_established = false;
+    std::optional<std::uint8_t> mode;
+  };
+  IndicatorModeView indicator_mode_view();
+
   Core &core() { return core_; }
   Host &host() { return host_; }
   std::uint64_t context_id() const { return id_; }
@@ -358,6 +370,30 @@ private:
   // Whether `cached_mode_` was learned under the Host the link is talking to now. False when
   // nothing has been learned yet, when there is no real backend, and when the link has moved.
   bool cached_mode_is_current() const;
+
+  // R76 indicator observation for one accepted binding. Kept strictly apart from
+  // `cached_mode_` (R53 admission cache) and `context_was_active`. Discarded on
+  // reset until another sample, replaced by a new accepted bind, and dropped on
+  // eviction/teardown/unbind/link invalidation or identity mismatch.
+  struct ModeSample {
+    std::uint8_t mode = 0;
+    std::uint64_t backend_session_id = 0;
+    Binding binding{};
+    std::uint64_t stimulus_id = 0; // 0 for a bind observation, >=1 for Send
+    std::uint64_t host_incarnation = 0;
+    std::uint64_t connection_generation = 0;
+  };
+  std::optional<ModeSample> mode_sample_;
+  // Bumped whenever the sample is invalidated/replaced or the binding lifecycle
+  // breaks, so a reply returning after a re-entrant call cannot publish a stale
+  // observation over newer state.
+  std::uint64_t mode_epoch_ = 0;
+  bool indicator_refusal_observed_ = false;
+  void invalidate_mode_sample();
+  void record_bind_mode_sample(std::uint8_t mode, const LinkStatus &link);
+  void record_send_mode_sample(const BackendBatch &batch, const BackendStimulus &stimulus,
+                               const LinkStatus &link_before, std::uint64_t session_before,
+                               std::uint64_t epoch_before);
 };
 
 } // namespace fusion::tsf
