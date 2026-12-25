@@ -1,0 +1,213 @@
+// R75 test-only measurement harness. Never registered as a CTest and never shipped.
+//
+// Drives the real CandidateView window, reflow and WM_PAINT path with deterministic synthetic
+// pages and an injected display reader, so the same machine, build mode, DPI, fonts, warm-up
+// and iteration count can be repeated on the baseline commit and on the final head.
+//
+// Usage: r75_candidate_bench.exe [iterations] [owner_toggle_interval]
+// Output: one RESULT line per metric, with sample count, median and p95 in nanoseconds,
+// plus GDI object counts before/after warm-up and after the cycles.
+
+#include "fusion/backend.hpp"
+#include "tsf/candidate_presentation.hpp"
+#include "tsf/candidate_view.hpp"
+#include "tsf/service.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <numeric>
+#include <string>
+#include <vector>
+
+namespace fusion::tsf {
+void TextService::on_candidate_hit(void *, std::uint64_t, CandidateAction, std::int32_t) {}
+void TextService::place_candidate_from_anchor(void *, std::uint64_t) {}
+#ifdef R75_BENCH_HAS_CAPACITY
+void TextService::note_candidate_capacity(void *, std::uint64_t, int) {}
+#endif
+} // namespace fusion::tsf
+
+namespace {
+
+RECT bench_work = {0, 0, 2000, 600};
+int bench_dpi = 96;
+bool read_bench_display(POINT, HWND, RECT &work, int &dpi) {
+  work = bench_work;
+  dpi = bench_dpi;
+  return true;
+}
+
+fusion::CandidatePage make_bench_page(bool scroll, fusion::CandidateLayout layout, bool detail) {
+  fusion::CandidatePage page;
+  page.arrangement = scroll ? fusion::CandidateArrangement::Scroll
+                            : fusion::CandidateArrangement::Page;
+  page.layout = layout;
+  page.page_size = 5;
+  page.window_first_page = 0;
+  page.current_page = 0;
+  page.total_pages = 3;
+  page.has_prev = false;
+  page.has_next = true;
+  page.aux_up = "ni";
+  page.cursor_index = 0;
+  for (int index = 0; index < 10; ++index) {
+    fusion::CandidateEntry entry;
+    entry.label = std::to_string(index + 1) + ".";
+    entry.text = "候选" + std::to_string(index + 1);
+    entry.comment = "c" + std::to_string(index);
+    page.entries.push_back(std::move(entry));
+  }
+  if (detail) {
+    // A long highlighted candidate forces the full-text detail popup to be shown and painted.
+    page.entries[0].text.clear();
+    for (int i = 0; i < 24; ++i)
+      page.entries[0].text += "很长的候选内容";
+    page.entries[0].comment.clear();
+  }
+  return page;
+}
+
+// PR #95 added the injected display seam; keep one harness runnable on 2939ac9 and on the
+// final head without changing the baseline product code.
+template <typename View, typename Reader>
+void maybe_set_display_reader(View &view, Reader reader) {
+  if constexpr (requires { view.set_display_reader(reader); })
+    view.set_display_reader(reader);
+}
+
+void drain() {
+  MSG msg{};
+  while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+}
+
+void paint_now(HWND hwnd) {
+  InvalidateRect(hwnd, nullptr, TRUE);
+  UpdateWindow(hwnd);
+}
+
+void report_metric(const std::vector<double> samples, const char *arrangement, int detail,
+                   const char *phase, const char *metric) {
+  if (samples.empty())
+    return;
+  auto sorted = samples;
+  std::sort(sorted.begin(), sorted.end());
+  const double median = sorted.size() % 2 == 0
+                            ? (sorted[sorted.size() / 2 - 1] + sorted[sorted.size() / 2]) / 2.0
+                            : sorted[sorted.size() / 2];
+  const std::size_t p95_index = (std::min)(
+      sorted.size() - 1, static_cast<std::size_t>((sorted.size() * 95 + 99) / 100 - 1));
+  std::printf("RESULT arrangement=%s detail=%d phase=%s metric=%s n=%zu median=%.1f p95=%.1f\n",
+              arrangement, detail, phase, metric, sorted.size(), median, sorted[p95_index]);
+}
+
+using Clock = std::chrono::steady_clock;
+double elapsed_ns(Clock::time_point from, Clock::time_point to) {
+  return std::chrono::duration<double, std::nano>(to - from).count();
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  unsigned iterations = argc > 1 ? static_cast<unsigned>(std::atoi(argv[1])) : 120;
+  unsigned owner_interval = argc > 2 ? static_cast<unsigned>(std::atoi(argv[2])) : 20;
+  if (iterations < 10)
+    iterations = 10;
+  if (owner_interval < 2)
+    owner_interval = 2;
+
+  bench_work = RECT{0, 0, 2000, 600};
+  bench_dpi = 96;
+
+  HWND owner_a = CreateWindowExW(0, L"STATIC", L"bench-owner-a", WS_POPUP, 0, 0, 40, 40,
+                                 nullptr, nullptr, nullptr, nullptr);
+  HWND owner_b = CreateWindowExW(0, L"STATIC", L"bench-owner-b", WS_POPUP, 0, 0, 40, 40,
+                                 nullptr, nullptr, nullptr, nullptr);
+  if (owner_a == nullptr || owner_b == nullptr)
+    return 2;
+
+  fusion::tsf::CandidateView view;
+  maybe_set_display_reader(view, &read_bench_display);
+  if (!view.ensure_created(nullptr, nullptr, 0, owner_a, true))
+    return 2;
+  drain();
+
+  const unsigned long gdi_initial = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+  unsigned long gdi_peak = gdi_initial;
+
+  for (int a = 0; a < 3; ++a) {
+    const bool scroll = a == 2;
+    const auto layout = a == 1 ? fusion::CandidateLayout::Vertical
+                               : fusion::CandidateLayout::Horizontal;
+    const char *name = a == 0 ? "horizontal" : (a == 1 ? "vertical" : "scroll");
+    for (int d = 0; d < 2; ++d) {
+      const bool detail = d != 0;
+      const auto page = make_bench_page(scroll, layout, detail);
+      std::vector<double> cold_show, cold_paint, warm_show, warm_paint;
+      for (unsigned i = 0; i < iterations; ++i) {
+        // Every owner_interval cycles: hide, owner replacement, DPI switch, hover, teardown.
+        if (i > 0 && i % owner_interval == 0) {
+          view.hide();
+          drain();
+          const HWND next_owner = i % (owner_interval * 2) == 0 ? owner_b : owner_a;
+          view.ensure_created(nullptr, nullptr, 0, next_owner, true);
+          bench_dpi = bench_dpi == 96 ? 120 : 96;
+          RECT suggested{0, 0, 500, 300};
+          SendMessageW(view.window(), WM_DPICHANGED,
+                       MAKEWPARAM(bench_dpi, bench_dpi), reinterpret_cast<LPARAM>(&suggested));
+          drain();
+        }
+        const auto start = Clock::now();
+        view.show(page, POINT{220, 220});
+        paint_now(view.window());
+        if (detail && view.tip_window() != nullptr)
+          paint_now(view.tip_window());
+        const auto shown = Clock::now();
+        const bool was_cold = i < 4;
+        (was_cold ? cold_show : warm_show).push_back(elapsed_ns(start, shown));
+
+        // Independent paint-only sample on the now-visible surface.
+        const auto paint_start = Clock::now();
+        paint_now(view.window());
+        if (detail && view.tip_window() != nullptr)
+          paint_now(view.tip_window());
+        const auto paint_end = Clock::now();
+        (was_cold ? cold_paint : warm_paint).push_back(elapsed_ns(paint_start, paint_end));
+
+        // A hover over the first slot exercises the pointer/tip path.
+        const auto &slot = view.layout().slots[0];
+        if (!slot.empty()) {
+          SendMessageW(view.window(), WM_MOUSEMOVE, 0,
+                       MAKELPARAM((slot.left + slot.right) / 2, (slot.top + slot.bottom) / 2));
+        }
+        drain();
+        const unsigned long current = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+        if (current > gdi_peak)
+          gdi_peak = current;
+      }
+      report_metric({cold_show}, name, d, "cold", "show_ns");
+      report_metric({warm_show}, name, d, "warm", "show_ns");
+      report_metric({cold_paint}, name, d, "cold", "paint_ns");
+      report_metric({warm_paint}, name, d, "warm", "paint_ns");
+      std::printf("RESULT arrangement=%s detail=%d metric=show_samples n=%zu\n", name,
+                  d, warm_show.size());
+    }
+  }
+  view.hide();
+  view.destroy();
+  drain();
+  DestroyWindow(owner_a);
+  DestroyWindow(owner_b);
+  const unsigned long gdi_final = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+  std::printf("RESULT gdi initial=%lu peak=%lu final=%lu delta=%ld iterations=%u\n",
+              gdi_initial, gdi_peak, gdi_final, static_cast<long>(gdi_final) - static_cast<long>(gdi_initial),
+              iterations);
+  return 0;
+}

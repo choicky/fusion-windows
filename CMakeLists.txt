@@ -515,6 +515,15 @@ if(BUILD_TESTING)
     target_include_directories(r53_overhead PRIVATE src)
     target_compile_features(r53_overhead PRIVATE cxx_std_20)
     target_compile_options(r53_overhead PRIVATE /W4 /WX /utf-8)
+
+    # R75 test-only candidate paint/show benchmark. Never registered as a CTest and never
+    # shipped: it must build on both the 2939ac9 baseline and the final refresh head.
+    add_executable(r75_candidate_bench tests/r75_candidate_bench.cpp src/tsf/candidate_view.cpp src/tsf/diag.cpp)
+    target_include_directories(r75_candidate_bench PRIVATE include src tests)
+    target_link_libraries(r75_candidate_bench PRIVATE MockBackend)
+    target_compile_features(r75_candidate_bench PRIVATE cxx_std_20)
+    target_compile_definitions(r75_candidate_bench PRIVATE UNICODE _UNICODE R75_BENCH_HAS_CAPACITY)
+    target_compile_options(r75_candidate_bench PRIVATE /W4 /WX /utf-8)
     add_executable(diag_policy tests/diag_policy.cpp src/tsf/diag.cpp src/tsf/key_map.cpp
       src/tsf/key_pairing.cpp src/host/host_diag.cpp)
     foreach(mode tip override host)
