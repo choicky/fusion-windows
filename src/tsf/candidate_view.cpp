@@ -275,6 +275,10 @@ void CandidateView::show(const CandidatePage &page, POINT anchor) {
                                             page_.cursor_index))
                      ? page_.cursor_index
                      : -1);
+  // The completed measurement is the last word on this context's row capacity, whichever
+  // presentation path (normal show, DPI refresh or posted placement) produced it.
+  if (service_ != nullptr)
+    service_->note_candidate_capacity(entry_, generation_, layout_.row_capacity);
 }
 
 void CandidateView::reflow() {

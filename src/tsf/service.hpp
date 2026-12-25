@@ -102,6 +102,12 @@ public:
   // callback that arrives late.
   void place_candidate_from_anchor(void *entry, std::uint64_t generation);
 
+  // R75: the popup completed a visible measurement and knows how many scroll rows it can
+  // draw. Record it on the live entry through the existing capacity setter, so the next key
+  // or candidate action carries the last completed measurement regardless of which
+  // presentation path (normal show, DPI refresh or posted placement) produced it.
+  void note_candidate_capacity(void *entry, std::uint64_t generation, int rows);
+
   // R51 (called from inside the callback or session that ended a composition): arm the Host reset
   // that termination needs and hand this thread's message loop the wake-up, because
   // `Backend::reset` is a blocking pipe call and may not run here. The intent, not the message,

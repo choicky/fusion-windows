@@ -66,6 +66,8 @@ void TextService::on_candidate_hit(void *entry, std::uint64_t generation, Candid
   std::abort();
 }
 
+void TextService::note_candidate_capacity(void *, std::uint64_t, int) {}
+
 } // namespace fusion::tsf
 
 namespace {

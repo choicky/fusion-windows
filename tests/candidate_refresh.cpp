@@ -102,6 +102,36 @@ KeyAction character_key(char ch) {
   return action;
 }
 
+RECT test_work_area{0, 0, 2000, 600};
+int test_display_dpi = 96;
+bool read_test_display(POINT, HWND, RECT &work_area, int &dpi) {
+  work_area = test_work_area;
+  dpi = test_display_dpi;
+  return true;
+}
+
+class RecordingBackend final : public Backend {
+public:
+  explicit RecordingBackend(std::unique_ptr<Backend> inner) : inner_(std::move(inner)) {}
+  bool bind(Binding binding) override { return inner_->bind(binding); }
+  bool reset(Binding binding) override { return inner_->reset(binding); }
+  void unbind(Binding binding) override { inner_->unbind(binding); }
+  bool healthy() const override { return inner_->healthy(); }
+  std::uint64_t session_id() const override { return inner_->session_id(); }
+  LinkStatus link_status() const override { return inner_->link_status(); }
+  BackendBatch send(const BackendStimulus &stimulus) override {
+    last = stimulus;
+    ++sends;
+    return inner_->send(stimulus);
+  }
+
+  BackendStimulus last{};
+  int sends = 0;
+
+private:
+  std::unique_ptr<Backend> inner_;
+};
+
 void pump_messages() {
   for (int i = 0; i < 1000; ++i) {
     MSG msg{};
@@ -132,6 +162,188 @@ struct Fixture {
             "candidate page shown");
   }
 };
+
+CandidatePage make_scroll_page() {
+  CandidatePage page;
+  page.arrangement = CandidateArrangement::Scroll;
+  page.layout = CandidateLayout::Horizontal;
+  page.font.family = "Microsoft YaHei UI";
+  page.font.size_pt = 48;
+  page.page_size = 5;
+  page.current_page = 0;
+  page.window_first_page = 0;
+  page.total_pages = 12;
+  page.has_prev = true;
+  page.has_next = true;
+  page.cursor_index = 0;
+  for (int index = 0; index < 5; ++index) {
+    CandidateEntry entry;
+    entry.label = std::to_string(index + 1) + ".";
+    entry.text = "候选" + std::to_string(index + 1);
+    page.entries.push_back(std::move(entry));
+  }
+  return page;
+}
+
+void prepare_scroll(Fixture &f, int dpi, int work_height, int work_width = 2000) {
+  test_work_area = RECT{0, 0, work_width, work_height};
+  test_display_dpi = dpi;
+  f.backend->page = make_scroll_page();
+  f.fixture.context.view.window = nullptr;
+  f.fixture.context.view.text_ext = RECT{100, 100, 160, 124};
+  f.fixture.context.view.text_ext_ok = true;
+  f.fixture.entry->candidates = std::make_unique<CandidateView>();
+  f.fixture.entry->candidates->set_display_reader(&read_test_display);
+}
+
+void send_dpi_changed(CandidateView &popup, int dpi) {
+  RECT suggested{0, 0, 800, 500};
+  SendMessageW(popup.window(), WM_DPICHANGED, MAKEWPARAM(dpi, dpi),
+               reinterpret_cast<LPARAM>(&suggested));
+}
+
+void send_key(Fixture &f, char ch) {
+  require(f.fixture.service.fixture_key(*f.fixture.entry, character_key(ch)),
+          "fixture key reaches the scripted backend");
+}
+
+void send_candidate_action(Fixture &f, CandidateAction action) {
+  f.fixture.service.on_candidate_hit(f.fixture.entry, f.fixture.entry->generation, action, -1);
+}
+
+void send_candidate_action(EditFixture &f, CandidateAction action) {
+  f.service.on_candidate_hit(f.entry, f.entry->generation, action, -1);
+}
+
+void run_dpi_key() {
+  Fixture f;
+  prepare_scroll(f, 96, 600);
+  f.show_page();
+  auto &popup = *f.fixture.entry->candidates;
+  CHECK(popup.row_capacity() == 5);
+  const int sends_before = f.backend->sends;
+  test_display_dpi = 192;
+  send_dpi_changed(popup, 192);
+  CHECK(popup.row_capacity() == 2);
+  CHECK(f.backend->sends == sends_before);
+  send_key(f, 'i');
+  CHECK(f.backend->sends == sends_before + 1);
+  CHECK(f.backend->last.window_rows == 2);
+}
+
+void run_dpi_action() {
+  Fixture f;
+  prepare_scroll(f, 96, 600);
+  f.show_page();
+  auto &popup = *f.fixture.entry->candidates;
+  CHECK(popup.row_capacity() == 5);
+  const int sends_before = f.backend->sends;
+  test_display_dpi = 192;
+  send_dpi_changed(popup, 192);
+  CHECK(popup.row_capacity() == 2);
+  CHECK(f.backend->sends == sends_before);
+  send_candidate_action(f, CandidateAction::PageNext);
+  CHECK(f.backend->sends == sends_before + 1);
+  CHECK(f.backend->last.type == BackendStimulus::Type::PageNext);
+  CHECK(f.backend->last.window_rows == 2);
+}
+
+void run_reverse() {
+  Fixture f;
+  prepare_scroll(f, 192, 600);
+  f.show_page();
+  auto &popup = *f.fixture.entry->candidates;
+  CHECK(popup.row_capacity() == 2);
+  const int sends_before = f.backend->sends;
+  test_display_dpi = 96;
+  send_dpi_changed(popup, 96);
+  CHECK(popup.row_capacity() == 5);
+  CHECK(f.backend->sends == sends_before);
+  send_key(f, 'i');
+  CHECK(f.backend->sends == sends_before + 1);
+  CHECK(f.backend->last.window_rows == 5);
+}
+
+void run_posted() {
+  Fixture f;
+  prepare_scroll(f, 96, 600);
+  f.show_page();
+  auto &popup = *f.fixture.entry->candidates;
+  CHECK(popup.row_capacity() == 5);
+  const int sends_before = f.backend->sends;
+  test_display_dpi = 192;
+  popup.request_reposition();
+  pump_messages();
+  CHECK(popup.visible());
+  CHECK(popup.row_capacity() == 2);
+  CHECK(f.backend->sends == sends_before);
+  send_key(f, 'i');
+  CHECK(f.backend->sends == sends_before + 1);
+  CHECK(f.backend->last.window_rows == 2);
+  send_candidate_action(f, CandidateAction::PageNext);
+  CHECK(f.backend->sends == sends_before + 2);
+  CHECK(f.backend->last.type == BackendStimulus::Type::PageNext);
+  CHECK(f.backend->last.window_rows == 2);
+}
+
+void run_two_changes() {
+  Fixture f;
+  prepare_scroll(f, 96, 600);
+  f.show_page();
+  auto &popup = *f.fixture.entry->candidates;
+  CHECK(popup.row_capacity() == 5);
+  const int sends_before = f.backend->sends;
+  test_display_dpi = 144;
+  send_dpi_changed(popup, 144);
+  CHECK(popup.row_capacity() > 2 && popup.row_capacity() < 5);
+  CHECK(f.backend->sends == sends_before);
+  test_display_dpi = 192;
+  send_dpi_changed(popup, 192);
+  CHECK(popup.row_capacity() == 2);
+  CHECK(f.backend->sends == sends_before);
+  send_key(f, 'i');
+  CHECK(f.backend->sends == sends_before + 1);
+  CHECK(f.backend->last.window_rows == 2);
+}
+
+void run_grouping() {
+  FcitxBackendOptions options;
+  options.fixture_candidate_layout = "AutoScroll";
+  auto recording = std::make_unique<RecordingBackend>(make_fcitx_backend(options));
+  RecordingBackend *backend = recording.get();
+  EditFixture fixture(std::move(recording));
+  fixture.context.active_view = true;
+  fixture.context.view.window = nullptr;
+  fixture.context.view.text_ext = RECT{100, 100, 160, 124};
+  fixture.entry->candidates = std::make_unique<CandidateView>();
+  test_work_area = RECT{0, 0, 2000, 190};
+  test_display_dpi = 96;
+  fixture.entry->candidates->set_display_reader(&read_test_display);
+
+  for (const char ch : std::string("nihao"))
+    require(fixture.service.fixture_key(*fixture.entry, character_key(ch)),
+            "real backend key dispatch");
+  auto &popup = *fixture.entry->candidates;
+  CHECK(popup.visible());
+  CHECK(popup.row_capacity() == 5);
+  const auto &before = fixture.entry->semantic.displayed_page();
+  CHECK(before && before->page_size > 0);
+  const int page_size = before ? before->page_size : 0;
+  const int sends_before = backend->sends;
+
+  test_display_dpi = 192;
+  send_dpi_changed(popup, 192);
+  CHECK(popup.row_capacity() == 2);
+  CHECK(backend->sends == sends_before);
+
+  send_candidate_action(fixture, CandidateAction::PageNext);
+  CHECK(backend->sends == sends_before + 1);
+  CHECK(backend->last.type == BackendStimulus::Type::PageNext);
+  CHECK(backend->last.window_rows == 2);
+  const auto &after = fixture.entry->semantic.displayed_page();
+  CHECK(after && page_size > 0);
+  CHECK(after && after->entries.size() == static_cast<std::size_t>(page_size) * 2);
+}
 
 void ownership() {
   // Reposition delivery must follow the owner the latest probe resolved.
@@ -282,6 +494,18 @@ int main(int argc, char **argv) {
     const std::string mode = argv[1];
     if (mode == "ownership")
       fusion::test::ownership();
+    else if (mode == "dpi_key")
+      fusion::test::run_dpi_key();
+    else if (mode == "dpi_action")
+      fusion::test::run_dpi_action();
+    else if (mode == "reverse")
+      fusion::test::run_reverse();
+    else if (mode == "posted")
+      fusion::test::run_posted();
+    else if (mode == "two_changes")
+      fusion::test::run_two_changes();
+    else if (mode == "grouping")
+      fusion::test::run_grouping();
     else
       return 2;
     if (fusion::test::failures != 0) {

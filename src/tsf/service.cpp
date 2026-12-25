@@ -2444,6 +2444,13 @@ void TextService::place_candidate_from_anchor(void *entry, std::uint64_t generat
                         target->candidate_owner_from_view);
 }
 
+void TextService::note_candidate_capacity(void *entry, std::uint64_t generation, int rows) {
+  ContextEntry *target = find_entry_alive(entry, generation);
+  if (target == nullptr)
+    return;
+  target->semantic.set_window_rows(rows);
+}
+
 void TextService::on_candidate_hit(void *entry, std::uint64_t generation, CandidateAction action,
                                    std::int32_t index) {
   ContextEntry *target = find_entry_alive(entry, generation);
