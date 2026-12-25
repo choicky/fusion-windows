@@ -2439,7 +2439,16 @@ void TextService::place_candidate_from_anchor(void *entry, std::uint64_t generat
   const std::optional<CandidatePage> &page = target->semantic.displayed_page();
   place_candidate_popup(*target->candidates, target->candidate_page_deferred,
                         target->candidate_anchor_valid, page ? &*page : nullptr,
-                        target->candidate_anchor, target->semantic.context_id());
+                        target->candidate_anchor, target->semantic.context_id(), this, target,
+                        target->generation, target->candidate_owner,
+                        target->candidate_owner_from_view);
+}
+
+void TextService::note_candidate_capacity(void *entry, std::uint64_t generation, int rows) {
+  ContextEntry *target = find_entry_alive(entry, generation);
+  if (target == nullptr)
+    return;
+  target->semantic.set_window_rows(rows);
 }
 
 void TextService::on_candidate_hit(void *entry, std::uint64_t generation, CandidateAction action,

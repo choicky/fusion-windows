@@ -49,6 +49,8 @@ bool reposition_anchor_valid = true;
 const fusion::CandidatePage *reposition_page = nullptr;
 POINT reposition_anchor{};
 std::uint64_t reposition_context_id = 0;
+HWND reposition_owner = nullptr;
+bool reposition_owner_from_view = false;
 std::optional<fusion::tsf::RepositionFence> reposition_outcome;
 
 // Drains this thread's messages until the recorded call arrives, so the posted request is
@@ -133,7 +135,8 @@ void TextService::place_candidate_from_anchor(void *entry, std::uint64_t generat
   if (reposition_popup != nullptr)
     reposition_outcome =
         place_candidate_popup(*reposition_popup, reposition_deferred, reposition_anchor_valid,
-                              reposition_page, reposition_anchor, reposition_context_id);
+                              reposition_page, reposition_anchor, reposition_context_id, this,
+                              entry, generation, reposition_owner, reposition_owner_from_view);
 }
 
 } // namespace fusion::tsf
@@ -259,6 +262,8 @@ void run_ownership_checks(int entries, int &failures) {
     reposition_anchor_valid = true;
     reposition_page = &page;
     reposition_context_id = 21;
+    reposition_owner = owner;
+    reposition_owner_from_view = true;
 
     // 35a. The positive the fence must not break: a page on screen when the message arrives is
     //      re-placed where the anchor has moved to.
@@ -335,6 +340,8 @@ void run_ownership_checks(int entries, int &failures) {
 
     reposition_popup = nullptr;
     reposition_page = &page;
+    reposition_owner = nullptr;
+    reposition_owner_from_view = false;
     popup.destroy();
     DestroyWindow(owner);
   }

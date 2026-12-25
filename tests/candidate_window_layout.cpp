@@ -39,6 +39,7 @@
 // used, so it can run on a machine whose product Host is in daily use.
 
 #include "candidate_window_layout_detail.hpp"
+#include "tsf/candidate_presentation.hpp"
 #include "tsf/candidate_view.hpp"
 #include "tsf/service.hpp"
 
@@ -65,6 +66,8 @@ void TextService::on_candidate_hit(void *entry, std::uint64_t generation, Candid
   std::abort();
 }
 
+void TextService::note_candidate_capacity(void *, std::uint64_t, int) {}
+
 } // namespace fusion::tsf
 
 namespace {
@@ -74,6 +77,32 @@ using candidate_window_layout::detail::window_rect;
 
 int failures = 0;
 POINT cursor_position{};
+
+// The geometry checks below supply a deterministic display so a DPI notification can be
+// sent to their own window without changing the machine's display settings.
+RECT test_work_area{0, 0, 2000, 600};
+int test_display_dpi = 96;
+bool read_test_display(POINT, HWND, RECT &work_area, int &dpi) {
+  work_area = test_work_area;
+  dpi = test_display_dpi;
+  return true;
+}
+
+int ime_show_events = 0;
+int ime_change_events = 0;
+void CALLBACK record_ime_event(HWINEVENTHOOK, DWORD event, HWND, LONG, LONG, DWORD, DWORD) {
+  if (event == EVENT_OBJECT_IME_SHOW)
+    ++ime_show_events;
+  else if (event == EVENT_OBJECT_IME_CHANGE)
+    ++ime_change_events;
+}
+void drain_thread_messages() {
+  MSG msg{};
+  while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+}
 
 BOOL WINAPI read_test_cursor(LPPOINT point) {
   *point = cursor_position;
@@ -1723,6 +1752,117 @@ int main() {
       CHECK(numbered_width - unnumbered_width >= label_width - 1);
       CHECK(numbered_width - unnumbered_width <= label_width + 1);
     }
+  }
+
+  // 34. R75: a dismissed candidate page stays dismissed across a DPI notification. The
+  //     popup keeps no cached page or stale hit geometry after the focus hide door; a visible
+  //     page still reflows, and a deferred page waits for its anchor.
+  {
+    HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_IME_SHOW, EVENT_OBJECT_IME_CHANGE, nullptr,
+                                         record_ime_event, GetCurrentProcessId(),
+                                         GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT);
+    CHECK(hook != nullptr);
+    test_work_area = RECT{0, 0, 2000, 600};
+    test_display_dpi = 96;
+
+    // Hidden panel and detail: a clipped highlighted candidate has its detail visible before
+    // the hide, and both must remain gone after WM_DPICHANGED.
+    {
+      fusion::tsf::CandidateView hidden;
+      hidden.set_display_reader(&read_test_display);
+      CHECK(hidden.ensure_created(nullptr, nullptr, 0, nullptr, false));
+      auto page = make_long_page(fusion::CandidateLayout::Horizontal, entries, 1);
+      page.cursor_index = 1;
+      hidden.show(page, POINT{200, 200});
+      drain_thread_messages();
+      CHECK(hidden.visible());
+      CHECK(hidden.tip_window() != nullptr && IsWindowVisible(hidden.tip_window()));
+      const auto stale_slot = hidden.layout().slots[1];
+      CHECK(!stale_slot.empty());
+      bool deferred = false;
+      fusion::tsf::hide_candidate_popup(&hidden, deferred);
+      CHECK(!deferred);
+      CHECK(!hidden.visible());
+      CHECK(hidden.tip_window() == nullptr || !IsWindowVisible(hidden.tip_window()));
+
+      test_display_dpi = 192;
+      ime_show_events = 0;
+      RECT suggested{0, 0, 500, 200};
+      SendMessageW(hidden.window(), WM_DPICHANGED, MAKEWPARAM(192, 192),
+                   reinterpret_cast<LPARAM>(&suggested));
+      SendMessageW(hidden.window(), WM_DISPLAYCHANGE, 32, MAKELPARAM(2000, 600));
+      SendMessageW(hidden.window(), WM_SETTINGCHANGE, 0, 0);
+      drain_thread_messages();
+      CHECK(!hidden.visible());
+      CHECK(hidden.tip_window() == nullptr || !IsWindowVisible(hidden.tip_window()));
+      CHECK(ime_show_events == 0);
+      const auto stale_hit = fusion::tsf::hit_test_candidate_panel(
+          hidden.layout(), (stale_slot.left + stale_slot.right) / 2,
+          (stale_slot.top + stale_slot.bottom) / 2);
+      CHECK(!stale_hit || stale_hit->kind != fusion::tsf::PanelHit::Kind::Select);
+      hidden.destroy();
+    }
+
+    // Visible control: the same notification reflows a live page at the new effective DPI.
+    {
+      test_display_dpi = 96;
+      fusion::tsf::CandidateView visible;
+      visible.set_display_reader(&read_test_display);
+      CHECK(visible.ensure_created(nullptr, nullptr, 0, nullptr, false));
+      auto page = make_page(fusion::CandidateLayout::Vertical, 5);
+      visible.show(page, POINT{200, 200});
+      drain_thread_messages();
+      CHECK(visible.visible());
+      const int line_before = visible.line_height();
+      const RECT rect_before = window_rect(visible.window());
+      CHECK(line_before > 0 && height_of(rect_before) > 0);
+
+      test_display_dpi = 192;
+      ime_show_events = 0;
+      ime_change_events = 0;
+      RECT suggested{0, 0, 800, 500};
+      SendMessageW(visible.window(), WM_DPICHANGED, MAKEWPARAM(192, 192),
+                   reinterpret_cast<LPARAM>(&suggested));
+      drain_thread_messages();
+      CHECK(visible.visible());
+      CHECK(visible.dpi() == 192);
+      CHECK(visible.line_height() > line_before);
+      const RECT rect_after = window_rect(visible.window());
+      CHECK(height_of(rect_after) > height_of(rect_before));
+      CHECK(ime_show_events == 0);
+      CHECK(ime_change_events > 0);
+      visible.destroy();
+    }
+
+    // Deferred control: a window created hidden waits for its anchor; the notification does
+    // not make it appear, and anchor resolution does.
+    {
+      test_display_dpi = 192;
+      fusion::tsf::CandidateView deferred_view;
+      deferred_view.set_display_reader(&read_test_display);
+      CHECK(deferred_view.ensure_created(nullptr, nullptr, 0, nullptr, false));
+      bool deferred = true;
+      ime_show_events = 0;
+      RECT suggested{0, 0, 500, 200};
+      SendMessageW(deferred_view.window(), WM_DPICHANGED, MAKEWPARAM(192, 192),
+                   reinterpret_cast<LPARAM>(&suggested));
+      drain_thread_messages();
+      CHECK(!deferred_view.visible());
+      CHECK(ime_show_events == 0);
+      auto page = make_page(fusion::CandidateLayout::Vertical, 5);
+      CHECK(fusion::tsf::place_candidate_popup(deferred_view, deferred, true, &page, POINT{300, 300},
+                                               88, nullptr, nullptr, 0, nullptr,
+                                               false) == fusion::tsf::RepositionFence::kPlaced);
+      drain_thread_messages();
+      CHECK(deferred_view.visible());
+      CHECK(!deferred);
+      CHECK(deferred_view.dpi() == 192);
+      deferred_view.destroy();
+    }
+
+    test_display_dpi = 96;
+    if (hook != nullptr)
+      UnhookWinEvent(hook);
   }
 
   candidate_window_layout::detail::run_ownership_checks(entries, failures);

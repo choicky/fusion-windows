@@ -47,12 +47,18 @@ class TextService;
 class CandidateView {
 public:
   using CursorReader = BOOL(WINAPI *)(LPPOINT);
+  // Narrow display seam for the geometry checks: resolve the target monitor's work area and
+  // effective DPI for an anchor. Production leaves this empty and uses the real monitor and
+  // window DPI below; a check supplies a deterministic display so a DPI notification can be
+  // sent to its own window without changing the machine's display settings.
+  using DisplayReader = bool (*)(POINT anchor, HWND window, RECT &work_area, int &dpi);
 
   CandidateView() = default;
   // The close timer passes a writable POINT to reader for screen coordinates.
   // Pass nullptr to use GetCursorPos. As before, the timer initializes the point
   // to zero and uses its resulting value even if the reader reports failure.
   explicit CandidateView(CursorReader reader) : read_cursor_(reader ? reader : GetCursorPos) {}
+  void set_display_reader(DisplayReader reader) { display_reader_ = reader; }
   ~CandidateView();
   CandidateView(const CandidateView &) = delete;
   CandidateView &operator=(const CandidateView &) = delete;
@@ -143,8 +149,9 @@ private:
   // The handle for `requested` at `dpi`, recreated when the request differs from what the
   // current handle was made for. Falls back to the default GUI font if creation fails.
   HFONT font_for(const CandidateFont &requested, int dpi);
-  // The monitor the popup is placed on: its work area and DPI.
-  void resolve_target(POINT anchor);
+  // The monitor the popup is placed on: its work area and DPI. Returns true when a
+  // DisplayReader supplied the effective display for this placement.
+  bool resolve_target(POINT anchor);
   // Place the window at the anchor, inside the work area (above it when there is no room
   // below), and paint.
   void place_and_paint();
@@ -174,6 +181,7 @@ private:
   bool hit_test(POINT client, int &action, std::int32_t &index) const;
 
   CursorReader read_cursor_ = GetCursorPos;
+  DisplayReader display_reader_ = nullptr;
   HWND hwnd_ = nullptr;
   HFONT font_ = nullptr;
   bool font_owned_ = false; // a stock font must not be deleted

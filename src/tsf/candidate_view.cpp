@@ -213,7 +213,16 @@ HFONT CandidateView::font_for(const CandidateFont &requested, int dpi) {
   return font_;
 }
 
-void CandidateView::resolve_target(POINT anchor) {
+bool CandidateView::resolve_target(POINT anchor) {
+  if (display_reader_ != nullptr) {
+    RECT work{};
+    int dpi = 0;
+    if (display_reader_(anchor, hwnd_, work, dpi) && dpi > 0) {
+      work_area_ = work;
+      dpi_ = dpi;
+      return true;
+    }
+  }
   const HMONITOR monitor = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
   MONITORINFO info{};
   info.cbSize = sizeof(info);
@@ -223,6 +232,7 @@ void CandidateView::resolve_target(POINT anchor) {
     work_area_ = RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
   }
   dpi_ = static_cast<int>(dpi_for_monitor(monitor));
+  return false;
 }
 
 void CandidateView::show(const CandidatePage &page, POINT anchor) {
@@ -238,7 +248,7 @@ void CandidateView::show(const CandidatePage &page, POINT anchor) {
   anchor_ = anchor;
   // Geometry follows the display the caret is on, every time: a page that reopens on
   // another monitor must be measured again, not scaled from the previous one.
-  resolve_target(anchor);
+  const bool display_seamed = resolve_target(anchor);
   reflow();
   tracking_leave_ = false;
   place_and_paint();
@@ -247,7 +257,7 @@ void CandidateView::show(const CandidatePage &page, POINT anchor) {
   // desktop the caret can be reported in one monitor's coordinates while the popup lands
   // on another, and drawing with the wrong factor is exactly the "text too big / too
   // small on the second screen" defect. One bounded correction, not a loop.
-  const int actual = static_cast<int>(dpi_for_window(hwnd_));
+  const int actual = display_seamed ? dpi_ : static_cast<int>(dpi_for_window(hwnd_));
   if (actual > 0 && actual != dpi_ && !in_dpi_change_) {
     in_dpi_change_ = true;
     dpi_ = actual;
@@ -265,6 +275,10 @@ void CandidateView::show(const CandidatePage &page, POINT anchor) {
                                             page_.cursor_index))
                      ? page_.cursor_index
                      : -1);
+  // The completed measurement is the last word on this context's row capacity, whichever
+  // presentation path (normal show, DPI refresh or posted placement) produced it.
+  if (service_ != nullptr)
+    service_->note_candidate_capacity(entry_, generation_, layout_.row_capacity);
 }
 
 void CandidateView::reflow() {
@@ -308,6 +322,10 @@ void CandidateView::hide() {
   update_tip(-1);
   if (was_visible)
     announce_hidden();
+  // A dismissed page is no longer a candidate for any later notification: the visibility
+  // question is answered by the live window, never by cached content or hit geometry.
+  page_ = CandidatePage{};
+  layout_ = CandidatePanelLayout{};
 }
 
 void CandidateView::destroy() {
@@ -850,7 +868,9 @@ LRESULT CandidateView::on_message(UINT message, WPARAM wparam, LPARAM lparam) {
     // new DPI from the same anchor instead of scaling the previous geometry, which would
     // double-scale the margins and leave the text at the old size. SetWindowPos inside this
     // path can raise another WM_DPICHANGED; the guard makes the correction happen once.
-    if (!in_dpi_change_ && !page_.panel_empty())
+    // Only the window that is live on screen reflows: a notification never revives a page
+    // that was hidden or one that is still waiting for its first anchor.
+    if (!in_dpi_change_ && visible() && !page_.panel_empty())
       show(page_, anchor_);
     return 0;
   }
