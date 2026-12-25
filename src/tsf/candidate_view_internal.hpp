@@ -41,11 +41,57 @@ inline RECT to_rect(const LayoutRect &rect) {
   return RECT{rect.left, rect.top, rect.right, rect.bottom};
 }
 
-inline int wrapped_height(HDC dc, const std::wstring &text, int width) {
-  RECT cell{0, 0, (std::max)(1, width), 0};
-  DrawTextW(dc, text.c_str(), -1, &cell, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
-  return cell.bottom - cell.top;
+// Every owned GDI object is released by the caller; stock objects are never deleted.
+// Defined once for the panel and the full-text detail box (R75 C1).
+struct ScopedBrush {
+  HBRUSH handle = nullptr;
+  explicit ScopedBrush(COLORREF color) : handle(CreateSolidBrush(color)) {}
+  ~ScopedBrush() {
+    if (handle != nullptr)
+      DeleteObject(handle);
+  }
+  ScopedBrush(const ScopedBrush &) = delete;
+  ScopedBrush &operator=(const ScopedBrush &) = delete;
+};
+
+struct ScopedPen {
+  HPEN handle = nullptr;
+  explicit ScopedPen(COLORREF color, int width = 1)
+      : handle(CreatePen(PS_SOLID, (std::max)(1, width), color)) {}
+  ~ScopedPen() {
+    if (handle != nullptr)
+      DeleteObject(handle);
+  }
+  ScopedPen(const ScopedPen &) = delete;
+  ScopedPen &operator=(const ScopedPen &) = delete;
+};
+
+inline void fill_rect(HDC dc, const LayoutRect &rect, COLORREF color) {
+  if (rect.empty())
+    return;
+  ScopedBrush brush(color);
+  RECT cell = to_rect(rect);
+  if (brush.handle != nullptr)
+    FillRect(dc, &cell, brush.handle);
 }
+
+inline void draw_rounded_surface(HDC dc, const LayoutRect &rect, COLORREF fill, COLORREF border,
+                                 int radius, bool rounded) {
+  if (rect.empty())
+    return;
+  RECT cell = to_rect(rect);
+  ScopedBrush brush(fill);
+  ScopedPen pen(border);
+  HGDIOBJ previous_brush = SelectObject(dc, brush.handle);
+  HGDIOBJ previous_pen = SelectObject(dc, pen.handle);
+  if (rounded)
+    RoundRect(dc, cell.left, cell.top, cell.right, cell.bottom, radius * 2, radius * 2);
+  else
+    Rectangle(dc, cell.left, cell.top, cell.right, cell.bottom);
+  SelectObject(dc, previous_brush);
+  SelectObject(dc, previous_pen);
+}
+
 
 inline int scaled(int value, int dpi) { return MulDiv(value, dpi, 96); }
 

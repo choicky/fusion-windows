@@ -20,6 +20,27 @@ namespace fusion::tray_settings {
 inline constexpr int kRequestVersion = 1;
 inline constexpr wchar_t kTrayWindowClass[] = L"FusionTrayWindow";
 
+// One token-to-SID helper shared by the TIP scope and tray verification.
+inline std::wstring token_user_sid(HANDLE token) {
+  if (token == nullptr)
+    return {};
+  DWORD needed = 0;
+  if (!GetTokenInformation(token, TokenUser, nullptr, 0, &needed) &&
+      GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+    return {};
+  std::vector<unsigned char> buffer(needed);
+  if (!GetTokenInformation(token, TokenUser, buffer.data(), needed, &needed))
+    return {};
+  const auto *user = reinterpret_cast<const TOKEN_USER *>(buffer.data());
+  wchar_t *sid_text = nullptr;
+  std::wstring sid;
+  if (ConvertSidToStringSidW(user->User.Sid, &sid_text) != 0) {
+    sid = sid_text;
+    LocalFree(sid_text);
+  }
+  return sid;
+}
+
 // The version directory (`<install>\<version>`) derived from the caller's own module:
 // FusionTsf.dll in a host application and FusionTray.exe both live in `<install>\<version>\bin`.
 inline std::wstring version_dir_of(HMODULE module) {
@@ -45,19 +66,7 @@ inline std::wstring scope_suffix() {
   HANDLE token = nullptr;
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
     return {};
-  std::wstring sid;
-  DWORD needed = 0;
-  if (GetTokenInformation(token, TokenUser, nullptr, 0, &needed) || GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
-    std::vector<unsigned char> buffer(needed);
-    if (GetTokenInformation(token, TokenUser, buffer.data(), needed, &needed)) {
-      const auto *user = reinterpret_cast<const TOKEN_USER *>(buffer.data());
-      wchar_t *sid_text = nullptr;
-      if (ConvertSidToStringSidW(user->User.Sid, &sid_text) != 0) {
-        sid = sid_text;
-        LocalFree(sid_text); // ConvertSidToStringSidW allocates with LocalAlloc
-      }
-    }
-  }
+  const std::wstring sid = token_user_sid(token);
   CloseHandle(token);
   if (sid.empty())
     return {};

@@ -13,59 +13,6 @@
 namespace fusion::tsf {
 namespace detail = candidate_view_detail;
 
-namespace {
-
-struct ScopedBrush {
-  HBRUSH handle = nullptr;
-  explicit ScopedBrush(COLORREF color) : handle(CreateSolidBrush(color)) {}
-  ~ScopedBrush() {
-    if (handle != nullptr)
-      DeleteObject(handle);
-  }
-  ScopedBrush(const ScopedBrush &) = delete;
-  ScopedBrush &operator=(const ScopedBrush &) = delete;
-};
-
-struct ScopedPen {
-  HPEN handle = nullptr;
-  explicit ScopedPen(COLORREF color, int width = 1)
-      : handle(CreatePen(PS_SOLID, (std::max)(1, width), color)) {}
-  ~ScopedPen() {
-    if (handle != nullptr)
-      DeleteObject(handle);
-  }
-  ScopedPen(const ScopedPen &) = delete;
-  ScopedPen &operator=(const ScopedPen &) = delete;
-};
-
-void fill_rect(HDC dc, const LayoutRect &rect, COLORREF color) {
-  if (rect.empty())
-    return;
-  ScopedBrush brush(color);
-  RECT cell = detail::to_rect(rect);
-  if (brush.handle != nullptr)
-    FillRect(dc, &cell, brush.handle);
-}
-
-void draw_rounded_surface(HDC dc, const LayoutRect &rect, COLORREF fill, COLORREF border,
-                          int radius, bool rounded) {
-  if (rect.empty())
-    return;
-  RECT cell = detail::to_rect(rect);
-  ScopedBrush brush(fill);
-  ScopedPen pen(border);
-  HGDIOBJ previous_brush = SelectObject(dc, brush.handle);
-  HGDIOBJ previous_pen = SelectObject(dc, pen.handle);
-  if (rounded)
-    RoundRect(dc, cell.left, cell.top, cell.right, cell.bottom, radius * 2, radius * 2);
-  else
-    Rectangle(dc, cell.left, cell.top, cell.right, cell.bottom);
-  SelectObject(dc, previous_brush);
-  SelectObject(dc, previous_pen);
-}
-
-} // namespace
-
 bool CandidateView::register_tip_class() {
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
@@ -331,7 +278,7 @@ LRESULT CandidateView::on_tip_message(HWND hwnd, UINT message, WPARAM wparam, LP
     GetClientRect(hwnd, &bounds);
     const CandidatePalette &palette = palette_;
     const LayoutMetrics metrics = layout_metrics_for(line_height_, dpi_);
-    draw_rounded_surface(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background,
+    detail::draw_rounded_surface(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background,
                          palette.border, metrics.corner_radius,
                          palette.rounded && !palette.high_contrast);
     SetBkMode(dc, TRANSPARENT);
@@ -370,9 +317,9 @@ LRESULT CandidateView::on_tip_message(HWND hwnd, UINT message, WPARAM wparam, LP
       RECT track{bounds.right - detail::scaled(4, dpi_), track_top,
                  bounds.right - detail::scaled(2, dpi_), track_top + track_height};
       RECT thumb{track.left, thumb_top, track.right, thumb_top + thumb_height};
-      fill_rect(dc, LayoutRect{track.left, track.top, track.right, track.bottom},
+      detail::fill_rect(dc, LayoutRect{track.left, track.top, track.right, track.bottom},
                 palette.scroll_track);
-      fill_rect(dc, LayoutRect{thumb.left, thumb.top, thumb.right, thumb.bottom},
+      detail::fill_rect(dc, LayoutRect{thumb.left, thumb.top, thumb.right, thumb.bottom},
                 palette.scroll_thumb);
     }
     EndPaint(hwnd, &ps);

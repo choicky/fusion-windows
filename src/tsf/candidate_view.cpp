@@ -45,19 +45,7 @@ bool verify_tray_window(HWND window, const std::wstring &expected_executable) {
   HANDLE token = nullptr;
   std::wstring sid;
   if (OpenProcessToken(process, TOKEN_QUERY, &token)) {
-    DWORD needed = 0;
-    if (GetTokenInformation(token, TokenUser, nullptr, 0, &needed) ||
-        GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
-      std::vector<unsigned char> buffer(needed);
-      if (GetTokenInformation(token, TokenUser, buffer.data(), needed, &needed)) {
-        const auto *user = reinterpret_cast<const TOKEN_USER *>(buffer.data());
-        wchar_t *text = nullptr;
-        if (ConvertSidToStringSidW(user->User.Sid, &text) != 0) {
-          sid = text;
-          LocalFree(text);
-        }
-      }
-    }
+    sid = tray_settings::token_user_sid(token);
     CloseHandle(token);
   }
   CloseHandle(process);
@@ -72,20 +60,7 @@ bool verify_tray_window(HWND window, const std::wstring &expected_executable) {
   HANDLE self = nullptr;
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &self))
     return false;
-  std::wstring self_sid;
-  DWORD needed = 0;
-  if (GetTokenInformation(self, TokenUser, nullptr, 0, &needed) ||
-      GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
-    std::vector<unsigned char> buffer(needed);
-    if (GetTokenInformation(self, TokenUser, buffer.data(), needed, &needed)) {
-      const auto *user = reinterpret_cast<const TOKEN_USER *>(buffer.data());
-      wchar_t *text = nullptr;
-      if (ConvertSidToStringSidW(user->User.Sid, &text) != 0) {
-        self_sid = text;
-        LocalFree(text);
-      }
-    }
-  }
+  const std::wstring self_sid = tray_settings::token_user_sid(self);
   CloseHandle(self);
   return !self_sid.empty() && sid == self_sid;
 }

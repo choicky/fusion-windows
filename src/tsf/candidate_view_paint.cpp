@@ -13,56 +13,6 @@ namespace detail = candidate_view_detail;
 
 namespace {
 
-// Every owned GDI object is released by the caller; stock objects are never deleted.
-struct ScopedBrush {
-  HBRUSH handle = nullptr;
-  explicit ScopedBrush(COLORREF color) : handle(CreateSolidBrush(color)) {}
-  ~ScopedBrush() {
-    if (handle != nullptr)
-      DeleteObject(handle);
-  }
-  ScopedBrush(const ScopedBrush &) = delete;
-  ScopedBrush &operator=(const ScopedBrush &) = delete;
-};
-
-struct ScopedPen {
-  HPEN handle = nullptr;
-  explicit ScopedPen(COLORREF color, int width = 1)
-      : handle(CreatePen(PS_SOLID, (std::max)(1, width), color)) {}
-  ~ScopedPen() {
-    if (handle != nullptr)
-      DeleteObject(handle);
-  }
-  ScopedPen(const ScopedPen &) = delete;
-  ScopedPen &operator=(const ScopedPen &) = delete;
-};
-
-void fill_rect(HDC dc, const LayoutRect &rect, COLORREF color) {
-  if (rect.empty())
-    return;
-  ScopedBrush brush(color);
-  RECT cell = detail::to_rect(rect);
-  if (brush.handle != nullptr)
-    FillRect(dc, &cell, brush.handle);
-}
-
-void draw_rounded_surface(HDC dc, const LayoutRect &rect, COLORREF fill, COLORREF border,
-                          int radius, bool rounded) {
-  if (rect.empty())
-    return;
-  RECT cell = detail::to_rect(rect);
-  ScopedBrush brush(fill);
-  ScopedPen pen(border);
-  HGDIOBJ previous_brush = SelectObject(dc, brush.handle);
-  HGDIOBJ previous_pen = SelectObject(dc, pen.handle);
-  if (rounded)
-    RoundRect(dc, cell.left, cell.top, cell.right, cell.bottom, radius * 2, radius * 2);
-  else
-    Rectangle(dc, cell.left, cell.top, cell.right, cell.bottom);
-  SelectObject(dc, previous_brush);
-  SelectObject(dc, previous_pen);
-}
-
 void draw_text(HDC dc, const std::wstring &text, const LayoutRect &rect, COLORREF color,
                UINT format) {
   if (rect.empty() || text.empty())
@@ -80,7 +30,7 @@ void draw_chevron(HDC dc, const LayoutRect &rect, bool left, COLORREF color, int
   const int cx = (rect.left + rect.right) / 2;
   const int cy = (rect.top + rect.bottom) / 2;
   const int reach = (std::max)(2, (std::min)(rect.right - rect.left, rect.bottom - rect.top) / 4);
-  ScopedPen pen(color, stroke);
+  detail::ScopedPen pen(color, stroke);
   HGDIOBJ previous = SelectObject(dc, pen.handle);
   const int tip = left ? cx - reach / 2 : cx + reach / 2;
   const int heel = left ? cx + reach / 2 : cx - reach / 2;
@@ -97,7 +47,7 @@ void draw_gear(HDC dc, const LayoutRect &rect, COLORREF color, int stroke) {
   const int cx = (rect.left + rect.right) / 2;
   const int cy = (rect.top + rect.bottom) / 2;
   const int radius = (std::max)(2, (std::min)(rect.right - rect.left, rect.bottom - rect.top) / 4);
-  ScopedPen pen(color, stroke);
+  detail::ScopedPen pen(color, stroke);
   HGDIOBJ previous = SelectObject(dc, pen.handle);
   Ellipse(dc, cx - radius, cy - radius, cx + radius, cy + radius);
   for (int i = 0; i < 8; ++i) {
@@ -119,10 +69,10 @@ void CandidateView::draw(HDC dc) {
   GetClientRect(hwnd_, &bounds);
   const CandidatePalette &palette = palette_;
   const LayoutMetrics metrics = layout_metrics_for(line_height_, dpi_);
-  fill_rect(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background);
+  detail::fill_rect(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background);
   // One-pixel outline inside the client area; rounded on Windows 11, square on Windows 10
   // and in High Contrast. No compositor effect is required for legibility.
-  draw_rounded_surface(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background,
+  detail::draw_rounded_surface(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background,
                        palette.border, metrics.corner_radius,
                        palette.rounded && !palette.high_contrast);
   SetBkMode(dc, TRANSPARENT);
@@ -142,7 +92,7 @@ void CandidateView::draw(HDC dc) {
                page_.has_prev ? palette.icon : palette.disabled, stroke);
   draw_chevron(dc, layout_.next_paint, false,
                page_.has_next ? palette.icon : palette.disabled, stroke);
-  fill_rect(dc, layout_.separator, palette.border);
+  detail::fill_rect(dc, layout_.separator, palette.border);
   if (tray_available_)
     draw_gear(dc, layout_.gear, palette.icon, stroke);
 
@@ -155,7 +105,7 @@ void CandidateView::draw(HDC dc) {
     const bool selected = static_cast<std::int32_t>(index) == page_.cursor_index;
     if (selected) {
       // Opaque rounded accent block; the hit rectangle stays rectangular and unchanged.
-      draw_rounded_surface(dc, slot, palette.selection, palette.selection,
+      detail::draw_rounded_surface(dc, slot, palette.selection, palette.selection,
                            metrics.selection_radius, true);
     }
     const SlotDisplayRuns runs = slot_display_runs(entry, measure);
@@ -207,10 +157,10 @@ void CandidateView::draw(HDC dc) {
     }
     if (first != nullptr && last != nullptr) {
       if (layout_.rows_hidden_above())
-        fill_rect(dc, LayoutRect{first->left, first->top, first->right, first->top + bar},
+        detail::fill_rect(dc, LayoutRect{first->left, first->top, first->right, first->top + bar},
                   palette.indicator);
       if (layout_.rows_hidden_below())
-        fill_rect(dc, LayoutRect{last->left, last->bottom - bar, last->right, last->bottom},
+        detail::fill_rect(dc, LayoutRect{last->left, last->bottom - bar, last->right, last->bottom},
                   palette.indicator);
     }
   }
