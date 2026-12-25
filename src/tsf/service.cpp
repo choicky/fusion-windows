@@ -2484,11 +2484,8 @@ void TextService::on_candidate_settings_request(void *entry, std::uint64_t gener
   if (target->candidates == nullptr)
     return;
   bool sent = false;
-  if (target->candidates->visible()) {
-    const auto &bridge = target->candidates->tray_bridge();
-    sent = bridge.request != nullptr ? bridge.request(bridge.context)
-                                     : CandidateView::production_request_settings();
-  }
+  if (target->candidates->visible())
+    sent = target->candidates->request_settings();
   diag::diagf("CANDIDATE_SETTINGS", "sent=%d", sent ? 1 : 0);
   if (!sent)
     target->candidates->refresh_visible(false); // withdraw a stale gear and its separator

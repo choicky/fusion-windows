@@ -1,4 +1,5 @@
 #include "tsf_edit_fixture.hpp"
+#include "tsf/candidate_view.hpp"
 #include "ipc/ipc_backend.hpp"
 #include "tray/recovery.hpp"
 #include "r53_transport.hpp"
@@ -184,8 +185,14 @@ void run(std::string_view test) {
 int main(int argc, char **argv) {
   if (argc != 2)
     return 2;
+  // D1: tests never query the installed tray; the product default stays the real check.
+  fusion::tsf::CandidateView::set_default_tray_bridge(fusion::tsf::CandidateView::no_tray_bridge());
   try {
     fusion::test::run(argv[1]);
+    if (fusion::tsf::CandidateView::production_tray_lookup_count() != 0) {
+      std::fprintf(stderr, "r69_document: test reached the production tray lookup\n");
+      return 1;
+    }
     return 0;
   } catch (const std::exception &error) {
     std::fprintf(stderr, "%s: %s\n", argv[1], error.what());

@@ -4,6 +4,8 @@
 // Reads system state without changing process-wide theme mode, DPI awareness or library state,
 // and never touches the installed product's registry values other than read-only queries.
 
+#include "tsf/candidate_layout.hpp"
+
 #include <windows.h>
 
 namespace fusion::tsf {
@@ -27,9 +29,38 @@ struct CandidatePalette {
   bool shadow = true;
 };
 
-// Resolve the current system appearance. High Contrast overrides both palettes with
+// Raw system appearance inputs. Reading them is separate from building the palette so both
+// surfaces, the tests and the PNG renders can share one pure decision without changing the
+// machine's theme, accent or High Contrast state. Missing or inaccessible inputs stay at
+// their documented fallback values (light theme, system selection colours).
+struct SystemAppearance {
+  bool high_contrast = false;
+  bool theme_known = false;
+  bool light_theme = true;
+  bool accent_known = false;
+  COLORREF accent = 0;
+  COLORREF window = RGB(0xFB, 0xFB, 0xFB);
+  COLORREF window_text = RGB(0x1A, 0x1A, 0x1A);
+  COLORREF highlight = RGB(0x00, 0x67, 0xC0);
+  COLORREF highlight_text = RGB(0xFF, 0xFF, 0xFF);
+  COLORREF gray_text = RGB(0x6D, 0x6D, 0x6D);
+  COLORREF scrollbar = RGB(0xF0, 0xF0, 0xF0);
+  bool windows_11 = false;
+};
+
+// Read the current system values without modifying any process or machine state.
+SystemAppearance read_system_appearance();
+
+// Pure builder from the read values. High Contrast overrides both palettes with
 // Window/WindowText, Highlight/HighlightText, GrayText and WindowText outlines.
+CandidatePalette build_candidate_palette(const SystemAppearance &appearance);
+
+// Convenience: read the current system and build the palette.
 CandidatePalette resolve_candidate_palette();
+
+// One colour decision for both surfaces: body text, the smaller index or the comment, with
+// the selection palette overriding every role on the selected block.
+COLORREF text_color_for(const CandidatePalette &palette, TextRole role, bool selected);
 
 // sRGB relative luminance and WCAG contrast ratio, per the accepted design's formula.
 double srgb_luminance(COLORREF color);

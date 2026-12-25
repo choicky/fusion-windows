@@ -27,6 +27,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace fusion::tsf {
@@ -63,9 +64,33 @@ public:
   };
   static bool production_tray_available();
   static bool production_request_settings();
-  void set_tray_bridge(TrayBridge bridge) { tray_bridge_ = bridge; }
+  // Explicit isolation for tests: an empty/false bridge means "no tray" and never touches
+  // the production lookup. Tests install either this or their own isolated receiver.
+  static TrayBridge no_tray_bridge();
+  static void set_default_tray_bridge(TrayBridge bridge);
+  // Counts calls that reached production_tray_available/production_request_settings; every
+  // test checks this stays zero (D1).
+  static unsigned production_tray_lookup_count();
+  void set_tray_bridge(TrayBridge bridge) {
+    tray_bridge_ = bridge;
+    tray_bridge_explicit_ = true;
+  }
   const TrayBridge &tray_bridge() const { return tray_bridge_; }
   bool tray_available() const { return tray_available_; }
+  // Route the payload-free Settings request through this view's bridge, then the explicit
+  // process default, then the production tray lookup.
+  bool request_settings();
+  // Inject the pure palette seam (tests and the PNG renderer) instead of reading the
+  // machine's real theme/accent/High Contrast values.
+  void set_appearance_override(std::optional<SystemAppearance> appearance) {
+    appearance_override_ = appearance;
+  }
+  // Narrow seam for the DWM corner-preference call: tests can simulate a compositor that
+  // refuses rounding without changing machine or process compositor state.
+  using DwmAttributeApplier = HRESULT(WINAPI *)(HWND, DWORD, LPCVOID, DWORD);
+  void set_dwm_applier(DwmAttributeApplier applier) { dwm_applier_ = applier; }
+  bool rounded_applied() const { return hwnd_rounded_; }
+  bool tip_rounded_applied() const { return tip_rounded_; }
   // Re-check appearance and tray availability on a visible page after a stale click.
   void refresh_visible(bool allow_move);
   // Isolated checks can supply a service identity for the callback fence without a TSF
@@ -124,7 +149,6 @@ public:
   // geometry that was laid out from it. Read by the geometry checks for the same reason
   // window() is: a test that re-measured with its own font would be checking itself.
   int line_height() const { return line_height_; }
-  int index_line_height() const { return index_line_height_; }
   int dpi() const { return dpi_; }
   const CandidatePanelLayout &layout() const { return layout_; }
   const CandidatePalette &palette() const { return palette_; }
@@ -154,6 +178,9 @@ public:
   int row_capacity() const { return layout_.row_capacity; }
   int tip_content_height() const { return tip_content_height_; }
   int tip_view_height() const { return tip_view_height_; }
+  // The wrapped detail fragments shared by measurement and painting, exposed so a check can
+  // assert each fragment's role (body, index, comment) on the box that will draw it.
+  const std::vector<std::vector<DetailFragment>> &tip_lines() const { return tip_lines_; }
 
 private:
   static bool register_window_class();
@@ -168,6 +195,7 @@ private:
   // area. Separate from show() because a DPI correction has to redo exactly this.
   void reflow();
   void draw(HDC dc);
+  void refresh_palette();
   // The handle for `requested` at `dpi`, recreated when the request differs from what the
   // current handle was made for. Falls back to the default GUI font if creation fails.
   HFONT font_for(const CandidateFont &requested, int dpi);
@@ -183,6 +211,9 @@ private:
   // Show (or hide) the full text of a clipped slot. `index` is a page-local slot index or
   // -1 for "nothing to show".
   void update_tip(std::int32_t index);
+  // Paint the full-text box content into `dc` at the placed size. Shared by WM_PAINT and the
+  // visual evidence renderer so the PNGs come from this exact drawing code.
+  void paint_tip_surface(HDC dc, int width, int height);
   void destroy_tip();
   // The accessibility announcements of a candidate surface: shown, hidden, or moved while
   // shown. Screen readers and the focus-tracking machinery a modern application runs on
@@ -209,7 +240,14 @@ private:
   DisplayReader display_reader_ = nullptr;
   bool probe_immersive_ = true;
   TrayBridge tray_bridge_{};
+  bool tray_bridge_explicit_ = false;
   bool tray_available_ = false;
+  std::optional<SystemAppearance> appearance_override_;
+  DwmAttributeApplier dwm_applier_ = nullptr;
+  bool hwnd_rounded_ = false;
+  bool tip_rounded_ = false;
+  bool press_recorded_ = false;
+  PanelHit press_target_{};
   CandidatePalette palette_{};
   HWND hwnd_ = nullptr;
   HFONT font_ = nullptr;
@@ -225,7 +263,6 @@ private:
   int index_font_size_pt_ = 0;
   int index_font_dpi_ = 0;
   int line_height_ = 20;
-  int index_line_height_ = 16;
   int dpi_ = 96;
   RECT work_area_{};
   POINT anchor_{};

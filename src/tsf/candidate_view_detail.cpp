@@ -19,6 +19,7 @@ bool CandidateView::register_tip_class() {
   wc.lpfnWndProc = CandidateView::tip_window_proc;
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.style = CS_DROPSHADOW;
   wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
   wc.lpszClassName = detail::kTipClassName;
   return RegisterClassExW(&wc) != 0;
@@ -96,9 +97,9 @@ void CandidateView::update_tip(std::int32_t index) {
   int natural_width = 0;
   for (const auto &run : runs)
     natural_width += run.width;
-  const auto fragment_width = [dc, this](const std::string &piece, bool is_index) {
+  const auto fragment_width = [dc, this](const std::string &piece, TextRole role) {
     const std::wstring wide = detail::to_wide(piece);
-    const HGDIOBJ previous = SelectObject(dc, is_index ? index_font_ : font_);
+    const HGDIOBJ previous = SelectObject(dc, role == TextRole::Index ? index_font_ : font_);
     SIZE extent{};
     GetTextExtentPoint32W(dc, wide.c_str(), static_cast<int>(wide.size()), &extent);
     if (previous != nullptr)
@@ -261,6 +262,55 @@ void CandidateView::destroy_tip() {
   tip_lines_.clear();
 }
 
+void CandidateView::paint_tip_surface(HDC dc, int width, int height) {
+  const CandidatePalette &palette = palette_;
+  const LayoutMetrics metrics = layout_metrics_for(line_height_, dpi_);
+  detail::draw_rounded_surface(dc, LayoutRect{0, 0, width, height}, palette.background,
+                               palette.border, metrics.corner_radius,
+                               palette.rounded && tip_rounded_applied());
+  SetBkMode(dc, TRANSPARENT);
+  // Scrolled by moving the origin, not by re-wrapping: the wrapped fragments are laid out
+  // once and the reader moves over them, so the last line is reachable exactly like the
+  // first. Both fonts are restored before the scrollbar is drawn.
+  SetViewportOrgEx(dc, tip_padding_, tip_padding_ - tip_scroll_, nullptr);
+  for (std::size_t line = 0; line < tip_lines_.size(); ++line) {
+    int x = 0;
+    const int y = static_cast<int>(line) * tip_line_height_;
+    for (const auto &fragment : tip_lines_[line]) {
+      if (fragment.text.empty())
+        continue;
+      const std::wstring wide = detail::to_wide(fragment.text);
+      const HGDIOBJ previous =
+          SelectObject(dc, fragment.role == TextRole::Index ? index_font_ : font_);
+      SetTextColor(dc, text_color_for(palette, fragment.role, false));
+      TextOutW(dc, x, y, wide.c_str(), static_cast<int>(wide.size()));
+      if (previous != nullptr)
+        SelectObject(dc, previous);
+      x += fragment.width;
+    }
+  }
+  SetViewportOrgEx(dc, 0, 0, nullptr);
+  if (tip_scroll_max_ > 0) {
+    // A track, so a clipped text is visibly clipped and not just truncated: the reader can
+    // see there is more and that the wheel moves it. System colours only in High Contrast.
+    const int track_top = tip_padding_;
+    const int track_height = (std::max)(1, height - 2 * tip_padding_);
+    const int thumb_height = (std::max)(detail::scaled(12, dpi_),
+                                        track_height * tip_view_height_ /
+                                            (std::max)(1, tip_content_height_));
+    const int travel = (std::max)(0, track_height - thumb_height);
+    const int thumb_top =
+        track_top + (tip_scroll_max_ > 0 ? travel * tip_scroll_ / tip_scroll_max_ : 0);
+    RECT track{width - detail::scaled(4, dpi_), track_top, width - detail::scaled(2, dpi_),
+               track_top + track_height};
+    RECT thumb{track.left, thumb_top, track.right, thumb_top + thumb_height};
+    detail::fill_rect(dc, LayoutRect{track.left, track.top, track.right, track.bottom},
+                      palette.scroll_track);
+    detail::fill_rect(dc, LayoutRect{thumb.left, thumb.top, thumb.right, thumb.bottom},
+                      palette.scroll_thumb);
+  }
+}
+
 LRESULT CALLBACK CandidateView::tip_window_proc(HWND hwnd, UINT message, WPARAM wparam,
                                                 LPARAM lparam) {
   auto *self = reinterpret_cast<CandidateView *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -276,52 +326,7 @@ LRESULT CandidateView::on_tip_message(HWND hwnd, UINT message, WPARAM wparam, LP
     HDC dc = BeginPaint(hwnd, &ps);
     RECT bounds{};
     GetClientRect(hwnd, &bounds);
-    const CandidatePalette &palette = palette_;
-    const LayoutMetrics metrics = layout_metrics_for(line_height_, dpi_);
-    detail::draw_rounded_surface(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background,
-                         palette.border, metrics.corner_radius,
-                         palette.rounded && !palette.high_contrast);
-    SetBkMode(dc, TRANSPARENT);
-    // Scrolled by moving the origin, not by re-wrapping: the wrapped fragments are laid out
-    // once and the reader moves over them, so the last line is reachable exactly like the
-    // first. Both fonts are restored before the scrollbar is drawn.
-    SetViewportOrgEx(dc, tip_padding_, tip_padding_ - tip_scroll_, nullptr);
-    for (std::size_t line = 0; line < tip_lines_.size(); ++line) {
-      int x = 0;
-      const int y = static_cast<int>(line) * tip_line_height_;
-      for (const auto &fragment : tip_lines_[line]) {
-        if (fragment.text.empty())
-          continue;
-        const std::wstring wide = detail::to_wide(fragment.text);
-        const HGDIOBJ previous =
-            SelectObject(dc, fragment.index ? index_font_ : font_);
-        SetTextColor(dc, fragment.index ? palette.index : palette.text);
-        TextOutW(dc, x, y, wide.c_str(), static_cast<int>(wide.size()));
-        if (previous != nullptr)
-          SelectObject(dc, previous);
-        x += fragment.width;
-      }
-    }
-    SetViewportOrgEx(dc, 0, 0, nullptr);
-    if (tip_scroll_max_ > 0) {
-      // A track, so a clipped text is visibly clipped and not just truncated: the reader can
-      // see there is more and that the wheel moves it. System colours only in High Contrast.
-      const int track_top = tip_padding_;
-      const int track_height = (std::max)(1, static_cast<int>(bounds.bottom) - 2 * tip_padding_);
-      const int thumb_height = (std::max)(detail::scaled(12, dpi_),
-                                          track_height * tip_view_height_ /
-                                              (std::max)(1, tip_content_height_));
-      const int travel = (std::max)(0, track_height - thumb_height);
-      const int thumb_top =
-          track_top + (tip_scroll_max_ > 0 ? travel * tip_scroll_ / tip_scroll_max_ : 0);
-      RECT track{bounds.right - detail::scaled(4, dpi_), track_top,
-                 bounds.right - detail::scaled(2, dpi_), track_top + track_height};
-      RECT thumb{track.left, thumb_top, track.right, thumb_top + thumb_height};
-      detail::fill_rect(dc, LayoutRect{track.left, track.top, track.right, track.bottom},
-                palette.scroll_track);
-      detail::fill_rect(dc, LayoutRect{thumb.left, thumb.top, thumb.right, thumb.bottom},
-                palette.scroll_thumb);
-    }
+    paint_tip_surface(dc, static_cast<int>(bounds.right), static_cast<int>(bounds.bottom));
     EndPaint(hwnd, &ps);
     return 0;
   }

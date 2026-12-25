@@ -275,14 +275,18 @@ void open_settings() {
 // Publish readiness to the candidate windows of this installation, user and session.
 // Availability belongs to this live tray instance: withdrawing it on exit or session end
 // removes the gear without any TIP-side fallback or process launch.
-void publish_settings_availability(bool available) {
+void publish_settings_availability(HWND window, bool available) {
+  // Readiness is a property of the live tray window: set it when ready, and remove it
+  // before broadcasting a withdrawal so a TIP checking the still-existing window during
+  // exit or a pending session end sees it as unavailable.
+  fusion::tray_settings::set_tray_ready(window, available);
   if (g_settings_availability_message == 0)
     return;
   PostMessageW(HWND_BROADCAST, g_settings_availability_message, available ? 1 : 0, 0);
 }
 
 void exit_tray(HWND window) {
-  publish_settings_availability(false);
+  publish_settings_availability(window, false);
   if (g_icon_added) {
     Shell_NotifyIconW(NIM_DELETE, &g_icon);
     g_icon_added = false;
@@ -371,7 +375,8 @@ LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPAR
     // The message name carries installation version, user SID and session; only a payload-free
     // request is honoured. This is the tray's own Settings action, not a new launch path:
     // open_settings() still enforces the existing SettingsInstance policy and LaunchGuard.
-    if (wparam == 0 && lparam == 0)
+    if (wparam == 0 && lparam == 0 && !g_session_ending &&
+        fusion::tray_settings::is_tray_ready(window))
       open_settings();
     return 0;
   }
@@ -422,7 +427,7 @@ LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPAR
     // session end proceed.
     g_recovery.intentional_stop();
     g_session_ending = true;
-    publish_settings_availability(false);
+    publish_settings_availability(window, false);
     return TRUE;
   case WM_ENDSESSION:
     if (wparam != 0) {
@@ -436,7 +441,7 @@ LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPAR
     // attempt is not a fresh failure to report, and the Host's own cancellation
     // trigger starts it again. A later real exit is eligible for recovery.
     g_session_ending = false;
-    publish_settings_availability(true);
+    publish_settings_availability(window, true);
     g_watch.reset();
     g_last_pid = 0;
     poll();
@@ -543,7 +548,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
   // notification is bounded, not per key, and 2 s is well inside "noticeable".
   poll();
   SetTimer(window, poll_timer, poll_interval_ms, nullptr);
-  publish_settings_availability(true);
+  publish_settings_availability(window, true);
 
   MSG message{};
   while (GetMessageW(&message, nullptr, 0, 0) > 0) {

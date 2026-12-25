@@ -74,7 +74,7 @@ void CandidateView::draw(HDC dc) {
   // and in High Contrast. No compositor effect is required for legibility.
   detail::draw_rounded_surface(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background,
                        palette.border, metrics.corner_radius,
-                       palette.rounded && !palette.high_contrast);
+                       palette.rounded && rounded_applied());
   SetBkMode(dc, TRANSPARENT);
   HGDIOBJ previous_font = SelectObject(dc, font_for(page_.font, dpi_));
   const LayoutMeasure measure = layout_measure(dc);
@@ -116,11 +116,11 @@ void CandidateView::draw(HDC dc) {
       HGDIOBJ previous_index = SelectObject(dc, index_font_);
       draw_text(dc, detail::to_wide(runs.index),
                 LayoutRect{x, text_cell.top, right, text_cell.bottom},
-                selected ? palette.on_selection : palette.index, DT_LEFT);
+                text_color_for(palette, TextRole::Index, selected), DT_LEFT);
       x += runs.index_width;
       if (runs.gap_width > 0)
         draw_text(dc, L" ", LayoutRect{x, text_cell.top, right, text_cell.bottom},
-                  selected ? palette.on_selection : palette.index, DT_LEFT);
+                  text_color_for(palette, TextRole::Index, selected), DT_LEFT);
       x += runs.gap_width;
       SelectObject(dc, previous_index);
     }
@@ -129,7 +129,7 @@ void CandidateView::draw(HDC dc) {
     SIZE body_extent{};
     GetTextExtentPoint32W(dc, body.c_str(), static_cast<int>(body.size()), &body_extent);
     draw_text(dc, body, LayoutRect{x, text_cell.top, right, text_cell.bottom},
-              selected ? palette.on_selection : palette.text, DT_LEFT | DT_END_ELLIPSIS);
+              text_color_for(palette, TextRole::Body, selected), DT_LEFT | DT_END_ELLIPSIS);
     // A comment is drawn only beside a complete main text: once the main text itself is
     // ellipsized, there is no honest place to put it, and the full-text box carries both.
     if (!runs.comment.empty() && body_extent.cx <= body_width) {
@@ -137,7 +137,8 @@ void CandidateView::draw(HDC dc) {
       if (comment_left < right) {
         draw_text(dc, detail::to_wide(runs.comment),
                   LayoutRect{comment_left, text_cell.top, right, text_cell.bottom},
-                  selected ? palette.on_selection : palette.comment, DT_LEFT | DT_END_ELLIPSIS);
+                  text_color_for(palette, TextRole::Comment, selected),
+                  DT_LEFT | DT_END_ELLIPSIS);
       }
     }
   }

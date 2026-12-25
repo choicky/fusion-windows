@@ -28,7 +28,6 @@ struct Receiver {
   UINT availability_message = 0;
   int requests = 0;
   bool payload_free = true;
-  bool available = true;
 };
 
 Receiver g_receiver;
@@ -40,12 +39,14 @@ std::uint64_t g_generation = 77;
 
 LRESULT CALLBACK receiver_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
   if (message == g_receiver.availability_message) {
-    // The isolated tray owns its readiness; the view re-queries it on this notification,
-    // exactly as production re-queries the live FusionTray window.
-    g_receiver.available = wparam != 0;
+    // The receiver window never interprets the availability message: readiness is owned by
+    // the live window (a property), so the view must see the real state while the window is
+    // still alive.
     return 0;
   }
   if (message == g_receiver.request_message) {
+    if (!fusion::tray_settings::is_tray_ready(hwnd))
+      return 0;
     ++g_receiver.requests;
     if (wparam != 0 || lparam != 0)
       g_receiver.payload_free = false;
@@ -57,7 +58,8 @@ LRESULT CALLBACK receiver_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lp
 }
 
 bool receiver_available(void *) {
-  return g_receiver.available && g_receiver.hwnd != nullptr && IsWindow(g_receiver.hwnd);
+  return g_receiver.hwnd != nullptr && IsWindow(g_receiver.hwnd) &&
+         fusion::tray_settings::is_tray_ready(g_receiver.hwnd);
 }
 
 bool receiver_request(void *) {
@@ -107,7 +109,9 @@ void pump(HWND hwnd, int rounds = 20) {
 }
 
 void deliver_gear_click(fusion::tsf::CandidateView &view, const fusion::tsf::LayoutRect &gear) {
-  SendMessageW(view.window(), WM_LBUTTONUP, 0, MAKELPARAM(center_x(gear), center_y(gear)));
+  const LPARAM point = MAKELPARAM(center_x(gear), center_y(gear));
+  SendMessageW(view.window(), WM_LBUTTONDOWN, MK_LBUTTON, point);
+  SendMessageW(view.window(), WM_LBUTTONUP, 0, point);
 }
 
 } // namespace
@@ -146,6 +150,8 @@ int main() {
   CHECK(g_receiver.hwnd != nullptr);
   if (g_receiver.hwnd == nullptr)
     return 1;
+  CHECK(fusion::tray_settings::set_tray_ready(g_receiver.hwnd, true));
+  CHECK(fusion::tray_settings::is_tray_ready(g_receiver.hwnd));
 
   fusion::tsf::CandidateView view;
   g_settings_hook = [](void *, std::uint64_t) {
@@ -165,6 +171,8 @@ int main() {
     return 1;
 
   auto page = candidate_window_layout::detail::make_page(fusion::CandidateLayout::Horizontal, 5);
+  page.has_prev = true;
+  page.has_next = true;
   view.show(page, POINT{40, 40});
   CHECK(view.visible());
   CHECK(view.tray_available());
@@ -182,11 +190,18 @@ int main() {
       with_gear, center_x(with_gear.separator), center_y(with_gear.separator));
   CHECK(!separator_hit.has_value());
 
-  // The tray publishes availability; a visible page refreshes and drops the controls on
-  // withdrawal, without hiding or changing its candidate slots.
+  // Readiness is owned by the live receiver window (D5/B2): removing it while the window
+  // is still alive and broadcasting withdrawal must hide the gear, without hiding the
+  // panel. The receiver itself does not interpret the message.
+  CHECK(!view.layout().gear.empty());
+  CHECK(fusion::tray_settings::set_tray_ready(g_receiver.hwnd, false));
+  CHECK(IsWindow(g_receiver.hwnd));
+  CHECK(!fusion::tray_settings::is_tray_ready(g_receiver.hwnd));
+  CHECK(!receiver_request(nullptr));
   PostMessageW(HWND_BROADCAST, g_receiver.availability_message, 0, 0);
   pump(g_receiver.hwnd);
   pump(view.window());
+  CHECK(IsWindow(g_receiver.hwnd));
   CHECK(view.layout().gear.empty());
   CHECK(view.layout().separator.empty());
   CHECK(view.visible());
@@ -194,6 +209,7 @@ int main() {
   deliver_gear_click(view, with_gear.gear);
   CHECK(g_receiver.requests == 0);
 
+  CHECK(fusion::tray_settings::set_tray_ready(g_receiver.hwnd, true));
   PostMessageW(HWND_BROADCAST, g_receiver.availability_message, 1, 0);
   pump(g_receiver.hwnd);
   pump(view.window());
@@ -220,16 +236,86 @@ int main() {
   pump(g_receiver.hwnd);
   CHECK(g_receiver.requests == 3);
 
+  // B3: a press on the gear must never become another action. Withdraw the gear between
+  // press and release; the controls move and the release lands on the next-page arrow.
+  {
+    auto vertical = candidate_window_layout::detail::make_page(fusion::CandidateLayout::Vertical, 5);
+    vertical.has_prev = true;
+    vertical.has_next = true;
+    view.show(vertical, POINT{40, 40});
+    pump(view.window());
+    const fusion::tsf::CandidatePanelLayout pressed_layout = view.layout();
+    const LPARAM old_gear_point =
+        MAKELPARAM(center_x(pressed_layout.gear), center_y(pressed_layout.gear));
+    SendMessageW(view.window(), WM_LBUTTONDOWN, MK_LBUTTON, old_gear_point);
+    CHECK(fusion::tray_settings::set_tray_ready(g_receiver.hwnd, false));
+    PostMessageW(HWND_BROADCAST, g_receiver.availability_message, 0, 0);
+    pump(g_receiver.hwnd);
+    pump(view.window());
+    const auto moved = fusion::tsf::hit_test_candidate_panel(
+        view.layout(), center_x(pressed_layout.gear), center_y(pressed_layout.gear));
+    CHECK(moved.has_value() && moved->kind == fusion::tsf::PanelHit::Kind::PageNext);
+    const int requests_before = g_receiver.requests;
+    SendMessageW(view.window(), WM_LBUTTONUP, 0, old_gear_point);
+    pump(view.window());
+    CHECK(g_receiver.requests == requests_before);
+    CHECK(view.visible());
+
+    CHECK(fusion::tray_settings::set_tray_ready(g_receiver.hwnd, true));
+    PostMessageW(HWND_BROADCAST, g_receiver.availability_message, 1, 0);
+    pump(g_receiver.hwnd);
+    pump(view.window());
+    CHECK(!view.layout().gear.empty());
+  }
+
+  // B4: a Settings request that fails calls refresh_visible(false); if the layout changes
+  // its geometry, the window must resize and place, not only repaint.
+  {
+    fusion::CandidatePage short_page;
+    short_page.layout = fusion::CandidateLayout::Horizontal;
+    short_page.cursor_index = 0;
+    fusion::CandidateEntry entry;
+    entry.text = "你";
+    short_page.entries.push_back(entry);
+    view.show(short_page, POINT{40, 40});
+    const bool gear_shown = !view.layout().gear.empty();
+    const int width_with_gear = view.layout().width;
+    RECT window_with_gear{};
+    GetWindowRect(view.window(), &window_with_gear);
+    CHECK(gear_shown);
+    // The receiver window stays alive; only its readiness is removed, and no availability
+    // message is broadcast, so the view still shows the stale gear when clicked.
+    CHECK(fusion::tray_settings::set_tray_ready(g_receiver.hwnd, false));
+    const LPARAM gear_point =
+        MAKELPARAM(center_x(view.layout().gear), center_y(view.layout().gear));
+    SendMessageW(view.window(), WM_LBUTTONDOWN, MK_LBUTTON, gear_point);
+    SendMessageW(view.window(), WM_LBUTTONUP, 0, gear_point);
+    pump(view.window());
+    CHECK(view.layout().gear.empty());
+    CHECK(view.layout().width < width_with_gear);
+    RECT resized{};
+    GetWindowRect(view.window(), &resized);
+    CHECK(static_cast<int>(resized.right - resized.left) == view.layout().width);
+    CHECK(static_cast<int>(resized.bottom - resized.top) == view.layout().height);
+
+    CHECK(fusion::tray_settings::set_tray_ready(g_receiver.hwnd, true));
+    view.show(page, POINT{40, 40});
+    pump(view.window());
+    CHECK(!view.layout().gear.empty());
+  }
+
   // Exit between draw and click: the stale click is consumed, the gear and separator are
   // withdrawn, and nothing is retargeted to a candidate.
+  const fusion::tsf::CandidatePanelLayout before_exit = view.layout();
   DestroyWindow(g_receiver.hwnd);
   g_receiver.hwnd = nullptr;
-  deliver_gear_click(view, before_click.gear);
+  deliver_gear_click(view, before_exit.gear);
   CHECK(g_receiver.requests == 3);
   CHECK(view.layout().gear.empty());
   CHECK(view.layout().separator.empty());
   CHECK(view.visible());
 
+  CHECK(fusion::tsf::CandidateView::production_tray_lookup_count() == 0);
   view.destroy();
   if (failures != 0) {
     std::fprintf(stderr, "candidate_settings_gear: %d check(s) failed\n", failures);

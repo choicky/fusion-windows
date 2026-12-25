@@ -6,8 +6,6 @@
 namespace fusion::tsf {
 namespace {
 
-COLORREF sys_color(int index) { return GetSysColor(index); }
-
 bool registry_dword(const wchar_t *path, const wchar_t *name, DWORD &value) {
   HKEY key = nullptr;
   if (RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_READ, &key) != ERROR_SUCCESS)
@@ -92,22 +90,62 @@ COLORREF blend_color(COLORREF base, COLORREF over, unsigned char alpha) {
              mix(GetBValue(base), GetBValue(over)));
 }
 
-CandidatePalette resolve_candidate_palette() {
+COLORREF text_color_for(const CandidatePalette &palette, TextRole role, bool selected) {
+  if (selected)
+    return palette.on_selection;
+  switch (role) {
+  case TextRole::Index:
+    return palette.index;
+  case TextRole::Comment:
+    return palette.comment;
+  case TextRole::Body:
+  default:
+    return palette.text;
+  }
+}
+
+SystemAppearance read_system_appearance() {
+  SystemAppearance appearance;
+  appearance.high_contrast = high_contrast_active();
+  appearance.window = GetSysColor(COLOR_WINDOW);
+  appearance.window_text = GetSysColor(COLOR_WINDOWTEXT);
+  appearance.highlight = GetSysColor(COLOR_HIGHLIGHT);
+  appearance.highlight_text = GetSysColor(COLOR_HIGHLIGHTTEXT);
+  appearance.gray_text = GetSysColor(COLOR_GRAYTEXT);
+  appearance.scrollbar = GetSysColor(COLOR_SCROLLBAR);
+  appearance.windows_11 = windows_11_or_later();
+
+  DWORD use_light = 1;
+  if (registry_dword(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", use_light)) {
+    appearance.theme_known = true;
+    appearance.light_theme = use_light != 0;
+  }
+  DWORD accent = 0;
+  if (registry_dword(L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", accent) &&
+      accent != 0) {
+    appearance.accent_known = true;
+    appearance.accent = RGB(accent & 0xFF, (accent >> 8) & 0xFF, (accent >> 16) & 0xFF);
+  }
+  return appearance;
+}
+
+CandidatePalette build_candidate_palette(const SystemAppearance &appearance) {
   CandidatePalette palette;
-  if (high_contrast_active()) {
-    const COLORREF window = sys_color(COLOR_WINDOW);
-    const COLORREF window_text = sys_color(COLOR_WINDOWTEXT);
+  if (appearance.high_contrast) {
+    const COLORREF window = appearance.window;
+    const COLORREF window_text = appearance.window_text;
     palette.background = window;
     palette.border = window_text;
     palette.text = window_text;
     palette.index = window_text;
     palette.comment = window_text;
-    palette.selection = sys_color(COLOR_HIGHLIGHT);
-    palette.on_selection = sys_color(COLOR_HIGHLIGHTTEXT);
+    palette.selection = appearance.highlight;
+    palette.on_selection = appearance.highlight_text;
     palette.icon = window_text;
-    palette.disabled = sys_color(COLOR_GRAYTEXT);
+    palette.disabled = appearance.gray_text;
     palette.indicator = window_text;
-    palette.scroll_track = sys_color(COLOR_SCROLLBAR);
+    palette.scroll_track = appearance.scrollbar;
     palette.scroll_thumb = window_text;
     palette.high_contrast = true;
     palette.dark = contrast_ratio(window, RGB(0, 0, 0)) < contrast_ratio(window, RGB(255, 255, 255));
@@ -116,11 +154,7 @@ CandidatePalette resolve_candidate_palette() {
     return palette;
   }
 
-  DWORD use_light = 1;
-  if (registry_dword(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"AppsUseLightTheme", use_light))
-    palette.dark = use_light == 0;
-
+  palette.dark = appearance.theme_known && !appearance.light_theme;
   if (palette.dark) {
     palette.background = RGB(0x2C, 0x2C, 0x2C);
     palette.border = blend_color(palette.background, RGB(255, 255, 255), 20);
@@ -145,20 +179,25 @@ CandidatePalette resolve_candidate_palette() {
     palette.scroll_thumb = RGB(0xC8, 0xC8, 0xC8);
   }
 
-  DWORD accent = 0;
-  if (registry_dword(L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", accent) &&
-      accent != 0) {
-    // DWM stores 0xAABBGGRR. Ignore the alpha channel; the selection block is opaque.
-    palette.selection = RGB(accent & 0xFF, (accent >> 8) & 0xFF, (accent >> 16) & 0xFF);
+  if (appearance.accent_known && appearance.accent != 0) {
+    // The accent block is opaque; only black or white text is chosen for it.
+    palette.selection = appearance.accent;
+    palette.on_selection = contrasting_text_on(palette.selection);
   } else {
-    palette.selection = sys_color(COLOR_HIGHLIGHT);
+    // Accent unavailable: fall back to the system selection pair.
+    palette.selection = appearance.highlight;
+    palette.on_selection = appearance.highlight_text;
   }
-  palette.on_selection = contrasting_text_on(palette.selection);
 
-  const bool win11 = windows_11_or_later();
-  palette.rounded = win11;
-  palette.shadow = win11;
+  palette.rounded = appearance.windows_11;
+  // The drop shadow exists on Windows 10 as well as Windows 11 (CS_DROPSHADOW); only High
+  // Contrast suppresses it, handled above.
+  palette.shadow = true;
   return palette;
+}
+
+CandidatePalette resolve_candidate_palette() {
+  return build_candidate_palette(read_system_appearance());
 }
 
 } // namespace fusion::tsf

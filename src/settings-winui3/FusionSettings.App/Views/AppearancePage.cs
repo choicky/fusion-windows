@@ -14,6 +14,9 @@ namespace Fusion.Settings.App.Views;
 public sealed class AppearancePage : SettingsPageBase
 {
     private const string Entry = PresentationMap.PageAppearance;
+    // Mirrors fusion::tsf::kIndexScalePercent in src/tsf/candidate_layout.hpp; a native test
+    // fails if the two values differ.
+    private const int IndexScalePercent = 80;
     private static readonly string[] Samples =
         ["你好", "拟好", "你", "尼", "泥", "拟", "妮", "倪", "呢", "逆"];
 
@@ -165,7 +168,7 @@ public sealed class AppearancePage : SettingsPageBase
                 withIndex.Children.Add(new TextBlock
                 {
                     Text = (index + 1).ToString(CultureInfo.InvariantCulture),
-                    FontSize = Math.Max(6.0, bodySize * 0.8),
+                    FontSize = Math.Max(6.0, bodySize * IndexScalePercent / 100.0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Foreground = (Brush)Application.Current.Resources[selected
                         ? "TextOnAccentFillColorPrimaryBrush"

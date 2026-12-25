@@ -19,6 +19,24 @@ namespace fusion::tray_settings {
 
 inline constexpr int kRequestVersion = 1;
 inline constexpr wchar_t kTrayWindowClass[] = L"FusionTrayWindow";
+// Readiness is owned by the live tray window itself: set when the tray can handle Settings,
+// removed before a withdrawal broadcast. The TIP requires this property in both its
+// availability check and its request, so an exiting tray or a pending session end is not
+// mistaken for an available one while its window still exists.
+inline constexpr wchar_t kReadyProperty[] = L"FusionTraySettingsReady-v1";
+
+inline bool set_tray_ready(HWND window, bool ready) {
+  if (window == nullptr || !IsWindow(window))
+    return false;
+  if (ready)
+    return SetPropW(window, kReadyProperty, reinterpret_cast<HANDLE>(1)) != 0;
+  RemovePropW(window, kReadyProperty);
+  return true;
+}
+
+inline bool is_tray_ready(HWND window) {
+  return window != nullptr && IsWindow(window) && GetPropW(window, kReadyProperty) != nullptr;
+}
 
 // One token-to-SID helper shared by the TIP scope and tray verification.
 inline std::wstring token_user_sid(HANDLE token) {

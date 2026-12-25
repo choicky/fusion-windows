@@ -9,6 +9,7 @@
 // plus GDI object counts before/after warm-up and after the cycles.
 
 #include "fusion/backend.hpp"
+#include "fusion/tray_settings_request.hpp"
 #include "tsf/candidate_presentation.hpp"
 #include "tsf/candidate_view.hpp"
 #include "tsf/service.hpp"
@@ -83,6 +84,24 @@ void maybe_set_display_reader(View &view, Reader reader) {
     view.set_display_reader(reader);
 }
 
+template <typename View>
+void maybe_set_no_tray(View &view) {
+  if constexpr (requires {
+                  View::no_tray_bridge();
+                  view.set_tray_bridge(View::no_tray_bridge());
+                })
+    view.set_tray_bridge(View::no_tray_bridge());
+}
+
+bool isolated_available(void *context) {
+  const HWND hwnd = static_cast<HWND>(context);
+  return fusion::tray_settings::is_tray_ready(hwnd) && IsWindow(hwnd) != FALSE;
+}
+
+LRESULT CALLBACK bench_receiver_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
 void drain() {
   MSG msg{};
   while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -138,6 +157,7 @@ int main(int argc, char **argv) {
 
   fusion::tsf::CandidateView view;
   maybe_set_display_reader(view, &read_bench_display);
+  maybe_set_no_tray(view);
   if (!view.ensure_created(nullptr, nullptr, 0, owner_a, true))
     return 2;
   drain();
@@ -203,9 +223,63 @@ int main(int argc, char **argv) {
                   d, warm_show.size());
     }
   }
+  // D6: cost of the availability check per show, measured separately with an isolated
+  // receiver window (present = ready, absent = not ready). No output is optimized here:
+  // the numbers are reported as measured.
+  {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = bench_receiver_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"FusionR75BenchReceiver";
+    RegisterClassExW(&wc);
+    HWND receiver = CreateWindowExW(0, wc.lpszClassName, L"FusionR75BenchReceiver", WS_OVERLAPPED,
+                                    0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr),
+                                    nullptr);
+    if (receiver != nullptr) {
+      std::vector<double> present, absent;
+      for (int round = 0; round < 2; ++round) {
+        const bool ready = round == 0;
+        fusion::tray_settings::set_tray_ready(receiver, ready);
+        for (int warm = 0; warm < 16; ++warm)
+          (void)isolated_available(receiver);
+        auto &samples = ready ? present : absent;
+        samples.reserve(iterations);
+        for (unsigned i = 0; i < iterations; ++i) {
+          const auto start = Clock::now();
+          const bool available = isolated_available(receiver);
+          const auto end = Clock::now();
+          if (available != ready)
+            return 4;
+          samples.push_back(elapsed_ns(start, end));
+        }
+      }
+      fusion::tray_settings::set_tray_ready(receiver, false);
+      auto report = [](const std::vector<double> &samples, const char *tray) {
+        auto sorted = samples;
+        std::sort(sorted.begin(), sorted.end());
+        const double median = sorted.size() % 2 == 0
+                                  ? (sorted[sorted.size() / 2 - 1] + sorted[sorted.size() / 2]) / 2.0
+                                  : sorted[sorted.size() / 2];
+        const std::size_t p95_index = (std::min)(
+            sorted.size() - 1, static_cast<std::size_t>((sorted.size() * 95 + 99) / 100 - 1));
+        std::printf("RESULT arrangement=all detail=0 phase=warm metric=availability_check_ns "
+                    "tray=%s n=%zu median=%.1f p95=%.1f\n",
+                    tray, sorted.size(), median, sorted[p95_index]);
+      };
+      report(present, "present");
+      report(absent, "absent");
+      DestroyWindow(receiver);
+    }
+  }
+
   view.hide();
   view.destroy();
   drain();
+  if constexpr (requires { fusion::tsf::CandidateView::production_tray_lookup_count(); }) {
+    if (fusion::tsf::CandidateView::production_tray_lookup_count() != 0)
+      return 3;
+  }
   DestroyWindow(owner_a);
   DestroyWindow(owner_b);
   const unsigned long gdi_final = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);

@@ -10,6 +10,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <utility>
 
@@ -18,11 +19,17 @@ namespace detail = candidate_view_detail;
 
 namespace {
 
+std::atomic<unsigned> g_production_tray_lookups{0};
+CandidateView::TrayBridge g_default_tray_bridge{};
+bool g_default_tray_bridge_installed = false;
+
 // Verify that a candidate window belongs to the exact installed FusionTray for this
 // version, user and session. Neither the class name nor the singleton mutex alone proves
-// compatibility; an old or foreign tray must never receive the Settings request.
+// compatibility; an old or foreign tray must never receive the Settings request. Readiness
+// belongs to the live tray window and is required in addition to identity, so an exiting
+// tray or a pending session end is never mistaken for an available one.
 bool verify_tray_window(HWND window, const std::wstring &expected_executable) {
-  if (window == nullptr || !IsWindow(window))
+  if (window == nullptr || !IsWindow(window) || !tray_settings::is_tray_ready(window))
     return false;
   DWORD session = 0;
   if (ProcessIdToSessionId(GetCurrentProcessId(), &session) == 0)
@@ -78,7 +85,31 @@ std::wstring tip_version_dir() {
   return tray_settings::version_dir_of(module);
 }
 
+CandidateView::TrayBridge CandidateView::no_tray_bridge() { return TrayBridge{}; }
+
+void CandidateView::set_default_tray_bridge(TrayBridge bridge) {
+  g_default_tray_bridge = bridge;
+  g_default_tray_bridge_installed = true;
+}
+
+unsigned CandidateView::production_tray_lookup_count() {
+  return g_production_tray_lookups.load();
+}
+
+bool CandidateView::request_settings() {
+  if (tray_bridge_explicit_) {
+    return tray_bridge_.request != nullptr ? tray_bridge_.request(tray_bridge_.context) : false;
+  }
+  if (g_default_tray_bridge_installed) {
+    return g_default_tray_bridge.request != nullptr
+               ? g_default_tray_bridge.request(g_default_tray_bridge.context)
+               : false;
+  }
+  return production_request_settings();
+}
+
 bool CandidateView::production_tray_available() {
+  ++g_production_tray_lookups;
   const std::wstring version_dir = tip_version_dir();
   if (version_dir.empty())
     return false;
@@ -87,6 +118,7 @@ bool CandidateView::production_tray_available() {
 }
 
 bool CandidateView::production_request_settings() {
+  ++g_production_tray_lookups;
   const std::wstring version_dir = tip_version_dir();
   if (version_dir.empty())
     return false;
@@ -160,7 +192,7 @@ bool CandidateView::ensure_created(TextService *service, void *entry, std::uint6
   hwnd_ = hwnd;
   owner_ = owner;
   owner_from_view_ = owner != nullptr && owner_from_view;
-  palette_ = resolve_candidate_palette();
+  refresh_palette();
   apply_window_effects();
   return true;
 }
@@ -216,9 +248,9 @@ HFONT CandidateView::index_font_for(const CandidateFont &requested, int dpi) {
   }
   index_font_ = nullptr;
   index_font_owned_ = false;
-  // The index is derived from the user's own font at 80%; the user's candidate font is
-  // never shrunk to fit.
-  const int index_height = -(MulDiv(size_pt * 80, dpi, 7200));
+  // The index is derived from the user's own font at kIndexScalePercent; the user's
+  // candidate font is never shrunk to fit.
+  const int index_height = -(MulDiv(size_pt * kIndexScalePercent, dpi, 7200));
   const std::wstring wide_family = detail::to_wide(family);
   index_font_ = CreateFontW(index_height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -251,17 +283,37 @@ LayoutMeasure CandidateView::layout_measure(HDC dc) const {
     return static_cast<int>(extent.cx);
   };
   LayoutMeasure measure;
-  measure.text = [&](const std::string &utf8) { return measure_with(font_, utf8, 12); };
-  measure.index = [&](const std::string &utf8) { return measure_with(index_font_, utf8, 10); };
+  const HFONT body_font = font_;
+  const HFONT index_font = index_font_;
+  measure.text = [measure_with, body_font](const std::string &utf8) {
+    return measure_with(body_font, utf8, 12);
+  };
+  measure.index = [measure_with, index_font](const std::string &utf8) {
+    return measure_with(index_font, utf8, 10);
+  };
   measure.gap = measure.index(" ");
   return measure;
 }
 
+void CandidateView::refresh_palette() {
+  palette_ = appearance_override_ ? build_candidate_palette(*appearance_override_)
+                                  : resolve_candidate_palette();
+}
+
 bool CandidateView::check_tray_availability() {
-  const auto &bridge = tray_bridge_;
-  tray_available_ = bridge.available != nullptr
-                        ? bridge.available(bridge.context)
-                        : production_tray_available();
+  if (tray_bridge_explicit_) {
+    tray_available_ = tray_bridge_.available != nullptr
+                          ? tray_bridge_.available(tray_bridge_.context)
+                          : false;
+    return tray_available_;
+  }
+  if (g_default_tray_bridge_installed) {
+    tray_available_ = g_default_tray_bridge.available != nullptr
+                          ? g_default_tray_bridge.available(g_default_tray_bridge.context)
+                          : false;
+    return tray_available_;
+  }
+  tray_available_ = production_tray_available();
   return tray_available_;
 }
 
@@ -270,26 +322,37 @@ void CandidateView::apply_window_effects() {
     return;
   // Rounded corners on Windows 11 only; High Contrast suppresses decorative shadow and
   // transparency. GCL_STYLE changes only this popup's own window class, never the host's
-  // process-wide appearance state.
-  const HWND tip = tip_hwnd_;
-  for (HWND target : {hwnd_, tip}) {
+  // process-wide appearance state. The dwmapi lookup is resolved per call: a failed lookup
+  // must not be cached for the life of the process.
+  const auto resolve_applier = [this]() -> DwmAttributeApplier {
+    if (dwm_applier_ != nullptr)
+      return dwm_applier_;
+    const HMODULE dwm = GetModuleHandleW(L"dwmapi.dll");
+    return dwm != nullptr
+               ? reinterpret_cast<DwmAttributeApplier>(GetProcAddress(dwm, "DwmSetWindowAttribute"))
+               : nullptr;
+  };
+  const auto apply_rounding = [&](HWND target, bool &applied) {
+    applied = false;
     if (target == nullptr)
-      continue;
-    using DwmSetWindowAttributeFn = HRESULT(WINAPI *)(HWND, DWORD, LPCVOID, DWORD);
-    static const auto set_attribute = [] {
-      const HMODULE dwm = GetModuleHandleW(L"dwmapi.dll");
-      return dwm != nullptr ? reinterpret_cast<DwmSetWindowAttributeFn>(
-                                  GetProcAddress(dwm, "DwmSetWindowAttribute"))
-                            : nullptr;
-    }();
-    if (set_attribute != nullptr) {
-      const DWORD preference = palette_.rounded ? 2 /* DWMWCP_ROUND */ : 1 /* DWMWCP_DONOTROUND */;
-      set_attribute(target, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &preference,
-                    sizeof(preference));
-    }
-  }
-  SetClassLongPtrW(hwnd_, GCL_STYLE,
-                   palette_.shadow ? CS_DROPSHADOW : 0);
+      return;
+    const DwmAttributeApplier set_attribute = resolve_applier();
+    if (set_attribute == nullptr)
+      return;
+    const DWORD preference = palette_.rounded ? 2 /* DWMWCP_ROUND */ : 1 /* DWMWCP_DONOTROUND */;
+    const HRESULT result =
+        set_attribute(target, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &preference,
+                      sizeof(preference));
+    applied = palette_.rounded && SUCCEEDED(result);
+  };
+  apply_rounding(hwnd_, hwnd_rounded_);
+  if (tip_hwnd_ != nullptr)
+    apply_rounding(tip_hwnd_, tip_rounded_);
+  else
+    tip_rounded_ = false;
+  SetClassLongPtrW(hwnd_, GCL_STYLE, palette_.shadow ? CS_DROPSHADOW : 0);
+  if (tip_hwnd_ != nullptr)
+    SetClassLongPtrW(tip_hwnd_, GCL_STYLE, palette_.shadow ? CS_DROPSHADOW : 0);
 }
 
 bool CandidateView::resolve_target(POINT anchor) {
@@ -326,9 +389,9 @@ void CandidateView::show(const CandidatePage &page, POINT anchor) {
   page_ = page;
   anchor_ = anchor;
   // Geometry follows the display the caret is on, every time: a page that reopens on
-  // another monitor must be measured again, not detail::scaled from the previous one.
+  // another monitor must be measured again, not scaled from the previous one.
   const bool display_seamed = resolve_target(anchor);
-  palette_ = resolve_candidate_palette();
+  refresh_palette();
   check_tray_availability();
   apply_window_effects();
   reflow();
@@ -375,11 +438,6 @@ void CandidateView::reflow() {
       line_height_ = metrics.tmHeight;
   }
   index_font_for(page_.font, dpi_);
-  if (dc != nullptr && index_font_ != nullptr)
-    SelectObject(dc, index_font_);
-  TEXTMETRICW index_metrics{};
-  if (dc != nullptr && GetTextMetricsW(dc, &index_metrics) && index_metrics.tmHeight > 0)
-    index_line_height_ = index_metrics.tmHeight;
   if (dc != nullptr && previous_font != nullptr)
     SelectObject(dc, previous_font);
   // Measurement and drawing share these one fonts and these one metrics, so a slot is
@@ -400,13 +458,14 @@ void CandidateView::reflow() {
 void CandidateView::refresh_visible(bool allow_move) {
   // Theme, accent, High Contrast, display, work area and tray availability all arrive here.
   // A hidden or deferred page never reappears because of a notification.
+  (void)allow_move;
   if (!visible() || page_.panel_empty())
     return;
   const int old_width = layout_.width;
   const int old_height = layout_.height;
   const int old_capacity = layout_.row_capacity;
   const bool was_deferred = tray_available_;
-  palette_ = resolve_candidate_palette();
+  refresh_palette();
   check_tray_availability();
   apply_window_effects();
   resolve_target(anchor_);
@@ -415,7 +474,9 @@ void CandidateView::refresh_visible(bool allow_move) {
   // completed measurement: the next existing key or candidate action uses this capacity.
   if (service_ != nullptr && layout_.row_capacity != old_capacity)
     service_->note_candidate_capacity(entry_, generation_, layout_.row_capacity);
-  if (allow_move && (layout_.width != old_width || layout_.height != old_height))
+  // Any geometry change must resize and place the window; a colour-only refresh leaves
+  // its position and size alone.
+  if (layout_.width != old_width || layout_.height != old_height)
     place_and_paint();
   else
     relayout_and_paint();
@@ -433,6 +494,7 @@ void CandidateView::hide() {
     announce_hidden();
   // A dismissed page is no longer a candidate for any later notification: the visibility
   // question is answered by the live window, never by cached content or hit geometry.
+  press_recorded_ = false;
   page_ = CandidatePage{};
   layout_ = CandidatePanelLayout{};
 }
@@ -450,6 +512,7 @@ void CandidateView::destroy() {
   owner_from_view_ = false;
   service_ = nullptr;
   entry_ = nullptr;
+  press_recorded_ = false;
 }
 
 void CandidateView::request_reposition() {
@@ -616,10 +679,30 @@ LRESULT CandidateView::on_message(UINT message, WPARAM wparam, LPARAM lparam) {
     if (service_ != nullptr)
       service_->place_candidate_from_anchor(entry_, generation_);
     return 0;
+  case WM_LBUTTONDOWN: {
+    POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+    PanelHit hit{};
+    press_recorded_ = hit_test(point, hit);
+    if (press_recorded_)
+      press_target_ = hit;
+    return 0;
+  }
   case WM_LBUTTONUP: {
     POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
     PanelHit hit{};
-    if (service_ != nullptr && hit_test(point, hit)) {
+    const bool has_hit = hit_test(point, hit);
+    const bool gear_pressed =
+        press_recorded_ && press_target_.kind == PanelHit::Kind::Settings;
+    press_recorded_ = false;
+    if (gear_pressed) {
+      // A press on the gear acts only when the release is also on the gear. If the gear
+      // disappeared or the controls moved between press and release, the release must not
+      // become a candidate or pager action.
+      if (has_hit && hit.kind == PanelHit::Kind::Settings && service_ != nullptr)
+        service_->on_candidate_settings_request(entry_, generation_);
+      return 0;
+    }
+    if (service_ != nullptr && has_hit) {
       if (hit.kind == PanelHit::Kind::Settings) {
         // The gear bypasses candidate dispatch entirely: it only asks a compatible live
         // tray for its existing Settings action, and never retargets to a candidate.

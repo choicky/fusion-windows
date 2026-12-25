@@ -90,6 +90,14 @@ inline std::string display_index(const std::string &label) {
 // shortened, only what is drawn.
 inline constexpr int kLongCandidateIdeographs = 8;
 
+// The smaller index font is derived from the user's own candidate font at this one ratio;
+// layout metrics, the index font handle and the Settings preview all use it.
+inline constexpr int kIndexScalePercent = 80;
+
+// Drawing roles shared by the panel and the full-text box. Body text, the smaller index and
+// the engine comment each carry their own colour on both surfaces.
+enum class TextRole { Body, Index, Comment };
+
 // Drawn pieces of one slot at their own sizes. All widths are device pixels.
 struct LayoutMeasure {
   std::function<int(const std::string &)> text;
@@ -137,60 +145,148 @@ inline SlotDisplayRuns slot_display_runs(const CandidateEntry &entry,
 // One fragment of a wrapped detail line, with the font role and its measured width.
 struct DetailFragment {
   std::string text;
-  bool index = false;
+  TextRole role = TextRole::Body;
   int width = 0;
 };
 
+// Decode one UTF-8 code point at `offset`; returns its byte length and writes the code
+// point. An invalid byte is treated as one single-byte code point so a corrupt input never
+// makes the loop lose a byte or split a valid code point across lines.
+inline std::size_t utf8_decode(const std::string &text, std::size_t offset,
+                               std::uint32_t &codepoint) {
+  const auto byte = [&](std::size_t index) {
+    return static_cast<unsigned char>(text[index]);
+  };
+  const unsigned char lead = byte(offset);
+  if (lead < 0x80) {
+    codepoint = lead;
+    return 1;
+  }
+  const auto continuation = [&](std::size_t index) {
+    return index < text.size() && (byte(index) & 0xC0) == 0x80;
+  };
+  if ((lead & 0xE0) == 0xC0 && continuation(offset + 1)) {
+    codepoint = (static_cast<std::uint32_t>(lead & 0x1F) << 6) | (byte(offset + 1) & 0x3F);
+    return 2;
+  }
+  if ((lead & 0xF0) == 0xE0 && continuation(offset + 1) && continuation(offset + 2)) {
+    codepoint = (static_cast<std::uint32_t>(lead & 0x0F) << 12) |
+                (static_cast<std::uint32_t>(byte(offset + 1) & 0x3F) << 6) |
+                (byte(offset + 2) & 0x3F);
+    return 3;
+  }
+  if ((lead & 0xF8) == 0xF0 && continuation(offset + 1) && continuation(offset + 2) &&
+      continuation(offset + 3)) {
+    codepoint = (static_cast<std::uint32_t>(lead & 0x07) << 18) |
+                (static_cast<std::uint32_t>(byte(offset + 1) & 0x3F) << 12) |
+                (static_cast<std::uint32_t>(byte(offset + 2) & 0x3F) << 6) |
+                (byte(offset + 3) & 0x3F);
+    return 4;
+  }
+  codepoint = lead;
+  return 1;
+}
+
+// A break may occur between CJK ideographs (including the supplementary planes) and after
+// whitespace, never inside a Latin/digit word.
+inline bool is_break_after_codepoint(std::uint32_t cp) {
+  return (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) ||
+         (cp >= 0x20000 && cp <= 0x2FFFF);
+}
+
 // Wrap the displayed detail runs at `width` using pure break opportunities: a break after
-// whitespace and between CJK ideographs, never inside a Latin/digit word. Both measurement
-// and painting call this one rule, so the height counted and the text drawn cannot differ.
-// Each returned line holds fragments in draw order; an empty input returns no lines.
+// whitespace and between CJK ideographs, never inside a Latin/digit word. A single piece
+// wider than the line is broken at code-point boundaries. Explicit newlines are line breaks.
+// Both measurement and painting call this one rule, so the height counted and the text drawn
+// cannot differ. Each returned line holds fragments in draw order; an empty input returns no
+// lines. A merged fragment accumulates both its text and its width.
 inline std::vector<std::vector<DetailFragment>>
 wrap_detail_runs(const std::vector<DetailFragment> &runs, int width,
-                 const std::function<int(const std::string &, bool)> &measure) {
+                 const std::function<int(const std::string &, TextRole)> &measure) {
   const int limit = (std::max)(1, width);
   std::vector<std::vector<DetailFragment>> lines;
   std::vector<DetailFragment> line;
   int line_width = 0;
+  const auto measure_piece = [&](const std::string &text, TextRole role) {
+    return measure ? measure(text, role) : static_cast<int>(text.size()) * 8;
+  };
+  const auto append = [&](const std::string &text, TextRole role, int w) {
+    if (!line.empty() && line.back().role == role) {
+      line.back().text += text;
+      line.back().width += w;
+    } else {
+      line.push_back(DetailFragment{text, role, w});
+    }
+    line_width += w;
+  };
   const auto flush = [&] {
     lines.push_back(std::move(line));
     line.clear();
     line_width = 0;
   };
+  const auto place_piece = [&](const std::string &text, TextRole role) {
+    if (text.empty())
+      return;
+    const int w = measure_piece(text, role);
+    if (!line.empty() && line_width + w > limit)
+      flush();
+    if (w > limit) {
+      // A single word wider than the line breaks at code-point boundaries.
+      for (std::size_t offset = 0; offset < text.size();) {
+        std::uint32_t cp = 0;
+        const std::size_t length = utf8_decode(text, offset, cp);
+        const std::string piece = text.substr(offset, length);
+        const int cw = measure_piece(piece, role);
+        if (!line.empty() && line_width + cw > limit)
+          flush();
+        append(piece, role, cw);
+        offset += length;
+      }
+      return;
+    }
+    append(text, role, w);
+  };
+
   for (const auto &run : runs) {
     if (run.text.empty())
       continue;
-    // Split a run into pieces at break points: CJK ideographs break between characters,
-    // whitespace breaks after itself, and other characters stay in word-sized pieces.
-    std::vector<std::string> pieces;
-    std::string piece;
-    for (std::size_t i = 0; i < run.text.size();) {
-      const unsigned char lead = static_cast<unsigned char>(run.text[i]);
-      const bool is_space = lead == ' ' || lead == '\t';
-      const bool is_cjk = lead >= 0xE0 && i + 2 < run.text.size() &&
-                          (static_cast<unsigned char>(run.text[i + 1]) & 0xC0) == 0x80 &&
-                          (static_cast<unsigned char>(run.text[i + 2]) & 0xC0) == 0x80;
-      const std::size_t step = is_cjk ? 3 : 1;
-      piece.append(run.text, i, step);
-      i += step;
-      if (is_cjk || is_space || i == run.text.size()) {
-        pieces.push_back(std::move(piece));
-        piece.clear();
+    const TextRole role = run.role;
+    std::string word;
+    const auto flush_word = [&] {
+      if (word.empty())
+        return;
+      place_piece(word, role);
+      word.clear();
+    };
+    for (std::size_t offset = 0; offset < run.text.size();) {
+      std::uint32_t cp = 0;
+      const std::size_t length = utf8_decode(run.text, offset, cp);
+      const std::string piece = run.text.substr(offset, length);
+      offset += length;
+      if (cp == '\r') {
+        if (offset < run.text.size() && run.text[offset] == '\n')
+          continue; // CRLF is one line break, handled by the following LF
+        flush_word();
+        flush();
+        continue;
+      }
+      if (cp == '\n') {
+        flush_word();
+        flush();
+        continue;
+      }
+      const bool whitespace = cp == ' ' || cp == '\t';
+      if (whitespace || is_break_after_codepoint(cp)) {
+        flush_word();
+        place_piece(piece, role);
+      } else {
+        word += piece;
       }
     }
-    for (const auto &text : pieces) {
-      const int w = measure ? measure(text, run.index) : static_cast<int>(text.size()) * 8;
-      if (!line.empty() && line_width + w > limit)
-        flush();
-      if (!line.empty() && line.back().index == run.index)
-        line.back().text += text;
-      else
-        line.push_back(DetailFragment{text, run.index, w});
-      line_width += w;
-    }
+    flush_word();
   }
   if (!line.empty())
-    flush();
+    lines.push_back(std::move(line));
   return lines;
 }
 
@@ -200,13 +296,13 @@ inline std::vector<DetailFragment> detail_fragments(const CandidateEntry &entry,
   const auto runs = slot_display_runs(entry, measure);
   std::vector<DetailFragment> out;
   if (!runs.index.empty()) {
-    out.push_back(DetailFragment{runs.index, true, runs.index_width});
-    out.push_back(DetailFragment{" ", true, runs.gap_width});
+    out.push_back(DetailFragment{runs.index, TextRole::Index, runs.index_width});
+    out.push_back(DetailFragment{" ", TextRole::Index, runs.gap_width});
   }
-  out.push_back(DetailFragment{runs.body, false, runs.body_width});
+  out.push_back(DetailFragment{runs.body, TextRole::Body, runs.body_width});
   if (!runs.comment.empty()) {
-    out.push_back(DetailFragment{" ", false, runs.space_width});
-    out.push_back(DetailFragment{runs.comment, false, runs.comment_width});
+    out.push_back(DetailFragment{" ", TextRole::Comment, runs.space_width});
+    out.push_back(DetailFragment{runs.comment, TextRole::Comment, runs.comment_width});
   }
   return out;
 }
@@ -287,10 +383,8 @@ struct LayoutMetrics {
   // R75 appearance and control metrics, all derived once from DPI in layout_metrics_for.
   // The smaller index font is a ratio of the user's own font; the user's text is never
   // shrunk, and the border/inner padding fit inside the existing side_margin allowance.
-  int index_line_height = 16;
   int corner_radius = 10;
   int selection_radius = 4;
-  int inner_padding = 6;
   int border = 1;
   int icon_gap = 4;
   int separator_width = 1;
@@ -312,10 +406,8 @@ inline LayoutMetrics layout_metrics_for(int line_height, int dpi) {
   metrics.pager_width = (std::max)(12, scaled(20));
   metrics.min_vertical_width = (std::max)(60, scaled(180));
   metrics.min_width = (std::max)(24, scaled(40));
-  metrics.index_line_height = (std::max)(1, metrics.line_height * 80 / 100);
   metrics.corner_radius = (std::max)(4, scaled(10));
   metrics.selection_radius = (std::max)(2, scaled(4));
-  metrics.inner_padding = (std::max)(3, scaled(6));
   metrics.border = (std::max)(1, scaled(1));
   metrics.icon_gap = (std::max)(2, scaled(4));
   metrics.separator_width = (std::max)(1, scaled(1));
@@ -454,11 +546,14 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
   const auto runs_for = [&](const CandidateEntry &entry) {
     return slot_display_runs(entry, measure);
   };
+  // `budget` is the whole slot width, including both insets. The eight-ideograph cap keeps
+  // the index and gap outside it; the insets are reserved in both caps.
   const auto slot_limit = [&](const SlotDisplayRuns &runs, int budget) {
-    int limit = long_text_cap + runs.index_width + (runs.index.empty() ? 0 : runs.gap_width);
+    int limit = long_text_cap + runs.index_width + (runs.index.empty() ? 0 : runs.gap_width) +
+                2 * inset;
     if (budget > 0)
       limit = (std::min)(limit, budget);
-    return (std::max)(1, limit);
+    return (std::max)(2 * inset + 1, limit);
   };
 
   // The automatic scrolling arrangement: a grid whose columns are the engine's own page
@@ -471,7 +566,12 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
     const int columns =
         (std::max)(1, (std::min)(page.page_size, static_cast<int>(page.entries.size())));
     const int rows = (static_cast<int>(page.entries.size()) + columns - 1) / columns;
-    const int band = pager ? row_height : 0;
+    int band = pager ? row_height : 0;
+    // The existing upper control band shrinks only when keeping its full height would push
+    // even one complete candidate row past the work area. Both text rows, one candidate row
+    // and the capacity budget are preserved; the band takes the remaining space.
+    if (pager && bounded_height && top + band + row_height + side_margin > limits.max_height)
+      band = (std::clamp)(limits.max_height - top - side_margin - row_height, 0, row_height);
     const bool inline_controls = !pager && group_width > 0;
 
     // One width per column, not one for the whole grid: a column is as wide as the widest
@@ -488,7 +588,7 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
     int share = 0; // the work area's share for one column; 0 = no budget to apply
     if (bounded_width) {
       const int content = limits.max_width - 2 * side_margin - (columns - 1) * item_gap -
-                          (inline_controls ? group_width : 0);
+                          (inline_controls ? group_width + icon_gap : 0);
       share = content > 0 ? content / columns : 1;
     }
     if (limits.max_slot_width > 0)
@@ -500,7 +600,7 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
       natural[index] = runs[index].natural() + 2 * inset;
       // This cell's own limit: the cap plus its own index, and no more than the budget. The
       // column takes the widest of these; the cell keeps its own, left-aligned in the column.
-      cell_width[index] = (std::min)(natural[index], slot_limit(runs[index], share) + 2 * inset);
+      cell_width[index] = (std::min)(natural[index], slot_limit(runs[index], share));
       int &column = column_width[index % static_cast<std::size_t>(columns)];
       column = (std::max)(column, cell_width[index]);
     }
@@ -584,7 +684,9 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
                           out.next_paint, out.separator, out.gear);
     }
     if (inline_controls) {
-      const int first_y = top + first * row_height;
+      // The first visible row is drawn at top + band regardless of first_row; the controls
+      // sit beside that row, never beside a hidden one.
+      const int first_y = top + band;
       place_control_group(metrics, width - side_margin,
                           LayoutRect{0, first_y, 0, first_y + row_height}, page.has_prev,
                           page.has_next, out.prev, out.next, out.prev_paint, out.next_paint,
@@ -598,9 +700,21 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
 
   if (page.layout == CandidateLayout::Horizontal) {
     // One row, in page order, followed by the right-aligned control group. Both icons and
-    // any gear are budgeted before the remaining width is shared among the cells.
+    // any gear are budgeted before the remaining width is shared among the cells. Under a
+    // tight width the decorative inter-cell gaps yield first so the cells and the control
+    // group stay disjoint inside the work area even with many long candidates.
+    const int cell_count = static_cast<int>(count);
+    int horizontal_gap = item_gap;
+    if (bounded_width && cell_count > 1) {
+      const int minimum = 2 * side_margin + cell_count * (2 * inset + 1) + icon_gap +
+                          group_width;
+      if (minimum + (cell_count - 1) * horizontal_gap > limits.max_width) {
+        const int spare = limits.max_width - minimum;
+        horizontal_gap = (std::max)(0, spare / (cell_count - 1));
+      }
+    }
     const int control_reserve = group_width + (count > 0 ? icon_gap : 0);
-    const int gaps = count > 1 ? static_cast<int>(count - 1) * item_gap : 0;
+    const int gaps = cell_count > 1 ? (cell_count - 1) * horizontal_gap : 0;
     int cap = limits.max_slot_width;
     if (bounded_width && count > 0) {
       const int content =
@@ -617,13 +731,13 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
         continue; // index kept, no displayed slot
       const auto runs = runs_for(page.entries[index]);
       const int natural = runs.natural() + 2 * inset;
-      const int w = (std::min)(natural, slot_limit(runs, cap) + 2 * inset);
+      const int w = (std::min)(natural, slot_limit(runs, cap));
       out.slots[index] = LayoutRect{x, top, x + w, top + row_height};
       out.clipped[index] = natural > w ? 1 : 0;
       --remaining;
       x += w;
       if (remaining > 0)
-        x += item_gap;
+        x += horizontal_gap;
     }
     const int control_left =
         (std::max)(x + (count > 0 ? icon_gap : 0), width - side_margin - group_width);
@@ -644,20 +758,13 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
     // dropped; a row outside the window keeps its index with an empty rect.
     // Only an existing pager band may be used for the control group; with neither paging
     // direction the group goes inline beside the first visible row and never adds a row.
-    const int band = pager ? row_height : 0;
+    int band = pager ? row_height : 0;
+    // The existing upper control band shrinks only when its full height would push the one
+    // complete candidate row past the work area. Both text rows, that row and the original
+    // capacity ceiling keep their values.
+    if (pager && bounded_height && top + band + row_height + side_margin > limits.max_height)
+      band = (std::clamp)(limits.max_height - top - side_margin - row_height, 0, row_height);
     const bool inline_controls = !pager && group_width > 0;
-    int column_width = (std::max)(1, metrics.min_vertical_width);
-    for (const auto &entry : page.entries)
-      if (!entry.placeholder)
-        column_width = (std::max)(column_width, runs_for(entry).natural() + 2 * side_margin +
-                                                    pager_width);
-    if (inline_controls)
-      column_width = (std::max)(column_width, group_width + 2 * side_margin + 2 * inset);
-    if (bounded_width)
-      column_width = (std::min)(column_width, (std::max)(limits.max_width, metrics.min_width));
-    width = (std::max)(width, column_width);
-    if (bounded_width)
-      width = (std::min)(width, (std::max)(limits.max_width, metrics.min_width));
 
     const int rows = static_cast<int>(count);
     out.total_rows = rows;
@@ -686,6 +793,40 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
     }
     out.first_row = first;
     out.visible_rows = visible;
+
+    int column_width = (std::max)(1, metrics.min_vertical_width);
+    for (const auto &entry : page.entries)
+      if (!entry.placeholder)
+        column_width = (std::max)(column_width, runs_for(entry).natural() + 2 * side_margin +
+                                                    pager_width);
+    if (inline_controls) {
+      // With no pager band the group sits beside the first *visible* row: reserve that row's
+      // full natural slot width, the gap and the whole group, so only a real work-area
+      // limit can clip it.
+      const CandidateEntry *first_visible = nullptr;
+      int seen = 0;
+      for (const auto &entry : page.entries) {
+        if (entry.placeholder)
+          continue;
+        if (seen == first) {
+          first_visible = &entry;
+          break;
+        }
+        ++seen;
+      }
+      if (first_visible != nullptr) {
+        const int first_width = runs_for(*first_visible).natural() + 2 * inset;
+        column_width = (std::max)(column_width,
+                                  first_width + 2 * side_margin + icon_gap + group_width);
+      } else {
+        column_width = (std::max)(column_width, group_width + 2 * side_margin + 2 * inset);
+      }
+    }
+    if (bounded_width)
+      column_width = (std::min)(column_width, (std::max)(limits.max_width, metrics.min_width));
+    width = (std::max)(width, column_width);
+    if (bounded_width)
+      width = (std::min)(width, (std::max)(limits.max_width, metrics.min_width));
 
     const int inline_right = width - side_margin - group_width;
     const int inline_gap =
@@ -716,7 +857,9 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
                           out.gear);
     }
     if (inline_controls) {
-      const int first_y = top + first * row_height;
+      // The first visible row is drawn at top + band regardless of first_row; the controls
+      // sit beside that row, never beside a hidden one.
+      const int first_y = top + band;
       place_control_group(metrics, width - side_margin,
                           LayoutRect{0, first_y, 0, first_y + row_height}, page.has_prev,
                           page.has_next, out.prev, out.next, out.prev_paint, out.next_paint,
