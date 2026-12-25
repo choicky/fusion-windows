@@ -79,6 +79,11 @@ public:
   void on_candidate_hit(void *entry, std::uint64_t generation, CandidateAction action,
                         std::int32_t index);
 
+  // R75/D093: the candidate window's Settings gear asks a compatible live FusionTray for
+  // its existing Settings action. No candidate dispatch, no process launch and no Host
+  // message; the click is consumed even when the tray disappeared after the page was drawn.
+  void on_candidate_settings_request(void *entry, std::uint64_t generation);
+
   // R46 (called by the per-context ITfTextLayoutSink): TSF says this context's text layout
   // changed. For a context whose page is on screen but whose last probe had no layout to
   // read, that is the signal to ask for the anchor again — through one read-only async

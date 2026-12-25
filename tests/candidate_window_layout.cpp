@@ -49,6 +49,9 @@
 #include <cstdio>
 #include <string>
 
+// Set by the R75 gear/target checks; every other check must never reach this callback.
+static void (*settings_request_hook)(void *, std::uint64_t) = nullptr;
+
 namespace fusion::tsf {
 
 // The popup's click path is the one part of CandidateView this check cannot exercise: it
@@ -67,6 +70,15 @@ void TextService::on_candidate_hit(void *entry, std::uint64_t generation, Candid
 }
 
 void TextService::note_candidate_capacity(void *, std::uint64_t, int) {}
+
+void TextService::on_candidate_settings_request(void *entry, std::uint64_t generation) {
+  if (settings_request_hook != nullptr) {
+    settings_request_hook(entry, generation);
+    return;
+  }
+  std::fprintf(stderr, "candidate_window_layout: an unexpected Settings click was routed\n");
+  std::abort();
+}
 
 } // namespace fusion::tsf
 
@@ -156,7 +168,7 @@ fusion::CandidatePage make_scroll_page(int page_size, int rows, int current_row)
       fusion::CandidateEntry entry;
       // Labels exist only on the engine's own page — it is the row the number keys act on.
       if (row == current_row)
-        entry.label = std::to_string(column + 1) + ".";
+        entry.label = std::to_string(column + 1) + ". ";
       entry.text = "候选" + std::to_string(row * page_size + column + 1);
       page.entries.push_back(std::move(entry));
     }
@@ -269,13 +281,18 @@ bool slots_hold_the_text(const fusion::tsf::CandidateView &view) {
 // that fit its own measurement was ellipsized. Comparing the drawn rectangle against an
 // independent measurement is a question about the geometry that reaches the screen; comparing
 // the layout with itself would only prove it agrees with itself.
-int natural_width(const fusion::CandidatePage &page, const std::string &utf8, int dpi) {
+int natural_width_font(const fusion::CandidatePage &page, const std::string &utf8, int dpi,
+                       bool index_font) {
   HDC dc = GetDC(nullptr);
   if (dc == nullptr)
     return -1;
   const std::string family = page.font.family.empty() ? "Microsoft YaHei UI" : page.font.family;
   const int size_pt = page.font.size_pt > 0 ? page.font.size_pt : 11;
-  HFONT font = CreateFontW(-MulDiv(size_pt, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+  // The smaller index is derived from the user's own font at 80%; the candidate text keeps
+  // the full size. Both handles are this check's own, created with the same DPI as the popup.
+  const int height = index_font ? -(MulDiv(size_pt * 80, dpi, 7200))
+                                : -MulDiv(size_pt, dpi, 72);
+  HFONT font = CreateFontW(height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                            CLEARTYPE_QUALITY, FF_DONTCARE, to_wide(family).c_str());
   HGDIOBJ previous = font != nullptr ? SelectObject(dc, font) : nullptr;
@@ -296,6 +313,41 @@ int natural_width(const fusion::CandidatePage &page, const std::string &utf8, in
   return width;
 }
 
+int natural_width(const fusion::CandidatePage &page, const std::string &utf8, int dpi) {
+  return natural_width_font(page, utf8, dpi, false);
+}
+
+// Independently measured widths of the drawn runs of one slot: dotless index and its gap in
+// the smaller font, body and comment in the candidate font.
+struct IndependentSlotRuns {
+  std::string index_label;
+  int index_width = 0;
+  int gap_width = 0;
+  int body_width = 0;
+  int space_width = 0;
+  int comment_width = 0;
+  int natural() const {
+    return (index_label.empty() ? 0 : index_width + gap_width) + body_width +
+           (comment_width == 0 && space_width == 0 ? 0 : space_width + comment_width);
+  }
+};
+
+IndependentSlotRuns slot_runs_width(const fusion::CandidatePage &page,
+                                    const fusion::CandidateEntry &entry, int dpi) {
+  IndependentSlotRuns out;
+  out.index_label = fusion::tsf::display_index(entry.label);
+  if (!out.index_label.empty()) {
+    out.index_width = natural_width_font(page, out.index_label, dpi, true);
+    out.gap_width = natural_width_font(page, " ", dpi, true);
+  }
+  out.body_width = natural_width(page, entry.text, dpi);
+  if (!entry.comment.empty()) {
+    out.space_width = natural_width(page, " ", dpi);
+    out.comment_width = natural_width(page, entry.comment, dpi);
+  }
+  return out;
+}
+
 bool slots_draw_their_text_whole(const fusion::tsf::CandidateView &view,
                                  const fusion::CandidatePage &page, int dpi) {
   const auto &layout = view.layout();
@@ -304,17 +356,475 @@ bool slots_draw_their_text_whole(const fusion::tsf::CandidateView &view,
       continue;
     const auto &entry = page.entries[index];
     const int available = layout.text_rect(index).right - layout.text_rect(index).left;
-    const int needed = natural_width(page, fusion::tsf::slot_full_text(entry), dpi);
+    const int needed = slot_runs_width(page, entry, dpi).natural();
     if (needed < 0 || needed > available)
       return false;
   }
   return true;
 }
 
+// Independent wrapping height of the actual displayed detail runs (smaller dotless index,
+// gap, candidate text and comment) at the width the box reports. Uses the test's own GDI
+// measurements, code-point iteration and greedy line breaking; it never calls the product's
+// detail_fragments or wrap_detail_runs, so their errors cannot hide here (D2).
+int wrapped_detail_height_with(const fusion::CandidatePage &page,
+                               const fusion::CandidateEntry &entry, int dpi, int width) {
+  struct Run {
+    std::string text;
+    bool index = false;
+  };
+  // Independent expected rule: decimal digits, one dot, optional trailing ASCII spaces -> digits.
+  std::string shown = entry.label;
+  std::size_t digit_end = 0;
+  while (digit_end < shown.size() && shown[digit_end] >= '0' && shown[digit_end] <= '9')
+    ++digit_end;
+  if (digit_end > 0 && digit_end < shown.size() && shown[digit_end] == '.') {
+    std::size_t after = digit_end + 1;
+    while (after < shown.size() && shown[after] == ' ')
+      ++after;
+    if (after == shown.size())
+      shown.resize(digit_end);
+  }
+  std::vector<Run> runs;
+  if (!shown.empty()) {
+    runs.push_back(Run{shown, true});
+    runs.push_back(Run{" ", true});
+  }
+  runs.push_back(Run{entry.text, false});
+  if (!entry.comment.empty()) {
+    runs.push_back(Run{" ", false});
+    runs.push_back(Run{entry.comment, false});
+  }
+  const int limit = (std::max)(1, width);
+  int line_count = 0;
+  int line_width = 0;
+  bool line_has = false;
+  const auto utf8_len = [](const std::string &text, std::size_t offset) {
+    const unsigned char lead = static_cast<unsigned char>(text[offset]);
+    if (lead < 0x80)
+      return static_cast<std::size_t>(1);
+    if ((lead & 0xE0) == 0xC0)
+      return static_cast<std::size_t>((std::min)(std::size_t{2}, text.size() - offset));
+    if ((lead & 0xF0) == 0xE0)
+      return static_cast<std::size_t>((std::min)(std::size_t{3}, text.size() - offset));
+    if ((lead & 0xF8) == 0xF0)
+      return static_cast<std::size_t>((std::min)(std::size_t{4}, text.size() - offset));
+    return static_cast<std::size_t>(1);
+  };
+  for (const Run &run : runs) {
+    for (std::size_t offset = 0; offset < run.text.size();) {
+      const std::size_t length = utf8_len(run.text, offset);
+      const std::string piece = run.text.substr(offset, length);
+      offset += length;
+      if (piece == "\r" || piece == "\n") {
+        if (!line_has)
+          ++line_count;
+        else
+          ++line_count;
+        line_width = 0;
+        line_has = false;
+        continue;
+      }
+      const int w = natural_width_font(page, piece, dpi, run.index);
+      if (line_has && line_width + w > limit) {
+        ++line_count;
+        line_width = 0;
+        line_has = false;
+      }
+      line_width += w;
+      line_has = true;
+    }
+  }
+  if (line_has)
+    ++line_count;
+  if (line_count <= 0)
+    return 0;
+  HDC dc = GetDC(nullptr);
+  if (dc == nullptr)
+    return 0;
+  const std::string family = page.font.family.empty() ? "Microsoft YaHei UI" : page.font.family;
+  const int size_pt = page.font.size_pt > 0 ? page.font.size_pt : 11;
+  HFONT font = CreateFontW(-MulDiv(size_pt, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                           CLEARTYPE_QUALITY, FF_DONTCARE, to_wide(family).c_str());
+  HGDIOBJ previous = font != nullptr ? SelectObject(dc, font) : nullptr;
+  TEXTMETRICW metrics{};
+  const int line_height = GetTextMetricsW(dc, &metrics) && metrics.tmHeight > 0
+                              ? static_cast<int>(metrics.tmHeight)
+                              : size_pt * dpi / 72;
+  if (previous != nullptr)
+    SelectObject(dc, previous);
+  if (font != nullptr)
+    DeleteObject(font);
+  ReleaseDC(nullptr, dc);
+  return line_height * line_count;
+}
+
+// Synthetic byte-based fixture measurement: candidate text at 10 per UTF-8 byte, the
+// smaller dotless index and its gap at 6 per byte and 6 respectively. Deliberately
+// distinguishable so a full-size dotted label cannot accidentally satisfy an assertion.
+struct ByteMeasure {
+  int label_advance(const std::string &label) const {
+    const std::string shown = fusion::tsf::display_index(label);
+    return shown.empty() ? 0 : 6 * static_cast<int>(shown.size()) + 6;
+  }
+  int text(const std::string &utf8) const { return 10 * static_cast<int>(utf8.size()); }
+  int natural(const fusion::CandidateEntry &entry) const {
+    return label_advance(entry.label) + text(entry.text) +
+           (entry.comment.empty() ? 0 : text(" ") + text(entry.comment));
+  }
+};
+
+fusion::tsf::LayoutMeasure synthetic_r75_measure() {
+  ByteMeasure bytes;
+  fusion::tsf::LayoutMeasure measure;
+  measure.text = [bytes](const std::string &utf8) { return bytes.text(utf8); };
+  measure.index = [](const std::string &utf8) { return 6 * static_cast<int>(utf8.size()); };
+  measure.gap = 6;
+  return measure;
+}
+
+bool rects_disjoint(const fusion::tsf::LayoutRect &a, const fusion::tsf::LayoutRect &b) {
+  return a.empty() || b.empty() || a.right <= b.left || b.right <= a.left ||
+         a.bottom <= b.top || b.bottom <= a.top;
+}
+
+bool rect_inside(const fusion::tsf::LayoutRect &rect, const fusion::tsf::CandidatePanelLayout &layout) {
+  return !rect.empty() && rect.left >= 0 && rect.top >= 0 && rect.right <= layout.width &&
+         rect.bottom <= layout.height;
+}
+
+void check_all_targets_disjoint(const fusion::tsf::CandidatePanelLayout &layout) {
+  for (std::size_t i = 0; i < layout.slots.size(); ++i) {
+    const auto &slot = layout.slots[i];
+    if (slot.empty())
+      continue;
+    CHECK(rect_inside(slot, layout));
+    CHECK(rects_disjoint(slot, layout.prev));
+    CHECK(rects_disjoint(slot, layout.next));
+    CHECK(rects_disjoint(slot, layout.gear));
+    for (std::size_t j = i + 1; j < layout.slots.size(); ++j) {
+      const auto &other = layout.slots[j];
+      if (!other.empty())
+        CHECK(rects_disjoint(slot, other));
+    }
+  }
+  CHECK(rects_disjoint(layout.prev, layout.next));
+  CHECK(rects_disjoint(layout.prev, layout.gear));
+  CHECK(rects_disjoint(layout.next, layout.gear));
+  CHECK(rects_disjoint(layout.separator, layout.prev));
+  CHECK(rects_disjoint(layout.separator, layout.next));
+  CHECK(rects_disjoint(layout.separator, layout.gear));
+  for (const auto &control : {layout.prev, layout.next, layout.gear, layout.prev_paint,
+                              layout.next_paint, layout.separator}) {
+    if (!control.empty())
+      CHECK(rect_inside(control, layout));
+  }
+}
+
+// A1-A5 regression checks against the shared layout authority.
+void run_r75_layout_regression_checks() {
+  using namespace fusion;
+  using namespace fusion::tsf;
+  const LayoutMeasure measure = synthetic_r75_measure();
+  const ByteMeasure bytes;
+
+  // A1: vertical without paging reserves the first visible row's natural width plus gap and
+  // the whole inline control group. A fitting seven-ideograph candidate is never clipped.
+  {
+    LayoutMetrics metrics = layout_metrics_for(20, 96);
+    metrics.allow_settings = true;
+    CandidatePage page;
+    page.layout = CandidateLayout::Vertical;
+    page.cursor_index = -1;
+    CandidateEntry first;
+    first.text = "新新新新新新新"; // seven ideographs, 21 UTF-8 bytes
+    page.entries.push_back(first);
+    for (int i = 1; i < 5; ++i) {
+      CandidateEntry other;
+      other.text = "好";
+      page.entries.push_back(other);
+    }
+    LayoutLimits limits;
+    limits.max_width = 1920;
+    limits.max_height = 1080;
+    const auto layout = layout_candidate_panel(page, measure, metrics, limits);
+    CHECK(!layout.gear.empty()); // no pager: the settings group is inline beside row 0
+    const int natural = bytes.natural(first) + 2 * metrics.item_inset;
+    CHECK(!layout.slot_clipped(0));
+    CHECK(layout.slots[0].right - layout.slots[0].left >= natural);
+    CHECK(layout.slots[0].right <= layout.width);
+    CHECK(layout.width <= limits.max_width);
+    check_all_targets_disjoint(layout);
+  }
+
+  // A2: inline controls sit beside the first *visible* row, never a hidden one, in both the
+  // vertical and scroll branches.
+  {
+    LayoutMetrics metrics = layout_metrics_for(20, 96);
+    metrics.allow_settings = true;
+    CandidatePage page;
+    page.layout = CandidateLayout::Vertical;
+    page.cursor_index = 5;
+    for (int i = 0; i < 6; ++i) {
+      CandidateEntry entry;
+      entry.text = "候" + std::to_string(i);
+      page.entries.push_back(entry);
+    }
+    LayoutLimits limits;
+    limits.max_width = 1000;
+    limits.max_height = 80;
+    const auto layout = layout_candidate_panel(page, measure, metrics, limits);
+    CHECK(layout.first_row > 0);
+    CHECK(layout.gear.bottom <= layout.slots[static_cast<std::size_t>(layout.first_row)].bottom);
+    CHECK(layout.gear.top == layout.slots[static_cast<std::size_t>(layout.first_row)].top);
+  }
+  {
+    LayoutMetrics metrics = layout_metrics_for(20, 96);
+    metrics.allow_settings = true;
+    CandidatePage page;
+    page.arrangement = CandidateArrangement::Scroll;
+    page.layout = CandidateLayout::Horizontal;
+    page.page_size = 5;
+    page.has_prev = false;
+    page.has_next = false;
+    page.current_page = 3;
+    page.window_first_page = 1;
+    page.total_pages = 3;
+    page.cursor_index = 10;
+    for (int i = 0; i < 15; ++i) {
+      CandidateEntry entry;
+      entry.text = "候" + std::to_string(i);
+      page.entries.push_back(entry);
+    }
+    LayoutLimits limits;
+    limits.max_width = 1000;
+    limits.max_height = 60;
+    const auto layout = layout_candidate_panel(page, measure, metrics, limits);
+    CHECK(layout.first_row > 0);
+    const std::size_t first_visible = static_cast<std::size_t>(layout.first_row) * 5;
+    CHECK(!layout.slots[first_visible].empty());
+    CHECK(layout.gear.top == layout.slots[first_visible].top);
+    CHECK(layout.gear.bottom == layout.slots[first_visible].bottom);
+  }
+
+  // A3: the per-cell budget includes both insets in horizontal and scroll; long cells never
+  // overlap the control group, and the inline icon gap is budgeted in scroll too.
+  {
+    LayoutMetrics metrics = layout_metrics_for(20, 96);
+    metrics.allow_settings = true;
+    std::string long_text;
+    for (int i = 0; i < 12; ++i)
+      long_text += "很长的候选文本";
+    CandidatePage page;
+    page.layout = CandidateLayout::Horizontal;
+    page.has_prev = true;
+    page.has_next = true;
+    page.cursor_index = -1;
+    for (int i = 0; i < 10; ++i) {
+      CandidateEntry entry;
+      entry.label = std::to_string(i + 1) + ". ";
+      entry.text = long_text;
+      page.entries.push_back(entry);
+    }
+    LayoutLimits limits;
+    limits.max_width = 800;
+    limits.max_height = 600;
+    const auto layout = layout_candidate_panel(page, measure, metrics, limits);
+    CHECK(layout.width <= limits.max_width);
+    CHECK(!layout.prev.empty() && !layout.next.empty() && !layout.gear.empty());
+    check_all_targets_disjoint(layout);
+  }
+  {
+    LayoutMetrics metrics = layout_metrics_for(20, 96);
+    metrics.allow_settings = true;
+    std::string long_text;
+    for (int i = 0; i < 12; ++i)
+      long_text += "很长的候选文本";
+    CandidatePage page;
+    page.arrangement = CandidateArrangement::Scroll;
+    page.layout = CandidateLayout::Horizontal;
+    page.page_size = 10;
+    page.has_prev = true;
+    page.has_next = true;
+    page.cursor_index = -1;
+    for (int i = 0; i < 10; ++i) {
+      CandidateEntry entry;
+      entry.label = std::to_string(i + 1) + ". ";
+      entry.text = long_text;
+      page.entries.push_back(entry);
+    }
+    LayoutLimits limits;
+    limits.max_width = 800;
+    limits.max_height = 600;
+    const auto layout = layout_candidate_panel(page, measure, metrics, limits);
+    CHECK(layout.width <= limits.max_width);
+    check_all_targets_disjoint(layout);
+  }
+  {
+    LayoutMetrics metrics = layout_metrics_for(20, 96);
+    metrics.allow_settings = true;
+    std::string long_text;
+    for (int i = 0; i < 12; ++i)
+      long_text += "很长的候选文本";
+    CandidatePage page;
+    page.arrangement = CandidateArrangement::Scroll;
+    page.layout = CandidateLayout::Horizontal;
+    page.page_size = 5;
+    page.has_prev = false;
+    page.has_next = false;
+    page.cursor_index = -1;
+    for (int i = 0; i < 10; ++i) {
+      CandidateEntry entry;
+      entry.text = long_text;
+      page.entries.push_back(entry);
+    }
+    LayoutLimits limits;
+    limits.max_width = 800;
+    limits.max_height = 600;
+    const auto layout = layout_candidate_panel(page, measure, metrics, limits);
+    CHECK(layout.width <= limits.max_width);
+    CHECK(!layout.gear.empty());
+    check_all_targets_disjoint(layout);
+  }
+
+  // A4: wrapped detail runs keep accumulated widths when merging, split at code-point
+  // boundaries for four-byte UTF-8, and honour explicit newlines.
+  {
+    const auto measure_roles = [](const std::string &text, TextRole role) {
+      int count = 0;
+      for (std::size_t offset = 0; offset < text.size();) {
+        const unsigned char lead = static_cast<unsigned char>(text[offset]);
+        if (lead < 0x80)
+          offset += 1;
+        else if ((lead & 0xE0) == 0xC0)
+          offset += 2;
+        else if ((lead & 0xF0) == 0xE0)
+          offset += 3;
+        else
+          offset += 4;
+        ++count;
+      }
+      return count * (role == TextRole::Index ? 6 : 10);
+    };
+    {
+      const std::vector<DetailFragment> runs = {
+          DetailFragment{"1", TextRole::Index, 6},
+          DetailFragment{" ", TextRole::Index, 6},
+          DetailFragment{"ab", TextRole::Body, 20},
+      };
+      const auto lines = wrap_detail_runs(runs, 100, measure_roles);
+      CHECK(lines.size() == 1);
+      if (!lines.empty()) {
+        CHECK(lines[0].size() == 2);
+        if (lines[0].size() == 2) {
+          CHECK(lines[0][0].text == "1 ");
+          CHECK(lines[0][0].width == 12);
+          CHECK(lines[0][1].text == "ab");
+          CHECK(lines[0][1].width == 20);
+        }
+      }
+    }
+    {
+      const std::string emoji = "\xF0\x9F\x98\x80"; // one four-byte code point
+      const std::vector<DetailFragment> runs = {
+          DetailFragment{emoji + emoji, TextRole::Body, 80},
+      };
+      const auto lines = wrap_detail_runs(runs, 10, measure_roles);
+      CHECK(lines.size() == 2);
+      for (const auto &line : lines) {
+        CHECK(line.size() == 1);
+        if (!line.empty()) {
+          CHECK(line[0].text == emoji);
+          CHECK(line[0].width == 10);
+        }
+      }
+    }
+    {
+      const std::vector<DetailFragment> runs = {
+          DetailFragment{"a\nb", TextRole::Body, 20},
+      };
+      const auto lines = wrap_detail_runs(runs, 100, measure_roles);
+      CHECK(lines.size() == 2);
+      if (lines.size() == 2) {
+        CHECK(lines[0].size() == 1 && lines[0][0].text == "a");
+        CHECK(lines[1].size() == 1 && lines[1][0].text == "b");
+      }
+    }
+  }
+
+  // A5: at 48 pt on a 200% display with two auxiliary rows, one candidate row and a pager in
+  // a 600 px work area, the upper control band shrinks instead of pushing the panel past
+  // the work area. Both text rows, one candidate row and the capacity value stay.
+  {
+    const LayoutMetrics metrics = layout_metrics_for(150, 192);
+    CandidatePage page;
+    page.layout = CandidateLayout::Vertical;
+    page.aux_up = "pinyin";
+    page.aux_down = "down";
+    page.has_prev = true;
+    page.has_next = true;
+    page.cursor_index = 0;
+    for (int i = 0; i < 5; ++i) {
+      CandidateEntry entry;
+      entry.label = std::to_string(i + 1) + ". ";
+      entry.text = "候" + std::to_string(i);
+      page.entries.push_back(entry);
+    }
+    LayoutLimits limits;
+    limits.max_width = 1920;
+    limits.max_height = 600;
+    const LayoutMetrics unscaled = metrics;
+    const int row_height = unscaled.row_height;
+    const int top = 2 * row_height;
+    const int expected_band =
+        limits.max_height - top - unscaled.side_margin - row_height;
+    const auto layout = layout_candidate_panel(page, measure, metrics, limits);
+    CHECK(!layout.upper.empty() && !layout.lower.empty());
+    CHECK(layout.height <= limits.max_height);
+    CHECK(layout.height == limits.max_height);
+    CHECK(layout.visible_rows >= 1);
+    CHECK(layout.row_capacity == 0); // vertical contract; capacity budget is unchanged
+    CHECK(!layout.slots[0].empty());
+    CHECK(layout.slots[0].top == top + expected_band);
+    CHECK(layout.slots[0].bottom <= limits.max_height);
+    CHECK(layout.gear.bottom <= layout.slots[0].top);
+
+    CandidatePage grid;
+    grid.arrangement = CandidateArrangement::Scroll;
+    grid.layout = CandidateLayout::Horizontal;
+    grid.page_size = 5;
+    grid.aux_up = "pinyin";
+    grid.aux_down = "down";
+    grid.has_prev = true;
+    grid.has_next = true;
+    grid.current_page = 1;
+    grid.window_first_page = 1;
+    grid.total_pages = 3;
+    grid.cursor_index = 0;
+    for (int i = 0; i < 10; ++i) {
+      CandidateEntry entry;
+      entry.label = std::to_string(i + 1) + ". ";
+      entry.text = "候" + std::to_string(i);
+      grid.entries.push_back(entry);
+    }
+    const auto scrolled = layout_candidate_panel(grid, measure, metrics, limits);
+    CHECK(!scrolled.upper.empty() && !scrolled.lower.empty());
+    CHECK(scrolled.height <= limits.max_height);
+    CHECK(scrolled.height == limits.max_height);
+    CHECK(scrolled.row_capacity == 1);
+    CHECK(!scrolled.slots[0].empty());
+    CHECK(scrolled.slots[0].top == top + expected_band);
+    CHECK(scrolled.gear.bottom <= scrolled.slots[0].top);
+  }
+}
 
 } // namespace
 
 int main() {
+  // D1: every test uses the explicit "no tray" seam; the product default stays the real
+  // lookup, and the production lookup counter must stay zero in this process.
+  fusion::tsf::CandidateView::set_default_tray_bridge(fusion::tsf::CandidateView::no_tray_bridge());
   candidate_window_layout::detail::configure_fence_log();
 
   constexpr int entries = 8;
@@ -716,7 +1226,10 @@ int main() {
         fusion::tsf::layout_candidate_panel(page, measure, metrics, limits);
     const auto without_next = fusion::tsf::layout_candidate_panel(last, measure, metrics, limits);
     CHECK(with_next.width <= 800 && without_next.width <= 800);
+    // An unavailable chevron keeps its paint geometry (next_paint) but has no actionable hit
+    // rectangle; gaps and the separator have no action either.
     CHECK(without_next.next.empty() && !without_next.prev.empty());
+    CHECK(!without_next.next_paint.empty());
     CHECK(without_next.slots[0].right - without_next.slots[0].left >=
           with_next.slots[0].right - with_next.slots[0].left);
   }
@@ -1096,8 +1609,10 @@ int main() {
       const int wrap = view.tip_wrap_width();
       CHECK(wrap > 0);
       CHECK(wrap < width_of(client)); // the padding is outside the measured width
-      const std::wstring text = to_wide(fusion::tsf::slot_full_text(page.entries[3]));
-      const int independent = wrapped_height_with(page, view.dpi(), text, wrap);
+      // Independent wrapping of the actual displayed detail runs (smaller dotless index,
+      // gap, text and comment), not of the old joined dotted string.
+      const int independent =
+          wrapped_detail_height_with(page, page.entries[3], view.dpi(), wrap);
       CHECK(independent > 0);
       // The height the popup counted is the height this width really produces.
       CHECK(independent == view.tip_content_height());
@@ -1278,8 +1793,10 @@ int main() {
         CHECK(layout.slots[index].right - layout.slots[index].left ==
               layout.text_rect(index).right - layout.text_rect(index).left +
                   2 * fusion::tsf::layout_metrics_for(view.line_height(), shown_dpi).item_inset);
+        // Exact sum of independently measured displayed runs and spacing, since the
+        // smaller dotless index and the candidate text use different fonts.
         CHECK(layout.text_rect(index).right - layout.text_rect(index).left ==
-              natural_width(page, fusion::tsf::slot_full_text(page.entries[index]), shown_dpi));
+              slot_runs_width(page, page.entries[index], shown_dpi).natural());
       }
       CHECK(slots_draw_their_text_whole(view, page, shown_dpi));
     }
@@ -1414,11 +1931,15 @@ int main() {
   //     candidates drew as wide as a twelve-character one.
   {
     const auto metrics = fusion::tsf::layout_metrics_for(20, 96);
-    // Ten pixels per UTF-8 byte, so one ideograph (three bytes) is 30: the arithmetic below
-    // is the test's own, not a copy of GDI's numbers.
-    const auto measure = [](const std::string &text) {
-      return 10 * static_cast<int>(text.size());
-    };
+    // Ten pixels per UTF-8 byte for candidate text, six per byte for the smaller dotless
+    // index plus a six-pixel gap: the arithmetic below is the test's own, and the two roles
+    // are deliberately distinguishable.
+    const ByteMeasure bytes;
+    const auto measure = [&](const std::string &text) { return bytes.text(text); };
+    fusion::tsf::LayoutMeasure laid;
+    laid.text = measure;
+    laid.index = [](const std::string &text) { return 6 * static_cast<int>(text.size()); };
+    laid.gap = 6;
     fusion::CandidatePage page;
     page.arrangement = fusion::CandidateArrangement::Scroll;
     page.layout = fusion::CandidateLayout::Horizontal;
@@ -1438,7 +1959,7 @@ int main() {
         fusion::CandidateEntry entry;
         // Labels exist only on the row the engine's number keys act on.
         if (row == 1)
-          entry.label = std::to_string(column + 1) + ".";
+          entry.label = std::to_string(column + 1) + ". ";
         entry.text = cells[row][column];
         page.entries.push_back(std::move(entry));
       }
@@ -1448,13 +1969,13 @@ int main() {
     fusion::tsf::LayoutLimits limits;
     limits.max_width = 1600;
     limits.max_height = 800;
-    const auto layout = fusion::tsf::layout_candidate_panel(page, measure, metrics, limits);
+    const auto layout = fusion::tsf::layout_candidate_panel(page, laid, metrics, limits);
 
     const int inset = layout.text_inset;
     CHECK(inset == metrics.item_inset);
-    const int one = measure("藏") + 2 * inset;         // a single character
-    const int numbered = measure("1. 仓") + 2 * inset; // and one carrying its label
-    const int label = measure("1. ");                  // every label here is "N. "
+    const int one = bytes.natural(fusion::CandidateEntry{"", "藏", ""}) + 2 * inset;
+    const int numbered = bytes.natural(fusion::CandidateEntry{"1. ", "仓", ""}) + 2 * inset;
+    const int label = bytes.label_advance("1. "); // smaller "1" plus its gap
     // The cap: eight ideographs of text, plus the inset. The long candidate in row 0 has no
     // label, so that is the whole width its cell may take.
     const int capped = measure("中中中中中中中中") + 2 * inset;
@@ -1470,7 +1991,7 @@ int main() {
         CHECK(!layout.slots[index].empty());
         // Aligned across rows: same left edge on every row; the width is the cell's own.
         CHECK(layout.slots[index].left == layout.slots[static_cast<std::size_t>(column)].left);
-        const int natural = measure(fusion::tsf::slot_full_text(page.entries[index])) + 2 * inset;
+        const int natural = bytes.natural(page.entries[index]) + 2 * inset;
         const int limit = capped + (row == 1 ? label : 0);
         CHECK(layout.slots[index].right - layout.slots[index].left == (std::min)(natural, limit));
       }
@@ -1513,20 +2034,24 @@ int main() {
   //     width the eight-character cell gets, and its whole text is in the detail popup.
   {
     const auto metrics = fusion::tsf::layout_metrics_for(20, 96);
-    const auto measure = [](const std::string &text) {
-      return 10 * static_cast<int>(text.size());
-    };
+    const ByteMeasure bytes;
+    const auto measure = [&](const std::string &text) { return bytes.text(text); };
+    fusion::tsf::LayoutMeasure laid;
+    laid.text = measure;
+    laid.index = [](const std::string &text) { return 6 * static_cast<int>(text.size()); };
+    laid.gap = 6;
     const std::string eight = "中中中中中中中中";
     const std::string nine = "中中中中中中中中中";
     const std::string twelve = "中中中中中中中中中中中中";
     const int inset = metrics.item_inset;
     const int cap = measure(eight) + 2 * inset;
-    const int label = measure("2. ");
+    // The smaller "2" and its gap, outside the unchanged eight-character cap.
+    const int label = bytes.label_advance("2. ");
 
     fusion::CandidateEntry short_one;
     short_one.text = eight;
     fusion::CandidateEntry numbered;
-    numbered.label = "2.";
+    numbered.label = "2. ";
     numbered.text = twelve;
     fusion::CandidateEntry one_too_many;
     one_too_many.text = nine;
@@ -1536,7 +2061,7 @@ int main() {
       fusion::CandidatePage page;
       page.layout = fusion::CandidateLayout::Horizontal;
       page.entries = {short_one, numbered, one_too_many};
-      const auto layout = fusion::tsf::layout_candidate_panel(page, measure, metrics);
+      const auto layout = fusion::tsf::layout_candidate_panel(page, laid, metrics);
       CHECK(layout.slots.size() == 3);
       CHECK(layout.slots[0].right - layout.slots[0].left == cap);
       CHECK(!layout.slot_clipped(0)); // exactly eight: nothing is hidden
@@ -1556,7 +2081,7 @@ int main() {
       page.layout = fusion::CandidateLayout::Horizontal;
       page.page_size = 3;
       page.entries = {short_one, numbered, one_too_many};
-      const auto layout = fusion::tsf::layout_candidate_panel(page, measure, metrics);
+      const auto layout = fusion::tsf::layout_candidate_panel(page, laid, metrics);
       CHECK(layout.total_rows == 1);
       CHECK(layout.slots[0].right - layout.slots[0].left == cap);
       CHECK(layout.slots[1].right - layout.slots[1].left == cap + label);
@@ -1618,7 +2143,7 @@ int main() {
     std::vector<fusion::CandidateEntry> grid_cells;
     for (int i = 0; i < 10; ++i) {
       fusion::CandidateEntry entry;
-      entry.label = std::to_string(i % 5 + 1) + ".";
+      entry.label = std::to_string(i % 5 + 1) + ". ";
       entry.text = long_text;
       grid_cells.push_back(std::move(entry));
     }
@@ -1664,14 +2189,17 @@ int main() {
   //     characters through unclipped — the cap says eight.
   {
     const auto metrics = fusion::tsf::layout_metrics_for(20, 96);
-    const auto measure = [](const std::string &text) {
-      return 10 * static_cast<int>(text.size());
-    };
+    const ByteMeasure bytes;
+    const auto measure = [&](const std::string &text) { return bytes.text(text); };
+    fusion::tsf::LayoutMeasure laid;
+    laid.text = measure;
+    laid.index = [](const std::string &text) { return 6 * static_cast<int>(text.size()); };
+    laid.gap = 6;
     const std::string eight = "中中中中中中中中";
     const std::string nine = "中中中中中中中中中";
     const int inset = metrics.item_inset;
     const int cap = measure(eight) + 2 * inset;
-    const int label = measure("1. ");
+    const int label = bytes.label_advance("1. ");
 
     fusion::CandidatePage page;
     page.arrangement = fusion::CandidateArrangement::Scroll;
@@ -1691,7 +2219,7 @@ int main() {
       for (int column = 0; column < 3; ++column) {
         fusion::CandidateEntry entry;
         if (row == 0)
-          entry.label = std::to_string(column + 1) + ".";
+          entry.label = std::to_string(column + 1) + ". ";
         entry.text = cells[row][column];
         page.entries.push_back(std::move(entry));
       }
@@ -1701,7 +2229,7 @@ int main() {
     fusion::tsf::LayoutLimits limits;
     limits.max_width = 1600;
     limits.max_height = 800;
-    const auto layout = fusion::tsf::layout_candidate_panel(page, measure, metrics, limits);
+    const auto layout = fusion::tsf::layout_candidate_panel(page, laid, metrics, limits);
 
     // Column 0 is as wide as its widest cell — the numbered one, which owns the label allowance.
     CHECK(layout.slots[0].right - layout.slots[0].left == cap + label);
@@ -1719,7 +2247,8 @@ int main() {
     CHECK(layout.slots[4].right - layout.slots[4].left == cap);
     // The panel width still comes from the column widths, not from the cells: column 0 is the
     // numbered long candidate, column 1 the eight ideographs, column 2 a numbered character.
-    const int sum = (cap + label) + cap + (measure("3. 舱") + 2 * inset);
+    const int sum = (cap + label) + cap +
+                    (bytes.natural(fusion::CandidateEntry{"3. ", "舱", ""}) + 2 * inset);
     CHECK(layout.width == 2 * metrics.side_margin + sum + 2 * metrics.item_gap);
     // A click anywhere in a cell is still that cell.
     for (std::size_t index = 0; index < layout.slots.size(); ++index) {
@@ -1745,8 +2274,10 @@ int main() {
       CHECK(drawn.slots[3].left == drawn.slots[0].left);
       CHECK(drawn.text_rect(3).right - drawn.text_rect(3).left ==
             natural_width(real, eight, popup_dpi));
-      // The numbered cell is allowed its label on top of the eight, and nothing more.
-      const int label_width = natural_width(real, "1. ", popup_dpi);
+      // The numbered cell is allowed the smaller dotless index plus its gap on top of the
+      // eight, and nothing more.
+      const int label_width = slot_runs_width(real, real.entries[0], popup_dpi).index_width +
+                              slot_runs_width(real, real.entries[0], popup_dpi).gap_width;
       const int numbered_width = drawn.text_rect(0).right - drawn.text_rect(0).left;
       const int unnumbered_width = drawn.text_rect(3).right - drawn.text_rect(3).left;
       CHECK(numbered_width - unnumbered_width >= label_width - 1);
@@ -1865,10 +2396,14 @@ int main() {
       UnhookWinEvent(hook);
   }
 
+  run_r75_layout_regression_checks();
+  CHECK(fusion::tsf::CandidateView::production_tray_lookup_count() == 0);
+
   candidate_window_layout::detail::run_ownership_checks(entries, failures);
 
   view.destroy();
   CHECK(view.window() == nullptr);
+  CHECK(fusion::tsf::CandidateView::production_tray_lookup_count() == 0);
 
   if (failures == 0) {
     std::printf("candidate_window_layout: horizontal %dx%d, vertical %dx%d\n", horizontal_width,

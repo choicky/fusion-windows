@@ -17,6 +17,7 @@ target_link_libraries(FusionFaultHost PRIVATE FusionFaultBackend FusionCore shel
 
 add_executable(r69_document tests/r69_document.cpp src/tsf/key_map.cpp src/tsf/semantic.cpp
   src/tsf/service.cpp src/tsf/context_registry.cpp src/tsf/candidate_view.cpp
+  src/tsf/candidate_view_paint.cpp src/tsf/candidate_view_detail.cpp src/tsf/candidate_palette.cpp
   src/tsf/display_attribute.cpp src/tsf/key_pairing.cpp src/tsf/diag.cpp src/tsf/guids.cpp
   src/ipc/pipe_client.cpp src/ipc/pipe_security.cpp src/ipc/ipc_backend.cpp)
 target_include_directories(r69_document PRIVATE src "${FUSION_GENERATED_INCLUDE_DIR}")

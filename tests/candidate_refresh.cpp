@@ -5,6 +5,7 @@
 // the installed Host.
 
 #include "tsf_edit_fixture.hpp"
+#include "tsf/candidate_view.hpp"
 
 #include <windows.h>
 
@@ -53,7 +54,7 @@ CandidatePage make_page(int entries) {
   page.cursor_index = 0;
   for (int index = 0; index < entries; ++index) {
     CandidateEntry entry;
-    entry.label = std::to_string(index + 1) + ".";
+    entry.label = std::to_string(index + 1) + ". ";
     entry.text = "候选" + std::to_string(index + 1);
     page.entries.push_back(std::move(entry));
   }
@@ -178,7 +179,7 @@ CandidatePage make_scroll_page() {
   page.cursor_index = 0;
   for (int index = 0; index < 5; ++index) {
     CandidateEntry entry;
-    entry.label = std::to_string(index + 1) + ".";
+    entry.label = std::to_string(index + 1) + ". ";
     entry.text = "候选" + std::to_string(index + 1);
     page.entries.push_back(std::move(entry));
   }
@@ -490,6 +491,8 @@ void ownership() {
 int main(int argc, char **argv) {
   if (argc != 2)
     return 2;
+  // D1: tests never query the installed tray; the product default stays the real check.
+  fusion::tsf::CandidateView::set_default_tray_bridge(fusion::tsf::CandidateView::no_tray_bridge());
   try {
     const std::string mode = argv[1];
     if (mode == "ownership")
@@ -508,6 +511,10 @@ int main(int argc, char **argv) {
       fusion::test::run_grouping();
     else
       return 2;
+    if (fusion::tsf::CandidateView::production_tray_lookup_count() != 0) {
+      std::fprintf(stderr, "candidate_refresh: test reached the production tray lookup\n");
+      return 1;
+    }
     if (fusion::test::failures != 0) {
       std::fprintf(stderr, "candidate_refresh: %d check(s) failed\n", fusion::test::failures);
       return 1;

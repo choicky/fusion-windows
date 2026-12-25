@@ -24,7 +24,7 @@ inline fusion::CandidatePage make_page(fusion::CandidateLayout layout, int entri
   page.cursor_index = 0;
   for (int index = 0; index < entries; ++index) {
     fusion::CandidateEntry entry;
-    entry.label = std::to_string(index + 1) + ".";
+    entry.label = std::to_string(index + 1) + ". ";
     entry.text = "候选" + std::to_string(index + 1);
     entry.comment = "c" + std::to_string(index);
     page.entries.push_back(std::move(entry));

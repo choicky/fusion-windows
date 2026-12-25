@@ -3,6 +3,9 @@
 #include "tsf/observation.hpp"
 #include "tsf/orchestration.hpp"
 #include "tsf/semantic.hpp"
+#ifdef FUSION_TSF_COM_FIXTURE
+#include "tsf/candidate_view.hpp"
+#endif
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -404,6 +407,10 @@ void termination() {
 int main(int argc, char **argv) {
   if (argc != 2)
     return 2;
+#ifdef FUSION_TSF_COM_FIXTURE
+  // D1: tests never query the installed tray; the product default stays the real check.
+  fusion::tsf::CandidateView::set_default_tray_bridge(fusion::tsf::CandidateView::no_tray_bridge());
+#endif
   try {
     const std::string name = argv[1];
     if (name == "routing")
@@ -423,6 +430,12 @@ int main(int argc, char **argv) {
 #endif
     else
       return 2;
+#ifdef FUSION_TSF_COM_FIXTURE
+    if (fusion::tsf::CandidateView::production_tray_lookup_count() != 0) {
+      std::cerr << "tsf_orchestration: test reached the production tray lookup\n";
+      return 1;
+    }
+#endif
     std::cout << "PASS orchestration " << name << '\n';
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

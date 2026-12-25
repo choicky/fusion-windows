@@ -323,7 +323,7 @@ int main() {
                                                                        text("comment")));
       }
       paged->setPageSize(5);
-      paged->setLabels({"1.", "2.", "3.", "4.", "5."});
+      paged->setLabels({"1. ", "2. ", "3. ", "4. ", "5. "});
       paged->next();
       paged->next();
       return paged;

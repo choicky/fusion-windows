@@ -92,6 +92,7 @@ function Test-FusionPackageBuildPaths {
   $hits = @()
   foreach ($file in $files) {
     if ($file.Name -ieq 'r53_overhead.exe') { throw 'Test-only r53_overhead.exe in package' }
+    if ($file.Name -ieq 'r75_candidate_bench.exe') { throw 'Test-only r75_candidate_bench.exe in package' }
     if ($file.Name -ieq 'FusionFaultHost.exe') { throw 'Test-only FusionFaultHost.exe in package' }
     $relative = $file.FullName.Substring($root.Length).TrimStart('\').Replace([char]92, [char]47)
     $bytes = [System.IO.File]::ReadAllBytes($file.FullName)

@@ -368,7 +368,7 @@ void run_number_keys(const char *method) {
     const std::size_t index = row * page_size + static_cast<std::size_t>(digit - 1);
     require(index < d.page.entries.size(), "the highlighted row has no such cell");
 
-    // Labels: the highlighted row carries "1." .. "N.", and no other row carries any.
+    // Labels: the highlighted row carries the engine's "1. " .. "N. ", no other row any.
     for (std::size_t cell = 0; cell < d.page.entries.size(); ++cell) {
       const bool on_row = cell / page_size == row;
       const bool labelled = !d.page.entries[cell].label.empty();
