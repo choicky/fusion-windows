@@ -648,6 +648,18 @@ if(BUILD_TESTING)
     target_link_libraries(r76_input_indicator PRIVATE ole32 oleaut32 user32 gdi32 advapi32)
     add_dependencies(r76_input_indicator FusionTsf)
     add_test(NAME r76_input_indicator COMMAND r76_input_indicator)
+    # R76 part 1 additive registration: all TSF managers and registry operations
+    # injected as fakes (never real TSF or registry); brand lookup is read-only.
+    add_executable(r76_registration tests/r76_registration.cpp
+      src/tsf/register.cpp src/tsf/diag.cpp src/tsf/guids.cpp)
+    target_include_directories(r76_registration PRIVATE include src)
+    target_compile_features(r76_registration PRIVATE cxx_std_20)
+    target_compile_definitions(r76_registration PRIVATE UNICODE _UNICODE
+      FUSION_TSF_DLL_PATH="$<TARGET_FILE:FusionTsf>")
+    target_compile_options(r76_registration PRIVATE /W4 /WX /utf-8)
+    target_link_libraries(r76_registration PRIVATE ole32 oleaut32 user32 gdi32 advapi32 uuid)
+    add_dependencies(r76_registration FusionTsf)
+    add_test(NAME r76_registration COMMAND r76_registration)
   endif()
   # Stage 6 WP3 input-method selection is a platform-free decision (no Fcitx
   # instance), so it is tested without the engine.

@@ -14,10 +14,11 @@ namespace fusion::tsf {
 
 namespace {
 
-wchar_t g_module_path[MAX_PATH] = {};
+const RegistrationDeps *g_test_deps = nullptr; // null in product code
 
 // Distinct LANGIDs of the currently installed keyboard layouts: the profile is
-// registered for the languages the user can already type in.
+// registered for the languages the user can already type in. Part 1 keeps this
+// language scope unchanged (part 2 changes it separately).
 std::vector<LANGID> installed_langids() {
   std::vector<LANGID> langids;
   int count = GetKeyboardLayoutList(0, nullptr);
@@ -43,30 +44,40 @@ std::vector<LANGID> installed_langids() {
   return langids;
 }
 
+std::wstring default_module_path(HMODULE module) {
+  wchar_t path[MAX_PATH] = {};
+  if (module != nullptr) {
+    const DWORD n = GetModuleFileNameW(module, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+      return L"";
+  }
+  return std::wstring(path);
+}
+
 LSTATUS set_registry_value(HKEY key, const wchar_t *name, const wchar_t *value) {
   return RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE *>(value),
                         static_cast<DWORD>((std::wcslen(value) + 1) * sizeof(wchar_t)));
 }
 
-HRESULT write_com_registration() {
+HRESULT write_com_registration(const std::wstring &module_path, const wchar_t *label) {
   wchar_t clsid_text[64];
   StringFromGUID2(CLSID_FusionTsfTextService, clsid_text, 64);
   wchar_t key_path[256];
   swprintf(key_path, std::size(key_path), L"SOFTWARE\\Classes\\CLSID\\%ls", clsid_text);
   HKEY clsid_key = nullptr;
   LSTATUS status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, key_path, 0, nullptr, 0, KEY_SET_VALUE,
-                                   nullptr, &clsid_key, nullptr);
+                                  nullptr, &clsid_key, nullptr);
   if (status != ERROR_SUCCESS) {
     return HRESULT_FROM_WIN32(status);
   }
-  status = set_registry_value(clsid_key, nullptr, L"Fusion Stage 3B TSF Text Service (Real Fcitx5 PoC)");
+  status = set_registry_value(clsid_key, nullptr, label);
   HKEY server_key = nullptr;
   if (status == ERROR_SUCCESS) {
     status = RegCreateKeyExW(clsid_key, L"InprocServer32", 0, nullptr, 0, KEY_SET_VALUE, nullptr,
                              &server_key, nullptr);
   }
   if (status == ERROR_SUCCESS) {
-    status = set_registry_value(server_key, nullptr, g_module_path);
+    status = set_registry_value(server_key, nullptr, module_path.c_str());
   }
   if (status == ERROR_SUCCESS) {
     status = set_registry_value(server_key, L"ThreadingModel", L"Apartment");
@@ -88,31 +99,55 @@ HRESULT delete_com_registration() {
                                                                    : HRESULT_FROM_WIN32(status);
 }
 
-const wchar_t *kProfileDescription = L"Fusion Stage 3B (Real Fcitx5 Backend PoC)";
+HRESULT create_profiles_default(ITfInputProcessorProfiles **out) {
+  *out = nullptr;
+  return CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                          IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(out));
+}
+
+HRESULT create_categories_default(ITfCategoryMgr **out) {
+  *out = nullptr;
+  return CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_ITfCategoryMgr,
+                          reinterpret_cast<void **>(out));
+}
+
+RegistrationDeps production_deps() {
+  RegistrationDeps deps;
+  deps.module_path = default_module_path;
+  deps.write_com = write_com_registration;
+  deps.delete_com = delete_com_registration;
+  deps.langids = installed_langids;
+  deps.create_profiles = create_profiles_default;
+  deps.create_categories = create_categories_default;
+  return deps;
+}
+
+RegistrationDeps effective_deps() {
+  if (g_test_deps != nullptr)
+    return *g_test_deps; // copy: test callbacks stay valid even if seam reset
+  return production_deps();
+}
+
+const wchar_t *kProfileDescription = kFusionProductLabel;
 
 } // namespace
 
-void remember_module_path(HMODULE module) {
-  if (module != nullptr) {
-    GetModuleFileNameW(module, g_module_path, MAX_PATH);
-  }
-}
+void set_registration_deps_for_tests(const RegistrationDeps *deps) { g_test_deps = deps; }
 
 HRESULT RegisterServer(HMODULE module) {
-  remember_module_path(module);
-  if (g_module_path[0] == L'\0') {
+  const RegistrationDeps deps = effective_deps();
+  const std::wstring module_path = deps.module_path ? deps.module_path(module) : L"";
+  if (module_path.empty()) {
     return E_FAIL;
   }
-  HRESULT result = write_com_registration();
+  HRESULT result = deps.write_com(module_path, kProfileDescription);
   if (FAILED(result)) {
     return result;
   }
   ITfInputProcessorProfiles *profiles_raw = nullptr;
-  result =
-      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles_raw));
-  if (FAILED(result)) {
-    return result;
+  result = deps.create_profiles(&profiles_raw);
+  if (FAILED(result) || profiles_raw == nullptr) {
+    return FAILED(result) ? result : E_FAIL;
   }
   result = profiles_raw->Register(CLSID_FusionTsfTextService);
   if (FAILED(result)) {
@@ -122,22 +157,24 @@ HRESULT RegisterServer(HMODULE module) {
   ITfInputProcessorProfileMgr *profile_mgr_raw = nullptr;
   result = profiles_raw->QueryInterface(IID_ITfInputProcessorProfileMgr,
                                         reinterpret_cast<void **>(&profile_mgr_raw));
-  if (FAILED(result)) {
+  if (FAILED(result) || profile_mgr_raw == nullptr) {
     profiles_raw->Release();
-    return result;
+    return FAILED(result) ? result : E_FAIL;
   }
   ITfCategoryMgr *category_raw = nullptr;
-  result = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_ITfCategoryMgr,
-                            reinterpret_cast<void **>(&category_raw));
-  if (FAILED(result)) {
+  result = deps.create_categories(&category_raw);
+  if (FAILED(result) || category_raw == nullptr) {
     profile_mgr_raw->Release();
     profiles_raw->Release();
-    return result;
+    return FAILED(result) ? result : E_FAIL;
   }
-  for (LANGID langid : installed_langids()) {
+  const wchar_t *icon_file = module_path.c_str();
+  const ULONG icon_cch = static_cast<ULONG>(module_path.size());
+  for (LANGID langid : deps.langids()) {
+    // Brand icon group is index 0 (IDI_FUSION_BRAND, first icon resource in FusionTsf.rc).
     result = profile_mgr_raw->RegisterProfile(
         CLSID_FusionTsfTextService, langid, GUID_FusionTsfProfile, kProfileDescription,
-        static_cast<ULONG>(std::wcslen(kProfileDescription)), nullptr, 0, 0, 0, 0, TRUE, 0);
+        static_cast<ULONG>(std::wcslen(kProfileDescription)), icon_file, icon_cch, 0, 0, 0, TRUE, 0);
     if (FAILED(result))
       break;
     result = profiles_raw->EnableLanguageProfile(CLSID_FusionTsfTextService, langid,
@@ -162,6 +199,13 @@ HRESULT RegisterServer(HMODULE module) {
     result = category_raw->RegisterCategory(CLSID_FusionTsfTextService,
                                             GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
                                             CLSID_FusionTsfTextService);
+  // R76: taskbar system-tray / non-immersive language-bar icon support for the
+  // input-mode item. Removed symmetrically in UnregisterServer. Grants no
+  // secure-mode, conversion or general AppContainer capability.
+  if (SUCCEEDED(result))
+    result = category_raw->RegisterCategory(CLSID_FusionTsfTextService,
+                                            GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
+                                            CLSID_FusionTsfTextService);
   category_raw->Release();
   profile_mgr_raw->Release();
   profiles_raw->Release();
@@ -169,27 +213,25 @@ HRESULT RegisterServer(HMODULE module) {
 }
 
 HRESULT UnregisterServer() {
+  const RegistrationDeps deps = effective_deps();
   ITfInputProcessorProfiles *profiles_raw = nullptr;
-  HRESULT result =
-      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles_raw));
-  if (FAILED(result)) {
-    return result;
+  HRESULT result = deps.create_profiles(&profiles_raw);
+  if (FAILED(result) || profiles_raw == nullptr) {
+    return FAILED(result) ? result : E_FAIL;
   }
   ITfInputProcessorProfileMgr *profile_mgr_raw = nullptr;
   result = profiles_raw->QueryInterface(IID_ITfInputProcessorProfileMgr,
                                         reinterpret_cast<void **>(&profile_mgr_raw));
-  if (FAILED(result)) {
+  if (FAILED(result) || profile_mgr_raw == nullptr) {
     profiles_raw->Release();
-    return result;
+    return FAILED(result) ? result : E_FAIL;
   }
   ITfCategoryMgr *category_raw = nullptr;
-  result = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_ITfCategoryMgr,
-                            reinterpret_cast<void **>(&category_raw));
-  if (FAILED(result)) {
+  result = deps.create_categories(&category_raw);
+  if (FAILED(result) || category_raw == nullptr) {
     profile_mgr_raw->Release();
     profiles_raw->Release();
-    return result;
+    return FAILED(result) ? result : E_FAIL;
   }
   HRESULT first_failure = S_OK;
   const auto observe = [&](HRESULT hr) {
@@ -203,7 +245,10 @@ HRESULT UnregisterServer() {
   observe(category_raw->UnregisterCategory(CLSID_FusionTsfTextService,
                                            GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
                                            CLSID_FusionTsfTextService));
-  for (LANGID langid : installed_langids()) {
+  observe(category_raw->UnregisterCategory(CLSID_FusionTsfTextService,
+                                           GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
+                                           CLSID_FusionTsfTextService));
+  for (LANGID langid : deps.langids()) {
     observe(profile_mgr_raw->UnregisterProfile(CLSID_FusionTsfTextService, langid,
                                                GUID_FusionTsfProfile, 0));
   }
@@ -211,7 +256,7 @@ HRESULT UnregisterServer() {
   category_raw->Release();
   profile_mgr_raw->Release();
   profiles_raw->Release();
-  observe(delete_com_registration());
+  observe(deps.delete_com());
   return first_failure;
 }
 
