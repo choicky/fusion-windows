@@ -12,7 +12,9 @@
 // plus GDI object counts before/after warm-up and after the cycles.
 
 #include "fusion/backend.hpp"
+#if defined(R75_BENCH_HAS_SETTINGS)
 #include "fusion/tray_settings_request.hpp"
+#endif
 #include "tsf/candidate_presentation.hpp"
 #include "tsf/candidate_view.hpp"
 #include "tsf/service.hpp"
@@ -97,6 +99,7 @@ void maybe_set_no_tray(View &view) {
     view.set_tray_bridge(View::no_tray_bridge());
 }
 
+#if defined(R75_BENCH_HAS_SETTINGS)
 bool isolated_available(void *context) {
   const HWND hwnd = static_cast<HWND>(context);
   return fusion::tray_settings::is_tray_ready(hwnd) && IsWindow(hwnd) != FALSE;
@@ -105,6 +108,7 @@ bool isolated_available(void *context) {
 LRESULT CALLBACK bench_receiver_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
   return DefWindowProcW(hwnd, message, wparam, lparam);
 }
+#endif
 
 void drain() {
   MSG msg{};
@@ -186,13 +190,21 @@ int main(int argc, char **argv) {
         continue; // the width-varying mode measures without the full-text box
       const bool detail = d != 0;
       auto page = make_bench_page(scroll, layout, detail);
+      if (vary_width) {
+        // Five entries keep every column within the work-area share, so the selected slot
+        // width follows the varied text instead of a budget cap.
+        while (page.entries.size() > 5)
+          page.entries.pop_back();
+      }
       std::vector<double> cold_show, cold_paint, warm_show, warm_paint;
       int last_selected_width = -1;
       for (unsigned i = 0; i < iterations; ++i) {
         if (vary_width) {
-          // 1..8 ideographs: the selected candidate width changes on every iteration,
-          // including the wrap from 8 back to 1, so the selection mask is never reused.
-          const int length = 1 + static_cast<int>(i % 8u);
+          // Every iteration changes the text length (wrapping 8 back to 1). Vertical panels
+          // start above the minimum column width so their selected width follows the text as
+          // well.
+          const int length = 1 + static_cast<int>(i % 8u) +
+                             (layout == fusion::CandidateLayout::Vertical ? 11 : 0);
           std::string text;
           for (int c = 0; c < length; ++c)
             text += "候";
@@ -258,6 +270,7 @@ int main(int argc, char **argv) {
                   d, warm_show.size());
     }
   }
+#if defined(R75_BENCH_HAS_SETTINGS)
   // D6: cost of the availability check per show, measured separately with an isolated
   // receiver window (present = ready, absent = not ready). No output is optimized here:
   // the numbers are reported as measured.
@@ -307,14 +320,15 @@ int main(int argc, char **argv) {
       DestroyWindow(receiver);
     }
   }
+#endif
 
   view.hide();
   view.destroy();
   drain();
-  if constexpr (requires { fusion::tsf::CandidateView::production_tray_lookup_count(); }) {
-    if (fusion::tsf::CandidateView::production_tray_lookup_count() != 0)
-      return 3;
-  }
+#if defined(R75_BENCH_HAS_SETTINGS)
+  if (fusion::tsf::CandidateView::production_tray_lookup_count() != 0)
+    return 3;
+#endif
   DestroyWindow(owner_a);
   DestroyWindow(owner_b);
   const unsigned long gdi_final = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
