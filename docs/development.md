@@ -24,7 +24,7 @@ repository entry point only.
 - `include/fusion/host.hpp` — Stage 2 `fusion::Host` Host-side boundary (backend `Intent` → Core operations).
 - `include/fusion/backend.hpp` — Stage 3B/4A/5 `fusion::Backend` interface and `BackendStimulus`/`BackendBatch`/`BackendOperation` types, plus the Stage 5 `CandidatePage`/`CandidateEntry`/`CandidateLayout` page projection and the non-key candidate action stimulus types.
 - `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is defined there (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows).
-- `include/fusion/tray_settings_request.hpp` — R75/D093 single naming authority for the private, versioned, asynchronous, payload-free candidate-window Settings request and availability notification. Its registered message names carry the installation version directory, user SID and session id; the TIP and `FusionTray` share only this header.
+- `include/fusion/tray_settings_request.hpp` — R75/D093 single naming authority for the private, versioned, asynchronous, payload-free candidate-window Settings request and availability notification. Its registered message names carry the installation version directory, user SID and session id; the TIP and `FusionTray` share only this header, including the tray window's readiness property (`FusionTraySettingsReady-v1`, set only while the tray can handle Settings and removed before a withdrawal broadcast) and the single token-to-SID helper.
 - `src/core.cpp` — FusionCore implementation.
 - `src/tsf/` — Stage 2.5 real TSF/COM development shell (`FusionTsf` DLL): service, edit sessions, key map, semantic adapter, diagnostics, registration; `lifecycle.hpp` (Stage 4C) holds the lifecycle obligation table and the teardown summary shared by the sinks and their tests; `candidate_view.{hpp,cpp}` (Stage 5, refreshed in R75) is the in-process candidate surface split by responsibility into `candidate_view.cpp` (lifetime, reflow, window messages, tray bridge and hit testing), `candidate_view_paint.cpp` (panel drawing) and `candidate_view_detail.cpp` (full-text box, shared wrapping and pointer crossing). Geometry, displayed runs and half-open hit targets live once in the portable `candidate_layout.hpp`; colours, contrast and High Contrast live once in `candidate_palette.{hpp,cpp}`, shared by the panel and the detail box. A pointer hit reports a non-key action, while the gear bypasses candidate dispatch and asks a compatible live tray for its existing Settings action (the DLL links only GDI32/USER32 for the surface, never Fcitx/LibIME); `display_attribute.{hpp,cpp}` + `preedit_presentation.hpp` present the Fcitx preedit format as TSF display attributes and the engine cursor as the composition caret. The TSF DLL builds on WIN32+MSVC regardless of `FUSION_WITH_FCITX5`. When `FUSION_WITH_FCITX5` is ON, it additionally links the IPC backend to talk to FusionHost.exe.
 - `src/ipc/` — Stage 4A IPC transport: `pipe_client.{hpp,cpp}` (overlapped I/O client), `pipe_server.{hpp,cpp}` (per-connection multi-instance server, Host-side only), `pipe_security.{hpp,cpp}` (per-user pipe name, server identity verification, security descriptor), `ipc_backend.{hpp,cpp}` (Backend over IPC).
@@ -487,16 +487,28 @@ new context or incarnation.
 `candidate_view_paint.cpp` and `candidate_view_detail.cpp` translation units) is a non-activating, owned
 `WS_POPUP` that paints the projected page and maps a `WM_LBUTTONUP` hit to a page-local index or a pager
 request. `candidate_layout.hpp` owns the geometry and half-open hit targets for horizontal, vertical and
-automatic-scrolling arrangements, a smaller dotless index measured independently from the user's font,
-control placement in the existing pager band or inline beside the first visible row (never adding a row),
-hidden-row indicators and the shared wrapping rule for the full-text detail box; the R42 vertical capacity
-budget is unchanged. `candidate_palette.{hpp,cpp}` owns light/dark, system accent, High Contrast and
-Windows 10/11 fallback colours for both surfaces, including rounded opaque accent selection with black/white
-text chosen by WCAG contrast (≥ 4.5). Theme, accent, system-colour, High Contrast, DPI, display, work-area
-and tray-availability notifications refresh visible surfaces together without changing process-wide state,
-and a hidden page never reappears from a notification. The gear and its separator appear only while a live
-compatible `FusionTray` of the same installation version, user and session advertises availability; a gear
-click bypasses candidate dispatch and sends a private, versioned, payload-free request through the
+automatic-scrolling arrangements, a smaller dotless index measured independently from the user's font
+(the single native `kIndexScalePercent` is mirrored, with a test, by the Settings preview), control
+placement in the existing pager band or inline beside the first visible row (never adding a row; a
+pager band shrinks only as far as needed to fit the work area while keeping both text rows, one
+candidate row and the original capacity budget), hidden-row indicators and the shared wrapping rule for
+the full-text detail box; the R42 vertical capacity budget is unchanged. Shared private GDI helpers
+(`ScopedBrush`, `ScopedPen`, `fill_rect`, `draw_rounded_surface`) live once in
+`candidate_view_internal.hpp`. `candidate_palette.{hpp,cpp}` owns light/dark, system accent, High
+Contrast and Windows 10/11 fallback colours for both surfaces, including rounded opaque accent
+selection with black/white text chosen by WCAG contrast (≥ 4.5); palette resolution is split into
+reading system values (`read_system_appearance`) and a pure builder (`build_candidate_palette`) so tests
+and the PNG renderer can supply synthetic values. Drop shadow is kept wherever available except High
+Contrast; a window whose DWM rounding was not actually applied paints a square outline. Theme, accent,
+system-colour, High Contrast, DPI, display, work-area and tray-availability notifications refresh
+visible surfaces together without changing process-wide state, and a hidden page never reappears from a
+notification. A colour-only refresh repaints without moving the window; a geometry change resizes and
+re-places it. The gear and its separator appear only while a live compatible `FusionTray` of the same
+installation version, user and session advertises availability and its live window carries the readiness
+property; the TIP checks that property in both the availability check and the request, and the tray
+ignores requests while not ready or while a session end is pending. A gear press records its target so
+releasing elsewhere after the gear disappears cannot become a candidate or pager action. A gear click
+bypasses candidate dispatch and sends a private, versioned, payload-free request through the
 `TrayBridge` seam, with no process launch, Host contact or protocol change. It owns no semantic state
 and no engine; a candidate or pager click reports the index+generation and the service re-validates it
 through the same stale-entry fence the edit sessions use before dispatching. `dumpbin /dependents` confirms
@@ -677,8 +689,11 @@ session, `FusionTray` publishes availability with the private registered message
 `include/fusion/tray_settings_request.hpp` and accepts only payload-free requests on the
 matching version/user/session-scoped message. A valid request calls the existing
 `open_settings()` policy (`settings_window.hpp/.cpp` instance discovery, activation and the
-15 s `LaunchGuard`); no second launch path or process is added. Tray exit and a pending
-session end withdraw availability, so the candidate window drops the gear and separator.
+15 s `LaunchGuard`); no second launch path or process is added. Readiness is the live tray window's
+`FusionTraySettingsReady-v1` property: it is set when the tray can handle Settings and removed before
+any withdrawal broadcast, and the tray ignores requests while not ready or while a session end is
+pending. Tray exit and a pending session end withdraw availability, so the candidate window drops the
+gear and separator.
 With no compatible tray, the TIP shows no gear and never launches a process or contacts the
 Host for Settings.
 
