@@ -49,6 +49,9 @@
 #include <cstdio>
 #include <string>
 
+// Set by the R75 gear/target checks; every other check must never reach this callback.
+static void (*settings_request_hook)(void *, std::uint64_t) = nullptr;
+
 namespace fusion::tsf {
 
 // The popup's click path is the one part of CandidateView this check cannot exercise: it
@@ -67,6 +70,15 @@ void TextService::on_candidate_hit(void *entry, std::uint64_t generation, Candid
 }
 
 void TextService::note_candidate_capacity(void *, std::uint64_t, int) {}
+
+void TextService::on_candidate_settings_request(void *entry, std::uint64_t generation) {
+  if (settings_request_hook != nullptr) {
+    settings_request_hook(entry, generation);
+    return;
+  }
+  std::fprintf(stderr, "candidate_window_layout: an unexpected Settings click was routed\n");
+  std::abort();
+}
 
 } // namespace fusion::tsf
 

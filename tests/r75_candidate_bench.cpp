@@ -30,6 +30,9 @@ void TextService::place_candidate_from_anchor(void *, std::uint64_t) {}
 #ifdef R75_BENCH_HAS_CAPACITY
 void TextService::note_candidate_capacity(void *, std::uint64_t, int) {}
 #endif
+#ifdef R75_BENCH_HAS_SETTINGS
+void TextService::on_candidate_settings_request(void *, std::uint64_t) {}
+#endif
 } // namespace fusion::tsf
 
 namespace {

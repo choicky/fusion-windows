@@ -2475,6 +2475,25 @@ void TextService::on_candidate_hit(void *entry, std::uint64_t generation, Candid
   handling_key_ = false;
 }
 
+void TextService::on_candidate_settings_request(void *entry, std::uint64_t generation) {
+  ContextEntry *target = find_entry_alive(entry, generation);
+  if (target == nullptr) {
+    diag::diagf("FENCE", "kind=settings stale-entry gen=%" PRIu64, generation);
+    return;
+  }
+  if (target->candidates == nullptr)
+    return;
+  bool sent = false;
+  if (target->candidates->visible()) {
+    const auto &bridge = target->candidates->tray_bridge();
+    sent = bridge.request != nullptr ? bridge.request(bridge.context)
+                                     : CandidateView::production_request_settings();
+  }
+  diag::diagf("CANDIDATE_SETTINGS", "sent=%d", sent ? 1 : 0);
+  if (!sent)
+    target->candidates->refresh_visible(false); // withdraw a stale gear and its separator
+}
+
 void TextService::request_pending_work(ContextEntry &entry) {
   if (entry.cleanup.pending()) {
     schedule_cleanup(entry);

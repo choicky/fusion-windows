@@ -21,6 +21,7 @@
 
 #include "fusion/backend.hpp"
 #include "tsf/candidate_layout.hpp"
+#include "tsf/candidate_palette.hpp"
 
 #include <windows.h>
 
@@ -52,6 +53,21 @@ public:
   // window DPI below; a check supplies a deterministic display so a DPI notification can be
   // sent to its own window without changing the machine's display settings.
   using DisplayReader = bool (*)(POINT anchor, HWND window, RECT &work_area, int &dpi);
+  // Narrow seam for the tray availability check and the payload-free Settings request.
+  // The production default is the version/user/session-scoped tray window; a check supplies
+  // its own isolated receiver and counts requests without starting a tray or a Host.
+  struct TrayBridge {
+    bool (*available)(void *context) = nullptr;
+    bool (*request)(void *context) = nullptr;
+    void *context = nullptr;
+  };
+  static bool production_tray_available();
+  static bool production_request_settings();
+  void set_tray_bridge(TrayBridge bridge) { tray_bridge_ = bridge; }
+  const TrayBridge &tray_bridge() const { return tray_bridge_; }
+  bool tray_available() const { return tray_available_; }
+  // Re-check appearance and tray availability on a visible page after a stale click.
+  void refresh_visible(bool allow_move);
 
   CandidateView() = default;
   // The close timer passes a writable POINT to reader for screen coordinates.
@@ -105,8 +121,10 @@ public:
   // geometry that was laid out from it. Read by the geometry checks for the same reason
   // window() is: a test that re-measured with its own font would be checking itself.
   int line_height() const { return line_height_; }
+  int index_line_height() const { return index_line_height_; }
   int dpi() const { return dpi_; }
   const CandidatePanelLayout &layout() const { return layout_; }
+  const CandidatePalette &palette() const { return palette_; }
 
   // The full-text popup's window handle, null while no clipped slot is being shown.
   // Exposed for the same reason `window()` is; the product path never touches it.
@@ -142,13 +160,17 @@ private:
   LRESULT on_message(UINT message, WPARAM wparam, LPARAM lparam);
   LRESULT on_tip_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
   void relayout_and_paint();
-  // Measure the page with the current font and DPI and lay the panel out against the work
+  void apply_window_effects();
+  // Measure the page with the current fonts and DPI and lay the panel out against the work
   // area. Separate from show() because a DPI correction has to redo exactly this.
   void reflow();
   void draw(HDC dc);
   // The handle for `requested` at `dpi`, recreated when the request differs from what the
   // current handle was made for. Falls back to the default GUI font if creation fails.
   HFONT font_for(const CandidateFont &requested, int dpi);
+  HFONT index_font_for(const CandidateFont &requested, int dpi);
+  LayoutMeasure layout_measure(HDC dc) const;
+  bool check_tray_availability();
   // The monitor the popup is placed on: its work area and DPI. Returns true when a
   // DisplayReader supplied the effective display for this placement.
   bool resolve_target(POINT anchor);
@@ -178,19 +200,28 @@ private:
 
   // Map a client point to a page-local entry index (select), or a pager request.
   // Returns the action through the out parameters; false means no actionable hit.
-  bool hit_test(POINT client, int &action, std::int32_t &index) const;
+  bool hit_test(POINT client, PanelHit &hit) const;
 
   CursorReader read_cursor_ = GetCursorPos;
   DisplayReader display_reader_ = nullptr;
+  TrayBridge tray_bridge_{};
+  bool tray_available_ = false;
+  CandidatePalette palette_{};
   HWND hwnd_ = nullptr;
   HFONT font_ = nullptr;
   bool font_owned_ = false; // a stock font must not be deleted
+  HFONT index_font_ = nullptr;
+  bool index_font_owned_ = false;
   // What the current handle was created for. A page whose font or DPI differs recreates
   // it instead of reusing a handle that no longer matches the setting.
   std::string font_family_;
   int font_size_pt_ = 0;
   int font_dpi_ = 0;
+  std::string index_font_family_;
+  int index_font_size_pt_ = 0;
+  int index_font_dpi_ = 0;
   int line_height_ = 20;
+  int index_line_height_ = 16;
   int dpi_ = 96;
   RECT work_area_{};
   POINT anchor_{};
@@ -213,6 +244,8 @@ private:
   HWND tip_hwnd_ = nullptr;
   std::int32_t tip_index_ = -1;
   std::wstring tip_text_;
+  // Wrapped detail fragments shared by measurement and painting (same runs, same width).
+  std::vector<std::vector<DetailFragment>> tip_lines_;
   // The full-text popup is bounded by the work area; a text longer than that is scrolled
   // rather than ellipsized, so its end is reachable instead of merely declared present.
   int tip_scroll_ = 0;

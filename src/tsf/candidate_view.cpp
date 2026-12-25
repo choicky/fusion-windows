@@ -1,5 +1,6 @@
 #include "tsf/candidate_view.hpp"
 
+#include "fusion/tray_settings_request.hpp"
 #include "tsf/candidate_view_internal.hpp"
 #include "tsf/diag.hpp"
 #include "tsf/semantic.hpp"
@@ -14,6 +15,114 @@
 
 namespace fusion::tsf {
 namespace detail = candidate_view_detail;
+
+namespace {
+
+// Verify that a candidate window belongs to the exact installed FusionTray for this
+// version, user and session. Neither the class name nor the singleton mutex alone proves
+// compatibility; an old or foreign tray must never receive the Settings request.
+bool verify_tray_window(HWND window, const std::wstring &expected_executable) {
+  if (window == nullptr || !IsWindow(window))
+    return false;
+  DWORD session = 0;
+  if (ProcessIdToSessionId(GetCurrentProcessId(), &session) == 0)
+    return false;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(window, &pid);
+  if (pid == 0)
+    return false;
+  DWORD tray_session = 0;
+  if (ProcessIdToSessionId(pid, &tray_session) == 0 || tray_session != session)
+    return false;
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (process == nullptr)
+    return false;
+  wchar_t path[MAX_PATH * 4] = {};
+  DWORD size = static_cast<DWORD>(std::size(path));
+  std::wstring image;
+  if (QueryFullProcessImageNameW(process, 0, path, &size) != 0)
+    image.assign(path, size);
+  HANDLE token = nullptr;
+  std::wstring sid;
+  if (OpenProcessToken(process, TOKEN_QUERY, &token)) {
+    DWORD needed = 0;
+    if (GetTokenInformation(token, TokenUser, nullptr, 0, &needed) ||
+        GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+      std::vector<unsigned char> buffer(needed);
+      if (GetTokenInformation(token, TokenUser, buffer.data(), needed, &needed)) {
+        const auto *user = reinterpret_cast<const TOKEN_USER *>(buffer.data());
+        wchar_t *text = nullptr;
+        if (ConvertSidToStringSidW(user->User.Sid, &text) != 0) {
+          sid = text;
+          LocalFree(text);
+        }
+      }
+    }
+    CloseHandle(token);
+  }
+  CloseHandle(process);
+  if (image.empty() || sid.empty())
+    return false;
+  if (CompareStringOrdinal(image.c_str(), static_cast<int>(image.size()),
+                           expected_executable.c_str(),
+                           static_cast<int>(expected_executable.size()), TRUE) != CSTR_EQUAL)
+    return false;
+  // The current process's SID (a packaged client gets its own AppContainer SID and cannot
+  // open the tray process, so it sees no gear without any new grant).
+  HANDLE self = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &self))
+    return false;
+  std::wstring self_sid;
+  DWORD needed = 0;
+  if (GetTokenInformation(self, TokenUser, nullptr, 0, &needed) ||
+      GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+    std::vector<unsigned char> buffer(needed);
+    if (GetTokenInformation(self, TokenUser, buffer.data(), needed, &needed)) {
+      const auto *user = reinterpret_cast<const TOKEN_USER *>(buffer.data());
+      wchar_t *text = nullptr;
+      if (ConvertSidToStringSidW(user->User.Sid, &text) != 0) {
+        self_sid = text;
+        LocalFree(text);
+      }
+    }
+  }
+  CloseHandle(self);
+  return !self_sid.empty() && sid == self_sid;
+}
+
+} // namespace
+
+// The version directory of this TIP DLL (not the host application's executable).
+std::wstring tip_version_dir() {
+  HMODULE module = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          reinterpret_cast<LPCWSTR>(&CandidateView::production_tray_available),
+                          &module))
+    return {};
+  return tray_settings::version_dir_of(module);
+}
+
+bool CandidateView::production_tray_available() {
+  const std::wstring version_dir = tip_version_dir();
+  if (version_dir.empty())
+    return false;
+  return verify_tray_window(FindWindowW(tray_settings::kTrayWindowClass, nullptr),
+                            version_dir + L"\\bin\\FusionTray.exe");
+}
+
+bool CandidateView::production_request_settings() {
+  const std::wstring version_dir = tip_version_dir();
+  if (version_dir.empty())
+    return false;
+  const HWND tray = FindWindowW(tray_settings::kTrayWindowClass, nullptr);
+  if (!verify_tray_window(tray, version_dir + L"\\bin\\FusionTray.exe"))
+    return false;
+  const UINT message = tray_settings::request_message(version_dir, tray_settings::scope_suffix());
+  if (message == 0)
+    return false;
+  return PostMessageW(tray, message, 0, 0) != FALSE;
+}
 
 bool CandidateView::register_window_class() {
   WNDCLASSEXW wc{};
@@ -34,6 +143,14 @@ CandidateView::~CandidateView() {
   }
   font_ = nullptr;
   font_owned_ = false;
+  if (index_font_ != nullptr && index_font_owned_) {
+    DeleteObject(index_font_);
+  }
+  index_font_ = nullptr;
+  index_font_owned_ = false;
+  index_font_family_.clear();
+  index_font_size_pt_ = 0;
+  index_font_dpi_ = 0;
 }
 
 bool CandidateView::ensure_created(TextService *service, void *entry, std::uint64_t generation,
@@ -68,6 +185,8 @@ bool CandidateView::ensure_created(TextService *service, void *entry, std::uint6
   hwnd_ = hwnd;
   owner_ = owner;
   owner_from_view_ = owner != nullptr && owner_from_view;
+  palette_ = resolve_candidate_palette();
+  apply_window_effects();
   return true;
 }
 
@@ -107,6 +226,97 @@ HFONT CandidateView::font_for(const CandidateFont &requested, int dpi) {
   return font_;
 }
 
+HFONT CandidateView::index_font_for(const CandidateFont &requested, int dpi) {
+  const std::string family = requested.family.empty() ? detail::kDefaultFamily : requested.family;
+  const int size_pt = (std::min)(detail::kMaxSizePt,
+                                 (std::max)(detail::kMinSizePt,
+                                            requested.size_pt > 0 ? requested.size_pt
+                                                                  : detail::kDefaultSizePt));
+  if (index_font_ != nullptr && family == index_font_family_ &&
+      size_pt == index_font_size_pt_ && dpi == index_font_dpi_) {
+    return index_font_;
+  }
+  if (index_font_ != nullptr && index_font_owned_) {
+    DeleteObject(index_font_);
+  }
+  index_font_ = nullptr;
+  index_font_owned_ = false;
+  // The index is derived from the user's own font at 80%; the user's candidate font is
+  // never shrunk to fit.
+  const int index_height = -(MulDiv(size_pt * 80, dpi, 7200));
+  const std::wstring wide_family = detail::to_wide(family);
+  index_font_ = CreateFontW(index_height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                            CLEARTYPE_QUALITY, FF_DONTCARE, wide_family.c_str());
+  if (index_font_ != nullptr) {
+    index_font_owned_ = true;
+  } else {
+    index_font_ = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+    index_font_owned_ = false;
+  }
+  index_font_family_ = family;
+  index_font_size_pt_ = size_pt;
+  index_font_dpi_ = dpi;
+  return index_font_;
+}
+
+LayoutMeasure CandidateView::layout_measure(HDC dc) const {
+  // Measurement selects the exact handle each run is drawn with, then restores the
+  // caller's font. Selecting fonts at the call site made the running result depend on
+  // whichever font happened to be current there.
+  const auto measure_with = [dc](HFONT font, const std::string &utf8, int fallback_per_char) {
+    const std::wstring text = detail::to_wide(utf8);
+    if (dc == nullptr)
+      return fallback_per_char * static_cast<int>(text.size());
+    const HGDIOBJ previous = SelectObject(dc, font != nullptr ? font : GetStockObject(DEFAULT_GUI_FONT));
+    SIZE extent{};
+    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &extent);
+    if (previous != nullptr)
+      SelectObject(dc, previous);
+    return static_cast<int>(extent.cx);
+  };
+  LayoutMeasure measure;
+  measure.text = [&](const std::string &utf8) { return measure_with(font_, utf8, 12); };
+  measure.index = [&](const std::string &utf8) { return measure_with(index_font_, utf8, 10); };
+  measure.gap = measure.index(" ");
+  return measure;
+}
+
+bool CandidateView::check_tray_availability() {
+  const auto &bridge = tray_bridge_;
+  tray_available_ = bridge.available != nullptr
+                        ? bridge.available(bridge.context)
+                        : production_tray_available();
+  return tray_available_;
+}
+
+void CandidateView::apply_window_effects() {
+  if (hwnd_ == nullptr)
+    return;
+  // Rounded corners on Windows 11 only; High Contrast suppresses decorative shadow and
+  // transparency. GCL_STYLE changes only this popup's own window class, never the host's
+  // process-wide appearance state.
+  const HWND tip = tip_hwnd_;
+  for (HWND target : {hwnd_, tip}) {
+    if (target == nullptr)
+      continue;
+    using DwmSetWindowAttributeFn = HRESULT(WINAPI *)(HWND, DWORD, LPCVOID, DWORD);
+    static const auto set_attribute = [] {
+      const HMODULE dwm = GetModuleHandleW(L"dwmapi.dll");
+      return dwm != nullptr ? reinterpret_cast<DwmSetWindowAttributeFn>(
+                                  GetProcAddress(dwm, "DwmSetWindowAttribute"))
+                            : nullptr;
+    }();
+    if (set_attribute != nullptr) {
+      const DWORD preference = palette_.rounded ? 2 /* DWMWCP_ROUND */ : 1 /* DWMWCP_DONOTROUND */;
+      set_attribute(target, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &preference,
+                    sizeof(preference));
+    }
+  }
+  SetClassLongPtrW(hwnd_, GCL_STYLE,
+                   palette_.shadow ? CS_DROPSHADOW : 0);
+}
+
 bool CandidateView::resolve_target(POINT anchor) {
   if (display_reader_ != nullptr) {
     RECT work{};
@@ -143,6 +353,9 @@ void CandidateView::show(const CandidatePage &page, POINT anchor) {
   // Geometry follows the display the caret is on, every time: a page that reopens on
   // another monitor must be measured again, not detail::scaled from the previous one.
   const bool display_seamed = resolve_target(anchor);
+  palette_ = resolve_candidate_palette();
+  check_tray_availability();
+  apply_window_effects();
   reflow();
   tracking_leave_ = false;
   place_and_paint();
@@ -186,26 +399,53 @@ void CandidateView::reflow() {
     if (GetTextMetricsW(dc, &metrics) && metrics.tmHeight > 0)
       line_height_ = metrics.tmHeight;
   }
-  // Measurement and drawing share this one font and these one metrics, so a slot is
+  index_font_for(page_.font, dpi_);
+  if (dc != nullptr && index_font_ != nullptr)
+    SelectObject(dc, index_font_);
+  TEXTMETRICW index_metrics{};
+  if (dc != nullptr && GetTextMetricsW(dc, &index_metrics) && index_metrics.tmHeight > 0)
+    index_line_height_ = index_metrics.tmHeight;
+  if (dc != nullptr && previous_font != nullptr)
+    SelectObject(dc, previous_font);
+  // Measurement and drawing share these one fonts and these one metrics, so a slot is
   // sized for the text that will be drawn into it.
-  const auto measure = [&](const std::string &utf8) {
-    const std::wstring text = detail::to_wide(utf8);
-    if (dc == nullptr)
-      return 12 * static_cast<int>(text.size());
-    SIZE extent{};
-    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &extent);
-    return static_cast<int>(extent.cx);
-  };
+  const auto measure = layout_measure(dc);
   // Both budgets come from the same work area, and the layout divides them before it
   // places anything: the panel is inside them by construction rather than by clamping.
   LayoutLimits limits;
   limits.max_width = static_cast<int>(work_area_.right - work_area_.left);
   limits.max_height = static_cast<int>(work_area_.bottom - work_area_.top);
-  layout_ = layout_candidate_panel(page_, measure, layout_metrics_for(line_height_, dpi_), limits);
-  if (previous_font != nullptr)
-    SelectObject(dc, previous_font);
+  LayoutMetrics metrics = layout_metrics_for(line_height_, dpi_);
+  metrics.allow_settings = tray_available_;
+  layout_ = layout_candidate_panel(page_, measure, metrics, limits);
   if (dc != nullptr)
     ReleaseDC(hwnd_, dc);
+}
+
+void CandidateView::refresh_visible(bool allow_move) {
+  // Theme, accent, High Contrast, display, work area and tray availability all arrive here.
+  // A hidden or deferred page never reappears because of a notification.
+  if (!visible() || page_.panel_empty())
+    return;
+  const int old_width = layout_.width;
+  const int old_height = layout_.height;
+  const int old_capacity = layout_.row_capacity;
+  const bool was_deferred = tray_available_;
+  palette_ = resolve_candidate_palette();
+  check_tray_availability();
+  apply_window_effects();
+  resolve_target(anchor_);
+  reflow();
+  // A visible reflow caused by DPI, display, work area or tray availability is still a
+  // completed measurement: the next existing key or candidate action uses this capacity.
+  if (service_ != nullptr && layout_.row_capacity != old_capacity)
+    service_->note_candidate_capacity(entry_, generation_, layout_.row_capacity);
+  if (allow_move && (layout_.width != old_width || layout_.height != old_height))
+    place_and_paint();
+  else
+    relayout_and_paint();
+  if (tip_index_ >= 0 || was_deferred != tray_available_ || tip_hwnd_ != nullptr)
+    update_tip(tip_index_);
 }
 
 void CandidateView::hide() {
@@ -352,16 +592,20 @@ LRESULT CandidateView::on_message(UINT message, WPARAM wparam, LPARAM lparam) {
       show(page_, anchor_);
     return 0;
   }
+  case WM_DISPLAYCHANGE:
+  case WM_THEMECHANGED:
+  case WM_SYSCOLORCHANGE:
+  case WM_SETTINGCHANGE:
+    refresh_visible(true);
+    return 0;
   case WM_MOUSEMOVE: {
     POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-    int action = 0;
-    std::int32_t index = -1;
-    const bool over_slot = hit_test(point, action, index) &&
-                           static_cast<CandidateAction>(action) == CandidateAction::Select;
+    PanelHit hit{};
+    const bool over_slot = hit_test(point, hit) && hit.kind == PanelHit::Kind::Select;
     // The pointer is on the candidates again: any pending close is moot, and the slot under
     // it decides what is shown.
     cancel_tip_close();
-    update_tip(over_slot ? index : -1);
+    update_tip(over_slot ? hit.index : -1);
     if (!tracking_leave_) {
       TRACKMOUSEEVENT track{};
       track.cbSize = sizeof(track);
@@ -399,12 +643,22 @@ LRESULT CandidateView::on_message(UINT message, WPARAM wparam, LPARAM lparam) {
     return 0;
   case WM_LBUTTONUP: {
     POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-    int action = 0;
-    std::int32_t index = -1;
-    if (service_ != nullptr && hit_test(point, action, index)) {
-      if (index >= 0)
-        diag::event("CANDIDATE_HIT", std::to_string(index).c_str());
-      service_->on_candidate_hit(entry_, generation_, static_cast<CandidateAction>(action), index);
+    PanelHit hit{};
+    if (service_ != nullptr && hit_test(point, hit)) {
+      if (hit.kind == PanelHit::Kind::Settings) {
+        // The gear bypasses candidate dispatch entirely: it only asks a compatible live
+        // tray for its existing Settings action, and never retargets to a candidate.
+        service_->on_candidate_settings_request(entry_, generation_);
+      } else {
+        if (hit.index >= 0)
+          diag::event("CANDIDATE_HIT", std::to_string(hit.index).c_str());
+        const CandidateAction action = hit.kind == PanelHit::Kind::PagePrev
+                                           ? CandidateAction::PagePrev
+                                           : hit.kind == PanelHit::Kind::PageNext
+                                                 ? CandidateAction::PageNext
+                                                 : CandidateAction::Select;
+        service_->on_candidate_hit(entry_, generation_, action, hit.index);
+      }
     }
     return 0;
   }
@@ -443,27 +697,25 @@ LRESULT CandidateView::on_message(UINT message, WPARAM wparam, LPARAM lparam) {
       SetWindowLongPtrW(dying, GWLP_USERDATA, 0);
       return DefWindowProcW(dying, message, wparam, lparam);
     }
-  default:
+  default: {
+    // The tray publishes availability changes with a private registered message carrying
+    // this installation version, user and session. Only visible pages refresh.
+    static const UINT availability =
+        tray_settings::availability_message(tip_version_dir(), tray_settings::scope_suffix());
+    if (availability != 0 && message == availability) {
+      refresh_visible(true);
+      return 0;
+    }
     return DefWindowProcW(hwnd_, message, wparam, lparam);
+  }
   }
 }
 
-bool CandidateView::hit_test(POINT client, int &action, std::int32_t &index) const {
-  const auto hit = hit_test_candidate_panel(layout_, client.x, client.y);
-  if (!hit)
+bool CandidateView::hit_test(POINT client, PanelHit &hit) const {
+  const auto found = hit_test_candidate_panel(layout_, client.x, client.y);
+  if (!found)
     return false;
-  switch (hit->kind) {
-  case PanelHit::Kind::PagePrev:
-    action = static_cast<int>(CandidateAction::PagePrev);
-    break;
-  case PanelHit::Kind::PageNext:
-    action = static_cast<int>(CandidateAction::PageNext);
-    break;
-  case PanelHit::Kind::Select:
-    action = static_cast<int>(CandidateAction::Select);
-    break;
-  }
-  index = hit->index;
+  hit = *found;
   return true;
 }
 

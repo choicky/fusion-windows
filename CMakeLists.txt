@@ -68,6 +68,7 @@ if(WIN32 AND MSVC)
     src/tsf/candidate_view.cpp
     src/tsf/candidate_view_paint.cpp
     src/tsf/candidate_view_detail.cpp
+    src/tsf/candidate_palette.cpp
     src/tsf/display_attribute.cpp
     src/tsf/service.cpp
     src/tsf/context_registry.cpp
@@ -227,7 +228,8 @@ if(BUILD_TESTING)
     # and SemanticController, with test-owned windows and a scripted isolated backend.
     add_executable(candidate_refresh tests/candidate_refresh.cpp
       src/tsf/key_map.cpp src/tsf/semantic.cpp src/tsf/service.cpp
-      src/tsf/context_registry.cpp src/tsf/candidate_view.cpp
+      src/tsf/context_registry.cpp src/tsf/candidate_view.cpp src/tsf/candidate_view_paint.cpp
+      src/tsf/candidate_view_detail.cpp src/tsf/candidate_palette.cpp
       src/tsf/display_attribute.cpp src/tsf/key_pairing.cpp src/tsf/diag.cpp src/tsf/guids.cpp
       src/ipc/pipe_client.cpp src/ipc/pipe_security.cpp src/ipc/ipc_backend.cpp)
     target_include_directories(candidate_refresh PRIVATE include src tests
@@ -520,11 +522,11 @@ if(BUILD_TESTING)
 
     # R75 test-only candidate paint/show benchmark. Never registered as a CTest and never
     # shipped: it must build on both the 2939ac9 baseline and the final refresh head.
-    add_executable(r75_candidate_bench tests/r75_candidate_bench.cpp src/tsf/candidate_view.cpp src/tsf/candidate_view_paint.cpp src/tsf/candidate_view_detail.cpp src/tsf/diag.cpp)
+    add_executable(r75_candidate_bench tests/r75_candidate_bench.cpp src/tsf/candidate_view.cpp src/tsf/candidate_view_paint.cpp src/tsf/candidate_view_detail.cpp src/tsf/candidate_palette.cpp src/tsf/diag.cpp)
     target_include_directories(r75_candidate_bench PRIVATE include src tests)
     target_link_libraries(r75_candidate_bench PRIVATE MockBackend)
     target_compile_features(r75_candidate_bench PRIVATE cxx_std_20)
-    target_compile_definitions(r75_candidate_bench PRIVATE UNICODE _UNICODE R75_BENCH_HAS_CAPACITY)
+    target_compile_definitions(r75_candidate_bench PRIVATE UNICODE _UNICODE R75_BENCH_HAS_CAPACITY R75_BENCH_HAS_SETTINGS)
     target_compile_options(r75_candidate_bench PRIVATE /W4 /WX /utf-8)
     add_executable(diag_policy tests/diag_policy.cpp src/tsf/diag.cpp src/tsf/key_map.cpp
       src/tsf/key_pairing.cpp src/host/host_diag.cpp)
@@ -572,6 +574,7 @@ if(BUILD_TESTING)
   if(WIN32 AND MSVC)
     target_sources(tsf_orchestration PRIVATE tests/tsf_edit_fixture.cpp
       src/tsf/service.cpp src/tsf/context_registry.cpp src/tsf/candidate_view.cpp
+      src/tsf/candidate_view_paint.cpp src/tsf/candidate_view_detail.cpp src/tsf/candidate_palette.cpp
       src/tsf/display_attribute.cpp src/tsf/key_pairing.cpp src/tsf/diag.cpp src/tsf/guids.cpp)
     target_include_directories(tsf_orchestration PRIVATE "${FUSION_GENERATED_INCLUDE_DIR}")
     target_compile_definitions(tsf_orchestration PRIVATE FUSION_TSF_COM_FIXTURE UNICODE _UNICODE)
@@ -655,7 +658,7 @@ if(BUILD_TESTING)
   # use. It does not cover a composition inside a real application.
   if(WIN32)
     add_executable(candidate_window_layout
-      tests/candidate_window_layout.cpp tests/candidate_window_ownership.cpp src/tsf/candidate_view.cpp src/tsf/candidate_view_paint.cpp src/tsf/candidate_view_detail.cpp src/tsf/diag.cpp)
+      tests/candidate_window_layout.cpp tests/candidate_window_ownership.cpp src/tsf/candidate_view.cpp src/tsf/candidate_view_paint.cpp src/tsf/candidate_view_detail.cpp src/tsf/candidate_palette.cpp src/tsf/diag.cpp)
     # Same include roots and same mock backend the TSF target itself uses: semantic.hpp
     # pulls the mock header in unconditionally, so the popup cannot be compiled alone.
     target_include_directories(candidate_window_layout PRIVATE include src tests)

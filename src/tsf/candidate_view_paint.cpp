@@ -5,31 +5,146 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace fusion::tsf {
 namespace detail = candidate_view_detail;
 
+namespace {
+
+// Every owned GDI object is released by the caller; stock objects are never deleted.
+struct ScopedBrush {
+  HBRUSH handle = nullptr;
+  explicit ScopedBrush(COLORREF color) : handle(CreateSolidBrush(color)) {}
+  ~ScopedBrush() {
+    if (handle != nullptr)
+      DeleteObject(handle);
+  }
+  ScopedBrush(const ScopedBrush &) = delete;
+  ScopedBrush &operator=(const ScopedBrush &) = delete;
+};
+
+struct ScopedPen {
+  HPEN handle = nullptr;
+  explicit ScopedPen(COLORREF color, int width = 1)
+      : handle(CreatePen(PS_SOLID, (std::max)(1, width), color)) {}
+  ~ScopedPen() {
+    if (handle != nullptr)
+      DeleteObject(handle);
+  }
+  ScopedPen(const ScopedPen &) = delete;
+  ScopedPen &operator=(const ScopedPen &) = delete;
+};
+
+void fill_rect(HDC dc, const LayoutRect &rect, COLORREF color) {
+  if (rect.empty())
+    return;
+  ScopedBrush brush(color);
+  RECT cell = detail::to_rect(rect);
+  if (brush.handle != nullptr)
+    FillRect(dc, &cell, brush.handle);
+}
+
+void draw_rounded_surface(HDC dc, const LayoutRect &rect, COLORREF fill, COLORREF border,
+                          int radius, bool rounded) {
+  if (rect.empty())
+    return;
+  RECT cell = detail::to_rect(rect);
+  ScopedBrush brush(fill);
+  ScopedPen pen(border);
+  HGDIOBJ previous_brush = SelectObject(dc, brush.handle);
+  HGDIOBJ previous_pen = SelectObject(dc, pen.handle);
+  if (rounded)
+    RoundRect(dc, cell.left, cell.top, cell.right, cell.bottom, radius * 2, radius * 2);
+  else
+    Rectangle(dc, cell.left, cell.top, cell.right, cell.bottom);
+  SelectObject(dc, previous_brush);
+  SelectObject(dc, previous_pen);
+}
+
+void draw_text(HDC dc, const std::wstring &text, const LayoutRect &rect, COLORREF color,
+               UINT format) {
+  if (rect.empty() || text.empty())
+    return;
+  SetTextColor(dc, color);
+  RECT cell = detail::to_rect(rect);
+  DrawTextW(dc, text.c_str(), -1, &cell, format | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+}
+
+// Drawn chevrons (not text glyphs): an unavailable direction keeps its paint geometry and
+// is dimmed, but never gets an actionable hit rectangle.
+void draw_chevron(HDC dc, const LayoutRect &rect, bool left, COLORREF color, int stroke) {
+  if (rect.empty())
+    return;
+  const int cx = (rect.left + rect.right) / 2;
+  const int cy = (rect.top + rect.bottom) / 2;
+  const int reach = (std::max)(2, (std::min)(rect.right - rect.left, rect.bottom - rect.top) / 4);
+  ScopedPen pen(color, stroke);
+  HGDIOBJ previous = SelectObject(dc, pen.handle);
+  const int tip = left ? cx - reach / 2 : cx + reach / 2;
+  const int heel = left ? cx + reach / 2 : cx - reach / 2;
+  MoveToEx(dc, heel, cy - reach, nullptr);
+  LineTo(dc, tip, cy);
+  LineTo(dc, heel, cy + reach);
+  SelectObject(dc, previous);
+}
+
+// A simple gear silhouette: a ring and eight radial teeth, all inside `rect`.
+void draw_gear(HDC dc, const LayoutRect &rect, COLORREF color, int stroke) {
+  if (rect.empty())
+    return;
+  const int cx = (rect.left + rect.right) / 2;
+  const int cy = (rect.top + rect.bottom) / 2;
+  const int radius = (std::max)(2, (std::min)(rect.right - rect.left, rect.bottom - rect.top) / 4);
+  ScopedPen pen(color, stroke);
+  HGDIOBJ previous = SelectObject(dc, pen.handle);
+  Ellipse(dc, cx - radius, cy - radius, cx + radius, cy + radius);
+  for (int i = 0; i < 8; ++i) {
+    const double angle = i * 3.14159265358979323846 / 4.0;
+    const int x1 = cx + static_cast<int>(radius * 1.15 * std::cos(angle));
+    const int y1 = cy + static_cast<int>(radius * 1.15 * std::sin(angle));
+    const int x2 = cx + static_cast<int>(radius * 1.65 * std::cos(angle));
+    const int y2 = cy + static_cast<int>(radius * 1.65 * std::sin(angle));
+    MoveToEx(dc, x1, y1, nullptr);
+    LineTo(dc, x2, y2);
+  }
+  SelectObject(dc, previous);
+}
+
+} // namespace
+
 void CandidateView::draw(HDC dc) {
   RECT bounds{};
   GetClientRect(hwnd_, &bounds);
-  FillRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+  const CandidatePalette &palette = palette_;
+  const LayoutMetrics metrics = layout_metrics_for(line_height_, dpi_);
+  fill_rect(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background);
+  // One-pixel outline inside the client area; rounded on Windows 11, square on Windows 10
+  // and in High Contrast. No compositor effect is required for legibility.
+  draw_rounded_surface(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background,
+                       palette.border, metrics.corner_radius,
+                       palette.rounded && !palette.high_contrast);
   SetBkMode(dc, TRANSPARENT);
   HGDIOBJ previous_font = SelectObject(dc, font_for(page_.font, dpi_));
+  const LayoutMeasure measure = layout_measure(dc);
 
-  auto draw_text = [&](const LayoutRect &rect, const std::string &utf8, COLORREF color,
-                       UINT format) {
-    if (rect.empty() || utf8.empty())
-      return;
-    SetTextColor(dc, color);
-    RECT cell = detail::to_rect(rect);
-    DrawTextW(dc, detail::to_wide(utf8).c_str(), -1, &cell, format | DT_VCENTER | DT_SINGLELINE);
-  };
   // Panel text rows (classic-ui upper: auxUp + panel preedit; lower: auxDown).
-  draw_text(layout_.upper, panel_upper_text(page_), RGB(0, 0, 0), DT_LEFT | DT_END_ELLIPSIS);
-  draw_text(layout_.lower, page_.aux_down, RGB(0, 0, 0), DT_LEFT | DT_END_ELLIPSIS);
-  draw_text(layout_.prev, "<", page_.has_prev ? RGB(20, 20, 20) : RGB(160, 160, 160), DT_CENTER);
-  draw_text(layout_.next, ">", page_.has_next ? RGB(20, 20, 20) : RGB(160, 160, 160), DT_CENTER);
+  draw_text(dc, detail::to_wide(panel_upper_text(page_)), layout_.upper, palette.text,
+            DT_LEFT | DT_END_ELLIPSIS);
+  draw_text(dc, detail::to_wide(page_.aux_down), layout_.lower, palette.text,
+            DT_LEFT | DT_END_ELLIPSIS);
+
+  // Chevron group, separator and gear: ordered left to right, with dimmed paint geometry
+  // for unavailable directions and no action in gaps or separators.
+  const int stroke = (std::max)(1, metrics.border);
+  draw_chevron(dc, layout_.prev_paint, true,
+               page_.has_prev ? palette.icon : palette.disabled, stroke);
+  draw_chevron(dc, layout_.next_paint, false,
+               page_.has_next ? palette.icon : palette.disabled, stroke);
+  fill_rect(dc, layout_.separator, palette.border);
+  if (tray_available_)
+    draw_gear(dc, layout_.gear, palette.icon, stroke);
 
   for (std::size_t index = 0; index < page_.entries.size() && index < layout_.slots.size();
        ++index) {
@@ -38,46 +153,48 @@ void CandidateView::draw(HDC dc) {
       continue; // placeholder: index preserved, nothing drawn
     const CandidateEntry &entry = page_.entries[index];
     const bool selected = static_cast<std::int32_t>(index) == page_.cursor_index;
-    RECT fill = detail::to_rect(slot);
-    if (selected)
-      FillRect(dc, &fill, GetSysColorBrush(COLOR_HIGHLIGHT));
-    // "label text", then the engine comment after one space in a secondary color. Both
-    // halves are single-line and end-ellipsized, but only inside the rectangle the layout
-    // measured the text at — the layout already reserved the inset, so nothing is taken off
-    // here. A candidate that fits its own measurement is therefore drawn whole: the ellipsis
-    // means the text is really wider than the slot, which is exactly what `clipped` says and
-    // exactly when the full text is offered beside the panel.
-    const std::wstring main = detail::to_wide(slot_main_text(entry));
-    RECT cell = detail::to_rect(layout_.text_rect(index));
-    const int available = cell.right - cell.left;
-    SetTextColor(dc, selected ? RGB(255, 255, 255) : RGB(0, 0, 0));
-    DrawTextW(dc, main.c_str(), -1, &cell, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    if (!entry.comment.empty()) {
-      SIZE main_extent{};
-      GetTextExtentPoint32W(dc, main.c_str(), static_cast<int>(main.size()), &main_extent);
-      // A comment is drawn only beside a main text that was drawn whole: once the main text
-      // itself is ellipsized, there is no honest place to put it, and the full-text box
-      // already carries both.
-      if (main_extent.cx > 0 && main_extent.cx <= available) {
-        const std::wstring separator = main + L" ";
-        SIZE offset{};
-        GetTextExtentPoint32W(dc, separator.c_str(), static_cast<int>(separator.size()), &offset);
-        RECT comment_cell = cell;
-        comment_cell.left = detail::to_rect(layout_.text_rect(index)).left + offset.cx;
-        if (comment_cell.left < comment_cell.right) {
-          SetTextColor(dc, selected ? RGB(255, 255, 255) : RGB(110, 110, 110));
-          DrawTextW(dc, detail::to_wide(entry.comment).c_str(), -1, &comment_cell,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        }
+    if (selected) {
+      // Opaque rounded accent block; the hit rectangle stays rectangular and unchanged.
+      draw_rounded_surface(dc, slot, palette.selection, palette.selection,
+                           metrics.selection_radius, true);
+    }
+    const SlotDisplayRuns runs = slot_display_runs(entry, measure);
+    const LayoutRect text_cell = layout_.text_rect(index);
+    int x = text_cell.left;
+    const int right = text_cell.right;
+    if (!runs.index.empty()) {
+      HGDIOBJ previous_index = SelectObject(dc, index_font_);
+      draw_text(dc, detail::to_wide(runs.index),
+                LayoutRect{x, text_cell.top, right, text_cell.bottom},
+                selected ? palette.on_selection : palette.index, DT_LEFT);
+      x += runs.index_width;
+      if (runs.gap_width > 0)
+        draw_text(dc, L" ", LayoutRect{x, text_cell.top, right, text_cell.bottom},
+                  selected ? palette.on_selection : palette.index, DT_LEFT);
+      x += runs.gap_width;
+      SelectObject(dc, previous_index);
+    }
+    const int body_width = (std::max)(0, right - x);
+    const std::wstring body = detail::to_wide(runs.body);
+    SIZE body_extent{};
+    GetTextExtentPoint32W(dc, body.c_str(), static_cast<int>(body.size()), &body_extent);
+    draw_text(dc, body, LayoutRect{x, text_cell.top, right, text_cell.bottom},
+              selected ? palette.on_selection : palette.text, DT_LEFT | DT_END_ELLIPSIS);
+    // A comment is drawn only beside a complete main text: once the main text itself is
+    // ellipsized, there is no honest place to put it, and the full-text box carries both.
+    if (!runs.comment.empty() && body_extent.cx <= body_width) {
+      const int comment_left = x + body_extent.cx + runs.space_width;
+      if (comment_left < right) {
+        draw_text(dc, detail::to_wide(runs.comment),
+                  LayoutRect{comment_left, text_cell.top, right, text_cell.bottom},
+                  selected ? palette.on_selection : palette.comment, DT_LEFT | DT_END_ELLIPSIS);
       }
     }
   }
-  // A vertical column longer than the space it was given shows a window of its rows. A thin
-  // bar inside the candidate area's own edge padding says which way the rest of the page
-  // continues, so a hidden row is visibly hidden rather than silently missing; the bar is
-  // decoration only and takes no pointer.
+  // A hidden-row bar inside the candidate area's own edge padding says which way the rest
+  // of the page continues; it is decoration only and never obscures text.
   if (layout_.total_rows > layout_.visible_rows) {
-    const int bar = (std::max)(1, detail::scaled(2, dpi_));
+    const int bar = (std::max)(1, metrics.hidden_bar);
     const LayoutRect *first = nullptr;
     const LayoutRect *last = nullptr;
     for (const auto &slot : layout_.slots) {
@@ -89,21 +206,17 @@ void CandidateView::draw(HDC dc) {
         last = &slot;
     }
     if (first != nullptr && last != nullptr) {
-      const HBRUSH shade = GetSysColorBrush(COLOR_BTNSHADOW);
-      if (layout_.rows_hidden_above()) {
-        RECT more{first->left, first->top, first->right, first->top + bar};
-        if (more.bottom > more.top)
-          FillRect(dc, &more, shade);
-      }
-      if (layout_.rows_hidden_below()) {
-        RECT more{last->left, last->bottom - bar, last->right, last->bottom};
-        if (more.bottom > more.top)
-          FillRect(dc, &more, shade);
-      }
+      if (layout_.rows_hidden_above())
+        fill_rect(dc, LayoutRect{first->left, first->top, first->right, first->top + bar},
+                  palette.indicator);
+      if (layout_.rows_hidden_below())
+        fill_rect(dc, LayoutRect{last->left, last->bottom - bar, last->right, last->bottom},
+                  palette.indicator);
     }
   }
 
   if (previous_font != nullptr)
     SelectObject(dc, previous_font);
 }
+
 } // namespace fusion::tsf

@@ -8,9 +8,63 @@
 #include <algorithm>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace fusion::tsf {
 namespace detail = candidate_view_detail;
+
+namespace {
+
+struct ScopedBrush {
+  HBRUSH handle = nullptr;
+  explicit ScopedBrush(COLORREF color) : handle(CreateSolidBrush(color)) {}
+  ~ScopedBrush() {
+    if (handle != nullptr)
+      DeleteObject(handle);
+  }
+  ScopedBrush(const ScopedBrush &) = delete;
+  ScopedBrush &operator=(const ScopedBrush &) = delete;
+};
+
+struct ScopedPen {
+  HPEN handle = nullptr;
+  explicit ScopedPen(COLORREF color, int width = 1)
+      : handle(CreatePen(PS_SOLID, (std::max)(1, width), color)) {}
+  ~ScopedPen() {
+    if (handle != nullptr)
+      DeleteObject(handle);
+  }
+  ScopedPen(const ScopedPen &) = delete;
+  ScopedPen &operator=(const ScopedPen &) = delete;
+};
+
+void fill_rect(HDC dc, const LayoutRect &rect, COLORREF color) {
+  if (rect.empty())
+    return;
+  ScopedBrush brush(color);
+  RECT cell = detail::to_rect(rect);
+  if (brush.handle != nullptr)
+    FillRect(dc, &cell, brush.handle);
+}
+
+void draw_rounded_surface(HDC dc, const LayoutRect &rect, COLORREF fill, COLORREF border,
+                          int radius, bool rounded) {
+  if (rect.empty())
+    return;
+  RECT cell = detail::to_rect(rect);
+  ScopedBrush brush(fill);
+  ScopedPen pen(border);
+  HGDIOBJ previous_brush = SelectObject(dc, brush.handle);
+  HGDIOBJ previous_pen = SelectObject(dc, pen.handle);
+  if (rounded)
+    RoundRect(dc, cell.left, cell.top, cell.right, cell.bottom, radius * 2, radius * 2);
+  else
+    Rectangle(dc, cell.left, cell.top, cell.right, cell.bottom);
+  SelectObject(dc, previous_brush);
+  SelectObject(dc, previous_pen);
+}
+
+} // namespace
 
 bool CandidateView::register_tip_class() {
   WNDCLASSEXW wc{};
@@ -22,6 +76,7 @@ bool CandidateView::register_tip_class() {
   wc.lpszClassName = detail::kTipClassName;
   return RegisterClassExW(&wc) != 0;
 }
+
 void CandidateView::update_tip(std::int32_t index) {
   cancel_tip_close();
   const bool wanted = index >= 0 && static_cast<std::size_t>(index) < page_.entries.size() &&
@@ -40,6 +95,7 @@ void CandidateView::update_tip(std::int32_t index) {
     tip_view_height_ = 0;
     tip_scroll_max_ = 0;
     tip_wrap_width_ = 0;
+    tip_lines_.clear();
     return;
   }
   if (tip_hwnd_ == nullptr) {
@@ -50,13 +106,14 @@ void CandidateView::update_tip(std::int32_t index) {
     // take activation, and never outlive the panel it belongs to. Topmost too, because it
     // describes a slot in that panel and is worthless behind it.
     const HWND tip = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-                                     detail::kTipClassName, L"Fusion", WS_POPUP, 0, 0, 1, 1, hwnd_, nullptr,
-                                     GetModuleHandleW(nullptr), nullptr);
+                                     detail::kTipClassName, L"Fusion", WS_POPUP, 0, 0, 1, 1, hwnd_,
+                                     nullptr, GetModuleHandleW(nullptr), nullptr);
     if (tip == nullptr)
       return;
     SetWindowLongPtrW(tip, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     tip_hwnd_ = tip;
   }
+  apply_window_effects();
 
   // A different slot starts at the top again; the same slot keeps the reader's position.
   const bool same_text = tip_index_ == index && tip_text_ == text;
@@ -83,10 +140,26 @@ void CandidateView::update_tip(std::int32_t index) {
   GetTextMetricsW(dc, &metrics);
   tip_line_height_ = (std::max)(1, static_cast<int>(metrics.tmHeight));
 
-  // Width first: a short text keeps its natural width, a long one wraps at half the screen.
-  SIZE natural{};
-  GetTextExtentPoint32W(dc, tip_text_.c_str(), static_cast<int>(tip_text_.size()), &natural);
-  int width = (std::min)(static_cast<int>(natural.cx) + 2 * padding, max_width);
+  // One wrapping rule shared by the panel and this box: the displayed runs (smaller
+  // dotless index, candidate text and comment) are measured with the same two fonts that
+  // draw them, and both measurement and painting consume the same wrapped fragments.
+  const LayoutMeasure measure = layout_measure(dc);
+  const std::vector<DetailFragment> runs =
+      detail_fragments(page_.entries[static_cast<std::size_t>(index)], measure);
+  int natural_width = 0;
+  for (const auto &run : runs)
+    natural_width += run.width;
+  const auto fragment_width = [dc, this](const std::string &piece, bool is_index) {
+    const std::wstring wide = detail::to_wide(piece);
+    const HGDIOBJ previous = SelectObject(dc, is_index ? index_font_ : font_);
+    SIZE extent{};
+    GetTextExtentPoint32W(dc, wide.c_str(), static_cast<int>(wide.size()), &extent);
+    if (previous != nullptr)
+      SelectObject(dc, previous);
+    return static_cast<int>(extent.cx);
+  };
+
+  int width = (std::min)(natural_width + 2 * padding, max_width);
   width = (std::max)(width, detail::scaled(60, dpi_));
   const int max_height = (std::max)(tip_line_height_, work_height - 2 * margin);
 
@@ -101,23 +174,26 @@ void CandidateView::update_tip(std::int32_t index) {
   // the box (the free band beside the panel is narrower than the text wanted), and a
   // narrower box wraps into more lines: measuring the height against the pre-placement width
   // would set a scroll limit that stops short of the real end. The loop is bounded because
-  // placement only ever narrows: the second pass measures the width that will be drawn.
+  // placement only ever narrows: the final pass wraps at the width that will be drawn.
   LayoutRect bounds;
   int content_height = 0;
   int requested_width = width;
   for (int attempt = 0; attempt < 3; ++attempt) {
     const int wrap_width = (std::max)(1, requested_width - 2 * padding);
-    content_height = detail::wrapped_height(dc, tip_text_, wrap_width);
+    tip_lines_ = wrap_detail_runs(runs, wrap_width, fragment_width);
+    content_height = tip_line_height_ * static_cast<int>(tip_lines_.size());
     const int wanted_height = (std::min)(content_height + 2 * padding, max_height);
-    bounds = place_fulltext_tip(panel, work_rect, requested_width, wanted_height, detail::scaled(2, dpi_));
+    bounds = place_fulltext_tip(panel, work_rect, requested_width, wanted_height,
+                                detail::scaled(2, dpi_));
     if (bounds.empty())
       break; // no free band: the caller hides the box rather than covering the candidates
     const int placed = bounds.right - bounds.left;
     if (placed >= requested_width)
-      break; // converged: the measurement above used the width it will be drawn at
+      break; // converged: the wrap above used the width it will be drawn at
     requested_width = placed;
   }
-  SelectObject(dc, previous_font);
+  if (previous_font != nullptr)
+    SelectObject(dc, previous_font);
   ReleaseDC(tip_hwnd_, dc);
 
   if (bounds.empty() || bounds.right <= bounds.left || bounds.bottom <= bounds.top) {
@@ -131,6 +207,7 @@ void CandidateView::update_tip(std::int32_t index) {
     tip_view_height_ = 0;
     tip_scroll_max_ = 0;
     tip_wrap_width_ = 0;
+    tip_lines_.clear();
     return;
   }
 
@@ -138,8 +215,8 @@ void CandidateView::update_tip(std::int32_t index) {
   const int placed_height = bounds.bottom - bounds.top;
   tip_padding_ = padding;
   tip_content_height_ = content_height;
-  // Both the measurement and the painting use this one width (client width minus padding),
-  // so a line is wrapped where it was counted.
+  // Both the wrapping and the painting use this one width (client width minus padding),
+  // so a line is drawn where it was counted.
   tip_wrap_width_ = (std::max)(1, placed_width - 2 * padding);
 
   // The scroll extent is a property of the box the reader actually gets: the visible height
@@ -234,6 +311,7 @@ void CandidateView::destroy_tip() {
   tip_index_ = -1;
   tip_text_.clear();
   tip_tracking_leave_ = false;
+  tip_lines_.clear();
 }
 
 LRESULT CALLBACK CandidateView::tip_window_proc(HWND hwnd, UINT message, WPARAM wparam,
@@ -251,19 +329,36 @@ LRESULT CandidateView::on_tip_message(HWND hwnd, UINT message, WPARAM wparam, LP
     HDC dc = BeginPaint(hwnd, &ps);
     RECT bounds{};
     GetClientRect(hwnd, &bounds);
-    FillRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    const CandidatePalette &palette = palette_;
+    const LayoutMetrics metrics = layout_metrics_for(line_height_, dpi_);
+    draw_rounded_surface(dc, LayoutRect{0, 0, bounds.right, bounds.bottom}, palette.background,
+                         palette.border, metrics.corner_radius,
+                         palette.rounded && !palette.high_contrast);
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, RGB(0, 0, 0));
-    HGDIOBJ previous_font = SelectObject(dc, font_for(page_.font, dpi_));
-    // Scrolled by moving the origin, not by re-wrapping: the text is laid out once and the
-    // reader moves over it, so the last line is reachable exactly like the first.
+    // Scrolled by moving the origin, not by re-wrapping: the wrapped fragments are laid out
+    // once and the reader moves over them, so the last line is reachable exactly like the
+    // first. Both fonts are restored before the scrollbar is drawn.
     SetViewportOrgEx(dc, tip_padding_, tip_padding_ - tip_scroll_, nullptr);
-    RECT cell{0, 0, bounds.right - 2 * tip_padding_, tip_content_height_};
-    DrawTextW(dc, tip_text_.c_str(), -1, &cell, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+    for (std::size_t line = 0; line < tip_lines_.size(); ++line) {
+      int x = 0;
+      const int y = static_cast<int>(line) * tip_line_height_;
+      for (const auto &fragment : tip_lines_[line]) {
+        if (fragment.text.empty())
+          continue;
+        const std::wstring wide = detail::to_wide(fragment.text);
+        const HGDIOBJ previous =
+            SelectObject(dc, fragment.index ? index_font_ : font_);
+        SetTextColor(dc, fragment.index ? palette.index : palette.text);
+        TextOutW(dc, x, y, wide.c_str(), static_cast<int>(wide.size()));
+        if (previous != nullptr)
+          SelectObject(dc, previous);
+        x += fragment.width;
+      }
+    }
     SetViewportOrgEx(dc, 0, 0, nullptr);
     if (tip_scroll_max_ > 0) {
       // A track, so a clipped text is visibly clipped and not just truncated: the reader can
-      // see there is more and that the wheel moves it.
+      // see there is more and that the wheel moves it. System colours only in High Contrast.
       const int track_top = tip_padding_;
       const int track_height = (std::max)(1, static_cast<int>(bounds.bottom) - 2 * tip_padding_);
       const int thumb_height = (std::max)(detail::scaled(12, dpi_),
@@ -275,10 +370,11 @@ LRESULT CandidateView::on_tip_message(HWND hwnd, UINT message, WPARAM wparam, LP
       RECT track{bounds.right - detail::scaled(4, dpi_), track_top,
                  bounds.right - detail::scaled(2, dpi_), track_top + track_height};
       RECT thumb{track.left, thumb_top, track.right, thumb_top + thumb_height};
-      FillRect(dc, &track, static_cast<HBRUSH>(GetSysColorBrush(COLOR_SCROLLBAR)));
-      FillRect(dc, &thumb, static_cast<HBRUSH>(GetSysColorBrush(COLOR_BTNSHADOW)));
+      fill_rect(dc, LayoutRect{track.left, track.top, track.right, track.bottom},
+                palette.scroll_track);
+      fill_rect(dc, LayoutRect{thumb.left, thumb.top, thumb.right, thumb.bottom},
+                palette.scroll_thumb);
     }
-    SelectObject(dc, previous_font);
     EndPaint(hwnd, &ps);
     return 0;
   }
