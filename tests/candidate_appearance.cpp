@@ -17,6 +17,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1120,6 +1121,151 @@ int main() {
     CHECK(hc2.high_contrast && !hc2.rounded && !hc2.shadow);
     CHECK(hc2.background == hc_light.window && hc2.text == hc_light.window_text);
     CHECK(hc2.selection == hc_light.highlight && hc2.on_selection == hc_light.highlight_text);
+  }
+
+  // 1c. X1: the selected candidate uses the Windows 11 accent-fill shades from the raw
+  //     AccentPalette (Dark1 on the light panel, Light2 on the dark panel), with white/black
+  //     text by panel and WCAG contrast >= 4.5. The pure builder decides everything.
+  {
+    using fusion::tsf::TextRole;
+    using fusion::tsf::SystemAppearance;
+    using fusion::tsf::build_candidate_palette;
+    using fusion::tsf::contrast_ratio;
+    using fusion::tsf::parse_accent_palette;
+    using fusion::tsf::text_color_for;
+
+    struct Case {
+      const char *name;
+      COLORREF base;
+      COLORREF light2;
+      COLORREF dark1;
+    };
+    const auto make_palette = [](COLORREF base, COLORREF light2, COLORREF dark1) {
+      std::array<BYTE, 32> bytes{};
+      const auto put = [&bytes](std::size_t index, COLORREF color) {
+        bytes[index * 4 + 0] = GetRValue(color);
+        bytes[index * 4 + 1] = GetGValue(color);
+        bytes[index * 4 + 2] = GetBValue(color);
+        bytes[index * 4 + 3] = 0;
+      };
+      put(0, base);  // Light3
+      put(1, light2); // Light2
+      put(2, base);  // Light1
+      put(3, base);  // base
+      put(4, dark1); // Dark1
+      put(5, dark1); // Dark2
+      put(6, dark1); // Dark3
+      put(7, RGB(255, 0, 0)); // complement, unused
+      return bytes;
+    };
+    const auto expected_text = [](COLORREF block, bool dark) {
+      const COLORREF preferred = dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+      const COLORREF other = dark ? RGB(255, 255, 255) : RGB(0, 0, 0);
+      return contrast_ratio(block, preferred) >= 4.5 ? preferred : other;
+    };
+    const auto check_themes = [&](const Case &c, COLORREF expected_light,
+                                  COLORREF expected_dark) {
+      const auto bytes = make_palette(c.base, c.light2, c.dark1);
+      for (bool dark : {false, true}) {
+        SystemAppearance appearance;
+        appearance.theme_known = true;
+        appearance.light_theme = !dark;
+        appearance.windows_11 = true;
+        appearance.accent_known = true;
+        appearance.accent = c.base; // DWM accent alone would give a different block
+        CHECK(parse_accent_palette(REG_BINARY, bytes.data(),
+                                   static_cast<DWORD>(bytes.size()), appearance));
+        CHECK(appearance.accent_palette_known);
+        CHECK(appearance.accent_light2 == c.light2 && appearance.accent_dark1 == c.dark1);
+        const auto palette = build_candidate_palette(appearance);
+        const COLORREF expected = dark ? expected_dark : expected_light;
+        CHECK(palette.dark == dark);
+        CHECK(palette.selection == expected);
+        CHECK(palette.on_selection == expected_text(expected, dark));
+        CHECK(contrast_ratio(palette.selection, palette.on_selection) >= 4.5);
+        for (auto role : {TextRole::Body, TextRole::Index, TextRole::Comment})
+          CHECK(text_color_for(palette, role, true) == palette.on_selection);
+      }
+    };
+
+    // Default blue: Light2 #4CC2FF, Dark1 #0067C0. The light block is #0067C0 with white
+    // text (the old #0078D4 block chose black); the dark block is #4CC2FF with black text.
+    const Case blue{"default blue", RGB(0x00, 0x78, 0xD4), RGB(0x4C, 0xC2, 0xFF),
+                    RGB(0x00, 0x67, 0xC0)};
+    check_themes(blue, RGB(0x00, 0x67, 0xC0), RGB(0x4C, 0xC2, 0xFF));
+    {
+      const auto bytes = make_palette(blue.base, blue.light2, blue.dark1);
+      SystemAppearance light;
+      light.theme_known = true;
+      light.light_theme = true;
+      light.windows_11 = true;
+      light.accent_known = true;
+      light.accent = RGB(0x00, 0x78, 0xD4);
+      CHECK(parse_accent_palette(REG_BINARY, bytes.data(), 32, light));
+      const auto lp = build_candidate_palette(light);
+      CHECK(lp.selection == RGB(0x00, 0x67, 0xC0));
+      CHECK(lp.on_selection == RGB(255, 255, 255));
+      SystemAppearance dark = light;
+      dark.light_theme = false;
+      const auto dp = build_candidate_palette(dark);
+      CHECK(dp.selection == RGB(0x4C, 0xC2, 0xFF));
+      CHECK(dp.on_selection == RGB(0, 0, 0));
+    }
+    check_themes(Case{"yellow", RGB(0xFF, 0xB9, 0x00), RGB(0xFF, 0xE6, 0x6D),
+                      RGB(0xC6, 0x8A, 0x00)},
+                 RGB(0xC6, 0x8A, 0x00), RGB(0xFF, 0xE6, 0x6D));
+    check_themes(Case{"black", RGB(0, 0, 0), RGB(0, 0, 0), RGB(0, 0, 0)}, RGB(0, 0, 0),
+                 RGB(0, 0, 0));
+    check_themes(Case{"white", RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255)},
+                 RGB(255, 255, 255), RGB(255, 255, 255));
+    check_themes(Case{"grey", RGB(0x76, 0x76, 0x76), RGB(0x9E, 0x9E, 0x9E),
+                      RGB(0x55, 0x55, 0x55)},
+                 RGB(0x55, 0x55, 0x55), RGB(0x9E, 0x9E, 0x9E));
+
+    // Missing palette falls back to the DWM accent itself, including a valid black accent.
+    for (bool dark : {false, true}) {
+      for (COLORREF accent : {RGB(0x00, 0x78, 0xD4), RGB(0, 0, 0), RGB(0xFF, 0xFF, 0xFF)}) {
+        SystemAppearance appearance;
+        appearance.theme_known = true;
+        appearance.light_theme = !dark;
+        appearance.windows_11 = true;
+        appearance.accent_known = true;
+        appearance.accent = accent;
+        const auto palette = build_candidate_palette(appearance);
+        CHECK(palette.selection == accent);
+        CHECK(palette.on_selection == expected_text(accent, dark));
+        CHECK(contrast_ratio(palette.selection, palette.on_selection) >= 4.5);
+      }
+    }
+
+    // Wrong size and wrong type are rejected and leave the palette missing; the builder then
+    // uses the accent, or the system selection pair when no accent is available either.
+    {
+      const auto bytes = make_palette(blue.base, blue.light2, blue.dark1);
+      SystemAppearance appearance;
+      appearance.theme_known = true;
+      appearance.light_theme = true;
+      appearance.windows_11 = true;
+      appearance.accent_known = true;
+      appearance.accent = RGB(0x12, 0x34, 0x56);
+      appearance.highlight = RGB(0x11, 0x22, 0x33);
+      appearance.highlight_text = RGB(0xEE, 0xDD, 0xCC);
+      CHECK(!parse_accent_palette(REG_BINARY, bytes.data(), 31, appearance));
+      CHECK(!parse_accent_palette(REG_BINARY, bytes.data(), 33, appearance));
+      CHECK(!parse_accent_palette(REG_BINARY, bytes.data(), 0, appearance));
+      CHECK(!parse_accent_palette(REG_SZ, bytes.data(), 32, appearance));
+      CHECK(!parse_accent_palette(REG_DWORD, bytes.data(), 32, appearance));
+      CHECK(!parse_accent_palette(REG_BINARY, nullptr, 32, appearance));
+      CHECK(!appearance.accent_palette_known);
+      const auto fallback = build_candidate_palette(appearance);
+      CHECK(fallback.selection == appearance.accent);
+      CHECK(fallback.on_selection == expected_text(appearance.accent, false));
+
+      appearance.accent_known = false;
+      const auto system_pair = build_candidate_palette(appearance);
+      CHECK(system_pair.selection == appearance.highlight);
+      CHECK(system_pair.on_selection == appearance.highlight_text);
+    }
   }
 
   // 2. WCAG contrast on every accent, including the black/white crossover.

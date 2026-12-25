@@ -39,6 +39,19 @@ struct SystemAppearance {
   bool light_theme = true;
   bool accent_known = false;
   COLORREF accent = 0;
+  // Raw system accent palette (X1): the 32-byte REG_BINARY AccentPalette value, eight RGBA
+  // entries in the order Light3, Light2, Light1, base, Dark1, Dark2, Dark3, complement.
+  // Kept raw here so build_candidate_palette alone decides which shade a theme uses. Any
+  // other type or size is rejected and leaves accent_palette_known false.
+  bool accent_palette_known = false;
+  COLORREF accent_light3 = 0;
+  COLORREF accent_light2 = 0;
+  COLORREF accent_light1 = 0;
+  COLORREF accent_base = 0;
+  COLORREF accent_dark1 = 0;
+  COLORREF accent_dark2 = 0;
+  COLORREF accent_dark3 = 0;
+  COLORREF accent_complement = 0;
   COLORREF window = RGB(0xFB, 0xFB, 0xFB);
   COLORREF window_text = RGB(0x1A, 0x1A, 0x1A);
   COLORREF highlight = RGB(0x00, 0x67, 0xC0);
@@ -50,6 +63,12 @@ struct SystemAppearance {
 
 // Read the current system values without modifying any process or machine state.
 SystemAppearance read_system_appearance();
+
+// Validate and decode one registry value as the system accent palette: exactly 32 bytes of
+// REG_BINARY (eight RGBA entries, Light3, Light2, Light1, base, Dark1, Dark2, Dark3,
+// complement). Any other type or size is rejected and leaves `appearance` unchanged.
+bool parse_accent_palette(DWORD type, const void *data, DWORD size,
+                          SystemAppearance &appearance);
 
 // Pure builder from the read values. High Contrast overrides both palettes with
 // Window/WindowText, Highlight/HighlightText, GrayText and WindowText outlines.

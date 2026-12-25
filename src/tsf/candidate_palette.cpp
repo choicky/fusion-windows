@@ -19,6 +19,29 @@ bool registry_dword(const wchar_t *path, const wchar_t *name, DWORD &value) {
   return ok;
 }
 
+bool read_accent_palette_registry(SystemAppearance &appearance) {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent", 0,
+                    KEY_READ, &key) != ERROR_SUCCESS)
+    return false;
+  bool ok = false;
+  DWORD type = 0;
+  DWORD size = 0;
+  if (RegQueryValueExW(key, L"AccentPalette", nullptr, &type, nullptr, &size) ==
+          ERROR_SUCCESS &&
+      type == REG_BINARY && size == 32) {
+    BYTE data[32]{};
+    DWORD read_size = sizeof(data);
+    DWORD read_type = 0;
+    if (RegQueryValueExW(key, L"AccentPalette", nullptr, &read_type, data, &read_size) ==
+        ERROR_SUCCESS)
+      ok = parse_accent_palette(read_type, data, read_size, appearance);
+  }
+  RegCloseKey(key);
+  return ok;
+}
+
 bool high_contrast_active() {
   using GetHighContrastStateFn = BOOL(WINAPI *)(UINT *);
   static const auto get_state = [] {
@@ -72,11 +95,42 @@ double contrast_ratio(COLORREF a, COLORREF b) {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+namespace {
+
+COLORREF selection_text_on(COLORREF selection, bool dark) {
+  const COLORREF preferred = dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+  const COLORREF other = dark ? RGB(255, 255, 255) : RGB(0, 0, 0);
+  return contrast_ratio(selection, preferred) >= 4.5 ? preferred : other;
+}
+
+} // namespace
+
 COLORREF contrasting_text_on(COLORREF accent) {
   const double luminance = srgb_luminance(accent);
   const double against_black = (luminance + 0.05) / 0.05;
   const double against_white = 1.05 / (luminance + 0.05);
   return against_white > against_black ? RGB(255, 255, 255) : RGB(0, 0, 0);
+}
+
+bool parse_accent_palette(DWORD type, const void *data, DWORD size,
+                          SystemAppearance &appearance) {
+  if (type != REG_BINARY || data == nullptr || size != 32)
+    return false;
+  const auto *bytes = static_cast<const BYTE *>(data);
+  const auto shade = [bytes](std::size_t index) {
+    const BYTE *entry = bytes + index * 4;
+    return RGB(entry[0], entry[1], entry[2]);
+  };
+  appearance.accent_light3 = shade(0);
+  appearance.accent_light2 = shade(1);
+  appearance.accent_light1 = shade(2);
+  appearance.accent_base = shade(3);
+  appearance.accent_dark1 = shade(4);
+  appearance.accent_dark2 = shade(5);
+  appearance.accent_dark3 = shade(6);
+  appearance.accent_complement = shade(7);
+  appearance.accent_palette_known = true;
+  return true;
 }
 
 COLORREF blend_color(COLORREF base, COLORREF over, unsigned char alpha) {
@@ -121,9 +175,10 @@ SystemAppearance read_system_appearance() {
     appearance.theme_known = true;
     appearance.light_theme = use_light != 0;
   }
+  read_accent_palette_registry(appearance);
   DWORD accent = 0;
-  if (registry_dword(L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", accent) &&
-      accent != 0) {
+  if (registry_dword(L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", accent)) {
+    // A present value, including black (0), is a real accent rather than missing data.
     appearance.accent_known = true;
     appearance.accent = RGB(accent & 0xFF, (accent >> 8) & 0xFF, (accent >> 16) & 0xFF);
   }
@@ -179,12 +234,19 @@ CandidatePalette build_candidate_palette(const SystemAppearance &appearance) {
     palette.scroll_thumb = RGB(0xC8, 0xC8, 0xC8);
   }
 
-  if (appearance.accent_known && appearance.accent != 0) {
-    // The accent block is opaque; only black or white text is chosen for it.
+  if (appearance.accent_palette_known) {
+    // The accent-fill shades Windows 11 uses: first darker (Dark1) on the light panel and
+    // second lighter (Light2) on the dark panel. All text on the block shares one colour:
+    // white on the light panel, black on the dark panel, switched only when the preferred
+    // one has contrast below 4.5.
+    palette.selection = palette.dark ? appearance.accent_light2 : appearance.accent_dark1;
+    palette.on_selection = selection_text_on(palette.selection, palette.dark);
+  } else if (appearance.accent_known) {
+    // Accent palette missing or malformed: use the DWM accent itself.
     palette.selection = appearance.accent;
-    palette.on_selection = contrasting_text_on(palette.selection);
+    palette.on_selection = selection_text_on(palette.selection, palette.dark);
   } else {
-    // Accent unavailable: fall back to the system selection pair.
+    // Accent unavailable too: fall back to the system selection pair as configured.
     palette.selection = appearance.highlight;
     palette.on_selection = appearance.highlight_text;
   }
