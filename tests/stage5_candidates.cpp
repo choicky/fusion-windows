@@ -529,6 +529,18 @@ void mode_panel() {
 // placeholders, hit testing and the pager are unchanged by it.
 void mode_comment() {
   const auto measure = [](const std::string &text) { return static_cast<int>(text.size()) * 8; };
+  // Independently distinguishable fixture measures for the smaller index and the candidate
+  // text, so a full-size joined string cannot pass a run-based expectation by accident.
+  const auto measure_index = [](const std::string &text) {
+    return static_cast<int>(text.size()) * 5;
+  };
+  const fusion::tsf::LayoutMeasure runs_measure{measure, measure_index, measure_index(" ")};
+  const auto display_width = [&](const CandidateEntry &entry) {
+    const std::string index = fusion::tsf::display_index(entry.label);
+    return (index.empty() ? 0 : measure_index(index) + measure_index(" ")) +
+           measure(entry.text) +
+           (entry.comment.empty() ? 0 : measure(" ") + measure(entry.comment));
+  };
   CandidateEntry first = entry("1", "你");
   first.comment = "(ni)";
   CandidateEntry second = entry("2", "你");
@@ -542,7 +554,7 @@ void mode_comment() {
     CandidatePage page = make_page({first, entry("", "", true), second, third}, 2, true);
     page.layout = layout_kind;
     page.aux_up = "[Stroke Filtering]";
-    const auto layout = layout_candidate_panel(page, measure);
+    const auto layout = layout_candidate_panel(page, runs_measure);
     CHECK(layout.slots.size() == 4);
     CHECK(!layout.upper.empty());
     CHECK(layout.slots[1].empty()); // placeholder keeps index 1, no slot
@@ -565,18 +577,19 @@ void mode_comment() {
       // then started 2 px further in and every candidate that fit was ellipsized.
       CHECK(layout.text_inset > 0);
       CHECK(layout.slots[0].right - layout.slots[0].left ==
-            measure(slot_full_text(first)) + 2 * layout.text_inset);
+            display_width(first) + 2 * layout.text_inset);
       CHECK(layout.slots[3].right - layout.slots[3].left ==
-            measure(slot_full_text(third)) + 2 * layout.text_inset);
-      CHECK(layout.text_rect(0).right - layout.text_rect(0).left == measure(slot_full_text(first)));
-      CHECK(layout.text_rect(3).right - layout.text_rect(3).left == measure(slot_full_text(third)));
+            display_width(third) + 2 * layout.text_inset);
+      CHECK(layout.text_rect(0).right - layout.text_rect(0).left == display_width(first));
+      CHECK(layout.text_rect(3).right - layout.text_rect(3).left == display_width(third));
       CHECK(!layout.slot_clipped(0) && !layout.slot_clipped(3));
     }
     // Panel text rows are not actionable; the pager still is.
     CHECK(!hit_test_candidate_panel(layout, layout.upper.left + 1, layout.upper.top + 1));
     const auto next = hit_test_candidate_panel(layout, layout.next.left + 1, layout.next.top + 1);
     CHECK(next && next->kind == PanelHit::Kind::PageNext && next->index == -1);
-    CHECK(layout.prev.empty()); // has_prev false: no arrow
+    // has_prev false: a disabled chevron has paint geometry only and no actionable hit rect.
+    CHECK(layout.prev.empty());
   }
 
   // Controller level: the comment reaches the displayed page on the right index

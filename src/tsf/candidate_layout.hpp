@@ -431,17 +431,7 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
     any_slot = any_slot || !entry.placeholder;
   const bool pager = page.has_prev || page.has_next;
   if (!any_slot && !pager) {
-    // Even an auxiliary-only panel shows the control group when a tray is available, in
-    // the same band a pager would occupy; it never adds a row of candidate text.
-    if (metrics.allow_settings) {
-      const int band_right = bounded_width ? (std::min)(width, limits.max_width - side_margin)
-                                           : (std::max)(width, group_width + 2 * side_margin);
-      place_control_group(metrics, band_right, LayoutRect{0, 0, 0, row_height}, false, false,
-                          out.prev, out.next, out.prev_paint, out.next_paint, out.separator,
-                          out.gear);
-      width = (std::max)(width, band_right + side_margin);
-      top = row_height;
-    }
+    // Auxiliary-only panels stay visible and non-selectable, without candidate controls.
     out.width = width;
     out.height = top;
     return out;
@@ -510,7 +500,7 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
       natural[index] = runs[index].natural() + 2 * inset;
       // This cell's own limit: the cap plus its own index, and no more than the budget. The
       // column takes the widest of these; the cell keeps its own, left-aligned in the column.
-      cell_width[index] = (std::min)(natural[index], slot_limit(runs[index], share));
+      cell_width[index] = (std::min)(natural[index], slot_limit(runs[index], share) + 2 * inset);
       int &column = column_width[index % static_cast<std::size_t>(columns)];
       column = (std::max)(column, cell_width[index]);
     }
@@ -527,7 +517,11 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
     int panel_width = column_left[static_cast<std::size_t>(columns - 1)] +
                       column_width[static_cast<std::size_t>(columns - 1)] + side_margin;
     if (inline_controls)
-      panel_width = (std::max)(panel_width, 2 * side_margin + group_width + 2 * inset);
+      // Reserve the inline group's width beside the first row instead of taking it out of
+      // the cells: only a real work-area budget may shrink a cell.
+      panel_width = (std::max)(panel_width, column_left[static_cast<std::size_t>(columns - 1)] +
+                                                column_width[static_cast<std::size_t>(columns - 1)] +
+                                                icon_gap + group_width + side_margin);
     if (pager || metrics.allow_settings)
       panel_width = (std::max)(panel_width, 2 * side_margin + group_width);
     if (bounded_width)
@@ -584,7 +578,7 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
     }
     const int band_top = top;
     const int band_bottom = top + band;
-    if (pager || metrics.allow_settings) {
+    if (pager) {
       place_control_group(metrics, width - side_margin, LayoutRect{0, band_top, 0, band_bottom},
                           page.has_prev, page.has_next, out.prev, out.next, out.prev_paint,
                           out.next_paint, out.separator, out.gear);
@@ -648,7 +642,9 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
     // the engine's own PageSize defines (down the list, one page at a time), and the
     // product does not redefine that. The user's font is never shrunk and no candidate is
     // dropped; a row outside the window keeps its index with an empty rect.
-    const int band = pager || metrics.allow_settings ? row_height : 0;
+    // Only an existing pager band may be used for the control group; with neither paging
+    // direction the group goes inline beside the first visible row and never adds a row.
+    const int band = pager ? row_height : 0;
     const bool inline_controls = !pager && group_width > 0;
     int column_width = (std::max)(1, metrics.min_vertical_width);
     for (const auto &entry : page.entries)
@@ -713,7 +709,7 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
       }
       ++row;
     }
-    if (pager || metrics.allow_settings) {
+    if (pager) {
       place_control_group(metrics, width - side_margin,
                           LayoutRect{0, top, 0, top + band}, page.has_prev, page.has_next,
                           out.prev, out.next, out.prev_paint, out.next_paint, out.separator,

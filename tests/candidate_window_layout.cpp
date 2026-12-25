@@ -281,13 +281,18 @@ bool slots_hold_the_text(const fusion::tsf::CandidateView &view) {
 // that fit its own measurement was ellipsized. Comparing the drawn rectangle against an
 // independent measurement is a question about the geometry that reaches the screen; comparing
 // the layout with itself would only prove it agrees with itself.
-int natural_width(const fusion::CandidatePage &page, const std::string &utf8, int dpi) {
+int natural_width_font(const fusion::CandidatePage &page, const std::string &utf8, int dpi,
+                       bool index_font) {
   HDC dc = GetDC(nullptr);
   if (dc == nullptr)
     return -1;
   const std::string family = page.font.family.empty() ? "Microsoft YaHei UI" : page.font.family;
   const int size_pt = page.font.size_pt > 0 ? page.font.size_pt : 11;
-  HFONT font = CreateFontW(-MulDiv(size_pt, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+  // The smaller index is derived from the user's own font at 80%; the candidate text keeps
+  // the full size. Both handles are this check's own, created with the same DPI as the popup.
+  const int height = index_font ? -(MulDiv(size_pt * 80, dpi, 7200))
+                                : -MulDiv(size_pt, dpi, 72);
+  HFONT font = CreateFontW(height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                            CLEARTYPE_QUALITY, FF_DONTCARE, to_wide(family).c_str());
   HGDIOBJ previous = font != nullptr ? SelectObject(dc, font) : nullptr;
@@ -308,6 +313,41 @@ int natural_width(const fusion::CandidatePage &page, const std::string &utf8, in
   return width;
 }
 
+int natural_width(const fusion::CandidatePage &page, const std::string &utf8, int dpi) {
+  return natural_width_font(page, utf8, dpi, false);
+}
+
+// Independently measured widths of the drawn runs of one slot: dotless index and its gap in
+// the smaller font, body and comment in the candidate font.
+struct IndependentSlotRuns {
+  std::string index_label;
+  int index_width = 0;
+  int gap_width = 0;
+  int body_width = 0;
+  int space_width = 0;
+  int comment_width = 0;
+  int natural() const {
+    return (index_label.empty() ? 0 : index_width + gap_width) + body_width +
+           (comment_width == 0 && space_width == 0 ? 0 : space_width + comment_width);
+  }
+};
+
+IndependentSlotRuns slot_runs_width(const fusion::CandidatePage &page,
+                                    const fusion::CandidateEntry &entry, int dpi) {
+  IndependentSlotRuns out;
+  out.index_label = fusion::tsf::display_index(entry.label);
+  if (!out.index_label.empty()) {
+    out.index_width = natural_width_font(page, out.index_label, dpi, true);
+    out.gap_width = natural_width_font(page, " ", dpi, true);
+  }
+  out.body_width = natural_width(page, entry.text, dpi);
+  if (!entry.comment.empty()) {
+    out.space_width = natural_width(page, " ", dpi);
+    out.comment_width = natural_width(page, entry.comment, dpi);
+  }
+  return out;
+}
+
 bool slots_draw_their_text_whole(const fusion::tsf::CandidateView &view,
                                  const fusion::CandidatePage &page, int dpi) {
   const auto &layout = view.layout();
@@ -316,12 +356,64 @@ bool slots_draw_their_text_whole(const fusion::tsf::CandidateView &view,
       continue;
     const auto &entry = page.entries[index];
     const int available = layout.text_rect(index).right - layout.text_rect(index).left;
-    const int needed = natural_width(page, fusion::tsf::slot_full_text(entry), dpi);
+    const int needed = slot_runs_width(page, entry, dpi).natural();
     if (needed < 0 || needed > available)
       return false;
   }
   return true;
 }
+
+// Independent wrapping height of the actual detail runs (dotless index, gap, text and
+// comment) at the width the box reports. Uses the test's own GDI measurements, never the
+// popup's counters.
+int wrapped_detail_height_with(const fusion::CandidatePage &page,
+                               const fusion::CandidateEntry &entry, int dpi, int width) {
+  const auto measure = [&](const std::string &text, bool is_index) {
+    return natural_width_font(page, text, dpi, is_index);
+  };
+  const fusion::tsf::LayoutMeasure runs_measure{
+      [&](const std::string &text) { return measure(text, false); },
+      [&](const std::string &text) { return measure(text, true); },
+      measure(" ", true)};
+  const auto runs = fusion::tsf::detail_fragments(entry, runs_measure);
+  const auto lines = fusion::tsf::wrap_detail_runs(runs, width, measure);
+  if (lines.empty())
+    return 0;
+  HDC dc = GetDC(nullptr);
+  if (dc == nullptr)
+    return 0;
+  const std::string family = page.font.family.empty() ? "Microsoft YaHei UI" : page.font.family;
+  const int size_pt = page.font.size_pt > 0 ? page.font.size_pt : 11;
+  HFONT font = CreateFontW(-MulDiv(size_pt, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                           CLEARTYPE_QUALITY, FF_DONTCARE, to_wide(family).c_str());
+  HGDIOBJ previous = font != nullptr ? SelectObject(dc, font) : nullptr;
+  TEXTMETRICW metrics{};
+  const int line_height = GetTextMetricsW(dc, &metrics) && metrics.tmHeight > 0
+                              ? static_cast<int>(metrics.tmHeight)
+                              : size_pt * dpi / 72;
+  if (previous != nullptr)
+    SelectObject(dc, previous);
+  if (font != nullptr)
+    DeleteObject(font);
+  ReleaseDC(nullptr, dc);
+  return line_height * static_cast<int>(lines.size());
+}
+
+// Synthetic byte-based fixture measurement: candidate text at 10 per UTF-8 byte, the
+// smaller dotless index and its gap at 6 per byte and 6 respectively. Deliberately
+// distinguishable so a full-size dotted label cannot accidentally satisfy an assertion.
+struct ByteMeasure {
+  int label_advance(const std::string &label) const {
+    const std::string shown = fusion::tsf::display_index(label);
+    return shown.empty() ? 0 : 6 * static_cast<int>(shown.size()) + 6;
+  }
+  int text(const std::string &utf8) const { return 10 * static_cast<int>(utf8.size()); }
+  int natural(const fusion::CandidateEntry &entry) const {
+    return label_advance(entry.label) + text(entry.text) +
+           (entry.comment.empty() ? 0 : text(" ") + text(entry.comment));
+  }
+};
 
 
 } // namespace
@@ -728,7 +820,10 @@ int main() {
         fusion::tsf::layout_candidate_panel(page, measure, metrics, limits);
     const auto without_next = fusion::tsf::layout_candidate_panel(last, measure, metrics, limits);
     CHECK(with_next.width <= 800 && without_next.width <= 800);
+    // An unavailable chevron keeps its paint geometry (next_paint) but has no actionable hit
+    // rectangle; gaps and the separator have no action either.
     CHECK(without_next.next.empty() && !without_next.prev.empty());
+    CHECK(!without_next.next_paint.empty());
     CHECK(without_next.slots[0].right - without_next.slots[0].left >=
           with_next.slots[0].right - with_next.slots[0].left);
   }
@@ -1108,8 +1203,10 @@ int main() {
       const int wrap = view.tip_wrap_width();
       CHECK(wrap > 0);
       CHECK(wrap < width_of(client)); // the padding is outside the measured width
-      const std::wstring text = to_wide(fusion::tsf::slot_full_text(page.entries[3]));
-      const int independent = wrapped_height_with(page, view.dpi(), text, wrap);
+      // Independent wrapping of the actual displayed detail runs (smaller dotless index,
+      // gap, text and comment), not of the old joined dotted string.
+      const int independent =
+          wrapped_detail_height_with(page, page.entries[3], view.dpi(), wrap);
       CHECK(independent > 0);
       // The height the popup counted is the height this width really produces.
       CHECK(independent == view.tip_content_height());
@@ -1290,8 +1387,10 @@ int main() {
         CHECK(layout.slots[index].right - layout.slots[index].left ==
               layout.text_rect(index).right - layout.text_rect(index).left +
                   2 * fusion::tsf::layout_metrics_for(view.line_height(), shown_dpi).item_inset);
+        // Exact sum of independently measured displayed runs and spacing, since the
+        // smaller dotless index and the candidate text use different fonts.
         CHECK(layout.text_rect(index).right - layout.text_rect(index).left ==
-              natural_width(page, fusion::tsf::slot_full_text(page.entries[index]), shown_dpi));
+              slot_runs_width(page, page.entries[index], shown_dpi).natural());
       }
       CHECK(slots_draw_their_text_whole(view, page, shown_dpi));
     }
@@ -1426,11 +1525,15 @@ int main() {
   //     candidates drew as wide as a twelve-character one.
   {
     const auto metrics = fusion::tsf::layout_metrics_for(20, 96);
-    // Ten pixels per UTF-8 byte, so one ideograph (three bytes) is 30: the arithmetic below
-    // is the test's own, not a copy of GDI's numbers.
-    const auto measure = [](const std::string &text) {
-      return 10 * static_cast<int>(text.size());
-    };
+    // Ten pixels per UTF-8 byte for candidate text, six per byte for the smaller dotless
+    // index plus a six-pixel gap: the arithmetic below is the test's own, and the two roles
+    // are deliberately distinguishable.
+    const ByteMeasure bytes;
+    const auto measure = [&](const std::string &text) { return bytes.text(text); };
+    fusion::tsf::LayoutMeasure laid;
+    laid.text = measure;
+    laid.index = [](const std::string &text) { return 6 * static_cast<int>(text.size()); };
+    laid.gap = 6;
     fusion::CandidatePage page;
     page.arrangement = fusion::CandidateArrangement::Scroll;
     page.layout = fusion::CandidateLayout::Horizontal;
@@ -1460,13 +1563,13 @@ int main() {
     fusion::tsf::LayoutLimits limits;
     limits.max_width = 1600;
     limits.max_height = 800;
-    const auto layout = fusion::tsf::layout_candidate_panel(page, measure, metrics, limits);
+    const auto layout = fusion::tsf::layout_candidate_panel(page, laid, metrics, limits);
 
     const int inset = layout.text_inset;
     CHECK(inset == metrics.item_inset);
-    const int one = measure("藏") + 2 * inset;         // a single character
-    const int numbered = measure("1. 仓") + 2 * inset; // and one carrying its label
-    const int label = measure("1. ");                  // every label here is "N. "
+    const int one = bytes.natural(fusion::CandidateEntry{"", "藏", ""}) + 2 * inset;
+    const int numbered = bytes.natural(fusion::CandidateEntry{"1.", "仓", ""}) + 2 * inset;
+    const int label = bytes.label_advance("1."); // smaller "1" plus its gap
     // The cap: eight ideographs of text, plus the inset. The long candidate in row 0 has no
     // label, so that is the whole width its cell may take.
     const int capped = measure("中中中中中中中中") + 2 * inset;
@@ -1482,7 +1585,7 @@ int main() {
         CHECK(!layout.slots[index].empty());
         // Aligned across rows: same left edge on every row; the width is the cell's own.
         CHECK(layout.slots[index].left == layout.slots[static_cast<std::size_t>(column)].left);
-        const int natural = measure(fusion::tsf::slot_full_text(page.entries[index])) + 2 * inset;
+        const int natural = bytes.natural(page.entries[index]) + 2 * inset;
         const int limit = capped + (row == 1 ? label : 0);
         CHECK(layout.slots[index].right - layout.slots[index].left == (std::min)(natural, limit));
       }
@@ -1525,15 +1628,19 @@ int main() {
   //     width the eight-character cell gets, and its whole text is in the detail popup.
   {
     const auto metrics = fusion::tsf::layout_metrics_for(20, 96);
-    const auto measure = [](const std::string &text) {
-      return 10 * static_cast<int>(text.size());
-    };
+    const ByteMeasure bytes;
+    const auto measure = [&](const std::string &text) { return bytes.text(text); };
+    fusion::tsf::LayoutMeasure laid;
+    laid.text = measure;
+    laid.index = [](const std::string &text) { return 6 * static_cast<int>(text.size()); };
+    laid.gap = 6;
     const std::string eight = "中中中中中中中中";
     const std::string nine = "中中中中中中中中中";
     const std::string twelve = "中中中中中中中中中中中中";
     const int inset = metrics.item_inset;
     const int cap = measure(eight) + 2 * inset;
-    const int label = measure("2. ");
+    // The smaller "2" and its gap, outside the unchanged eight-character cap.
+    const int label = bytes.label_advance("2.");
 
     fusion::CandidateEntry short_one;
     short_one.text = eight;
@@ -1548,7 +1655,7 @@ int main() {
       fusion::CandidatePage page;
       page.layout = fusion::CandidateLayout::Horizontal;
       page.entries = {short_one, numbered, one_too_many};
-      const auto layout = fusion::tsf::layout_candidate_panel(page, measure, metrics);
+      const auto layout = fusion::tsf::layout_candidate_panel(page, laid, metrics);
       CHECK(layout.slots.size() == 3);
       CHECK(layout.slots[0].right - layout.slots[0].left == cap);
       CHECK(!layout.slot_clipped(0)); // exactly eight: nothing is hidden
@@ -1568,7 +1675,7 @@ int main() {
       page.layout = fusion::CandidateLayout::Horizontal;
       page.page_size = 3;
       page.entries = {short_one, numbered, one_too_many};
-      const auto layout = fusion::tsf::layout_candidate_panel(page, measure, metrics);
+      const auto layout = fusion::tsf::layout_candidate_panel(page, laid, metrics);
       CHECK(layout.total_rows == 1);
       CHECK(layout.slots[0].right - layout.slots[0].left == cap);
       CHECK(layout.slots[1].right - layout.slots[1].left == cap + label);
@@ -1676,14 +1783,17 @@ int main() {
   //     characters through unclipped — the cap says eight.
   {
     const auto metrics = fusion::tsf::layout_metrics_for(20, 96);
-    const auto measure = [](const std::string &text) {
-      return 10 * static_cast<int>(text.size());
-    };
+    const ByteMeasure bytes;
+    const auto measure = [&](const std::string &text) { return bytes.text(text); };
+    fusion::tsf::LayoutMeasure laid;
+    laid.text = measure;
+    laid.index = [](const std::string &text) { return 6 * static_cast<int>(text.size()); };
+    laid.gap = 6;
     const std::string eight = "中中中中中中中中";
     const std::string nine = "中中中中中中中中中";
     const int inset = metrics.item_inset;
     const int cap = measure(eight) + 2 * inset;
-    const int label = measure("1. ");
+    const int label = bytes.label_advance("1.");
 
     fusion::CandidatePage page;
     page.arrangement = fusion::CandidateArrangement::Scroll;
@@ -1713,7 +1823,7 @@ int main() {
     fusion::tsf::LayoutLimits limits;
     limits.max_width = 1600;
     limits.max_height = 800;
-    const auto layout = fusion::tsf::layout_candidate_panel(page, measure, metrics, limits);
+    const auto layout = fusion::tsf::layout_candidate_panel(page, laid, metrics, limits);
 
     // Column 0 is as wide as its widest cell — the numbered one, which owns the label allowance.
     CHECK(layout.slots[0].right - layout.slots[0].left == cap + label);
@@ -1731,7 +1841,8 @@ int main() {
     CHECK(layout.slots[4].right - layout.slots[4].left == cap);
     // The panel width still comes from the column widths, not from the cells: column 0 is the
     // numbered long candidate, column 1 the eight ideographs, column 2 a numbered character.
-    const int sum = (cap + label) + cap + (measure("3. 舱") + 2 * inset);
+    const int sum = (cap + label) + cap +
+                    (bytes.natural(fusion::CandidateEntry{"3.", "舱", ""}) + 2 * inset);
     CHECK(layout.width == 2 * metrics.side_margin + sum + 2 * metrics.item_gap);
     // A click anywhere in a cell is still that cell.
     for (std::size_t index = 0; index < layout.slots.size(); ++index) {
@@ -1757,8 +1868,10 @@ int main() {
       CHECK(drawn.slots[3].left == drawn.slots[0].left);
       CHECK(drawn.text_rect(3).right - drawn.text_rect(3).left ==
             natural_width(real, eight, popup_dpi));
-      // The numbered cell is allowed its label on top of the eight, and nothing more.
-      const int label_width = natural_width(real, "1. ", popup_dpi);
+      // The numbered cell is allowed the smaller dotless index plus its gap on top of the
+      // eight, and nothing more.
+      const int label_width = slot_runs_width(real, real.entries[0], popup_dpi).index_width +
+                              slot_runs_width(real, real.entries[0], popup_dpi).gap_width;
       const int numbered_width = drawn.text_rect(0).right - drawn.text_rect(0).left;
       const int unnumbered_width = drawn.text_rect(3).right - drawn.text_rect(3).left;
       CHECK(numbered_width - unnumbered_width >= label_width - 1);
