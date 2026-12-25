@@ -22,11 +22,11 @@ repository entry point only.
 
 - `include/fusion/core.hpp` — portable FusionCore public model (Key/Kind/Result/Ticket, …).
 - `include/fusion/host.hpp` — Stage 2 `fusion::Host` Host-side boundary (backend `Intent` → Core operations).
-- `include/fusion/backend.hpp` — Stage 3B/4A/5 `fusion::Backend` interface and `BackendStimulus`/`BackendBatch`/`BackendOperation` types, plus the Stage 5 `CandidatePage`/`CandidateEntry`/`CandidateLayout` page projection and the non-key candidate action stimulus types.
-- `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is defined there (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows).
+- `include/fusion/backend.hpp` — Stage 3B/4A/5 `fusion::Backend` interface and `BackendStimulus`/`BackendBatch`/`BackendOperation` types, plus the Stage 5 `CandidatePage`/`CandidateEntry`/`CandidateLayout` page projection and the non-key candidate action stimulus types. R76 part 1 defines the input-mode enum once at this lowest shared layer (`InputModeCode` unknown=0, inactive=1, shuangpin=2, pinyin=3, other active=4, `input_mode_bits_mask=0x7F`, `classify_input_mode`) plus `Backend::bind_with_mode` and `BackendBatch::mode` for display-only mode transport (legacy `context_was_active` unchanged).
+- `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is defined there (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows; later revisions up to 10 added dictionary/settings fields; R76 part 1 raises it 10→11 for the per-context input-mode code in `BindResponse` and `SendResponse`, while `settings_api_version` stays 5).
 - `include/fusion/tray_settings_request.hpp` — R75/D093 single naming authority for the private, versioned, asynchronous, payload-free candidate-window Settings request and availability notification. Its registered message names carry the installation version directory, user SID and session id; the TIP and `FusionTray` share only this header, including the tray window's readiness property (`FusionTraySettingsReady-v1`, set only while the tray can handle Settings and removed before a withdrawal broadcast) and the single token-to-SID helper.
 - `src/core.cpp` — FusionCore implementation.
-- `src/tsf/` — Stage 2.5 real TSF/COM development shell (`FusionTsf` DLL): service, edit sessions, key map, semantic adapter, diagnostics, registration; `lifecycle.hpp` (Stage 4C) holds the lifecycle obligation table and the teardown summary shared by the sinks and their tests; `candidate_view.{hpp,cpp}` (Stage 5, refreshed in R75) is the in-process candidate surface split by responsibility into `candidate_view.cpp` (lifetime, reflow, window messages, tray bridge and hit testing), `candidate_view_paint.cpp` (panel drawing) and `candidate_view_detail.cpp` (full-text box, shared wrapping and pointer crossing). Geometry, displayed runs and half-open hit targets live once in the portable `candidate_layout.hpp`; colours, contrast and High Contrast live once in `candidate_palette.{hpp,cpp}`, shared by the panel and the detail box. A pointer hit reports a non-key action, while the gear bypasses candidate dispatch and asks a compatible live tray for its existing Settings action (the DLL links only GDI32/USER32 for the surface, never Fcitx/LibIME); `display_attribute.{hpp,cpp}` + `preedit_presentation.hpp` present the Fcitx preedit format as TSF display attributes and the engine cursor as the composition caret. `candidate_view_shapes.hpp` is the private R75 antialiasing rasteriser for the gear, chevrons and selection block: each shape is sampled 8×8 into a coverage mask and blended with the actual background into a 32-bit DIB with `SetDIBitsToDevice`, writing only non-zero-coverage pixels so background pixels of a mask never erase anything underneath. The selection rasterises one radius×radius corner tile keyed by radius, mirrors it to the four corners and fills the rest solid (the same pixels as the full rounded rectangle); the per-view cache stays bounded at 64 entries and is released with the view (no GDI object, GDI+/Direct2D or process-wide library state). The TSF DLL builds on WIN32+MSVC regardless of `FUSION_WITH_FCITX5`. When `FUSION_WITH_FCITX5` is ON, it additionally links the IPC backend to talk to FusionHost.exe.
+- `src/tsf/` — Stage 2.5 real TSF/COM development shell (`FusionTsf` DLL): service, edit sessions, key map, semantic adapter, diagnostics, registration; `lifecycle.hpp` (Stage 4C) holds the lifecycle obligation table and the teardown summary shared by the sinks and their tests; `candidate_view.{hpp,cpp}` (Stage 5, refreshed in R75) is the in-process candidate surface split by responsibility into `candidate_view.cpp` (lifetime, reflow, window messages, tray bridge and hit testing), `candidate_view_paint.cpp` (panel drawing) and `candidate_view_detail.cpp` (full-text box, shared wrapping and pointer crossing). Geometry, displayed runs and half-open hit targets live once in the portable `candidate_layout.hpp`; colours, contrast and High Contrast live once in `candidate_palette.{hpp,cpp}`, shared by the panel and the detail box. A pointer hit reports a non-key action, while the gear bypasses candidate dispatch and asks a compatible live tray for its existing Settings action (the DLL links only GDI32/USER32 for the surface, never Fcitx/LibIME); `display_attribute.{hpp,cpp}` + `preedit_presentation.hpp` present the Fcitx preedit format as TSF display attributes and the engine cursor as the composition caret. `candidate_view_shapes.hpp` is the private R75 antialiasing rasteriser for the gear, chevrons and selection block: each shape is sampled 8×8 into a coverage mask and blended with the actual background into a 32-bit DIB with `SetDIBitsToDevice`, writing only non-zero-coverage pixels so background pixels of a mask never erase anything underneath. The selection rasterises one radius×radius corner tile keyed by radius, mirrors it to the four corners and fills the rest solid (the same pixels as the full rounded rectangle); the per-view cache stays bounded at 64 entries and is released with the view (no GDI object, GDI+/Direct2D or process-wide library state). The TSF DLL builds on WIN32+MSVC regardless of `FUSION_WITH_FCITX5`. When `FUSION_WITH_FCITX5` is ON, it additionally links the IPC backend to talk to FusionHost.exe. R76 part 1 adds the input-mode provider in its own files: `input_indicator_decision.hpp` (pure display table), `input_indicator.{hpp,cpp}` (`GUID_LBI_INPUTMODE` button, lifetime/notification controller and icon resources); `service.cpp` only projects the focused context's already-observed facts into it and holds no language-bar item implementation.
 - `src/ipc/` — Stage 4A IPC transport: `pipe_client.{hpp,cpp}` (overlapped I/O client), `pipe_server.{hpp,cpp}` (per-connection multi-instance server, Host-side only), `pipe_security.{hpp,cpp}` (per-user pipe name, server identity verification, security descriptor), `ipc_backend.{hpp,cpp}` (Backend over IPC).
 - `src/host/` — Stage 4A FusionHost.exe: `main.cpp` (entry point), `host_server.{hpp,cpp}` (multi-client accept loop, per-connection threads, backend mutex, context remapping).
 - `src/fcitx/` — Host-side real Fcitx backend: `backend.cpp` (Fcitx thread, InputContext frontend, dispatch and candidate actions) and `candidate_projection.{hpp,cpp}` (the engine's candidate page flattened to the transport `CandidatePage`, observing `Instance::outputFilter` per display field like the mature classic-ui display path).
@@ -221,7 +221,20 @@ powershell -ExecutionPolicy Bypass -File tools/tsf/unregister.ps1 <build>\Fusion
 ```
 
 Activate the service per application through the input-method switcher
-(the entry is named by `kProfileDescription` in `src/tsf/register.cpp`). With `FUSION_TSF_DIAGNOSTICS=1`, technical diagnostics go to `%LOCALAPPDATA%\fusion-tsf\`
+(the entry is named by `kProfileDescription` in `src/tsf/register.cpp`, now
+`kFusionProductLabel` = `Fusion 输入法` in R76 part 1). R76 part 1 keeps CLSID
+`{8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}`, profile GUID
+`{D4A1F6B2-3C58-4E77-8A90-1B5D9C06E4F1}`, DLL paths, COM mechanics, the installed-keyboard
+language loop and `EnableLanguageProfile` unchanged, replaces both the COM class default
+label and `kProfileDescription` with `Fusion 输入法`, passes the installed DLL path and
+brand icon index `0` (`IDI_FUSION_BRAND` = 1001, first icon group in `FusionTsf.rc`) to
+`RegisterProfile`, and adds `GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT` alongside the three existing
+categories (`GUID_TFCAT_TIP_KEYBOARD`, `GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER`,
+`GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT`) with symmetric `UnregisterCategory`. Part 1 removes no
+profile or list item, calls no language-list API and changes no cleanup/inventory logic
+(those belong to part 2). `set_registration_deps_for_tests` injects fake profile/category
+managers and registry callbacks for `tests/r76_registration.cpp` only (default `nullptr`
+is always used by the product). With `FUSION_TSF_DIAGNOSTICS=1`, technical diagnostics go to `%LOCALAPPDATA%\fusion-tsf\`
 in `fusion-tsf-<pid>.log` and `fusion-summary-tsf-<pid>.log`. Setting `FUSION_TSF_LOG`
 selects the exact detail path and a sibling `fusion-summary-<basename>` (add `.log` if absent).
 The summary starts with `PROCESS exe=<name>`, the executable basename only, sanitized
@@ -329,7 +342,7 @@ existing `FusionCore` ledger.
 **Identity.** `HostServer` owns one incarnation identity per Host process/instance
 (a PoC engineering value from process id + monotonic clock + a process-local sequence; 0 is
 reserved for "no incarnation"). The Hello response publishes it and every Host response
-payload is prefixed with it (`[8 bytes: host_incarnation]`, `protocol_version` raised to 2 in Stage 4B, 3 in Stage 5, 4 at the Stage 5 closure). The
+payload is prefixed with it (`[8 bytes: host_incarnation]`, `protocol_version` raised to 2 in Stage 4B, 3 in Stage 5, 4 at the Stage 5 closure, and later to 10 and to 11 in R76 part 1). The
 client refuses a response whose incarnation is not the one its connection established, and
 `LinkStatus` exposes `{state, host_incarnation, connection_generation}` — the two causal
 distinctions D072 §11 already named.
@@ -638,7 +651,7 @@ and both accept `-TranscriptPath <file>` so the whole run — including the part
 log. A version directory that a process still holds is kept and reported, never force-deleted; a `.ps1` call is checked
 with `$?`/`try`/`catch`, never with `$LASTEXITCODE` (a script call does not set it unless the callee calls `exit`).
 
-Settings and the Host check the exact IPC protocol version during Hello. Windows `0.1.0` adds the required dictionary-import state field in protocol 10. If a newer Settings window meets an older running Host during an upgrade, the handshake refuses the connection before any dictionary request is sent. Relaunch components from the same build after upgrading.
+Settings and the Host check the exact IPC protocol version during Hello. Windows `0.1.0` added the required dictionary-import state field in protocol 10, and R76 part 1 raises `protocol_version` from 10 to 11 for the input-mode bytes while `settings_api_version` stays 5 (compatible range 1..5 unchanged). If a newer Settings window meets an older running Host during an upgrade, the handshake refuses the connection before any dictionary request is sent; an old v10 TIP cannot talk to a v11 Host either (mixed DLLs show no mode item rather than misparsing). Relaunch components from the same build after upgrading.
 
 **Windows release versions.** [`VERSION`](../VERSION) starts at `0.1.0`. Versions in the `0.x` series are for pre-1.0 testing. Increment the patch for each owner-test release and the minor version for a notable feature set. The first public release is `1.0.0`. Tag an owner-test release `v<version>`, mark it as a GitHub pre-release, and title it `Fusion for Windows <version>（测试版）`. Publish only `fusion-windows-<version>-setup.exe` and keep `fusion-windows-<version>.zip` locally as evidence. The package manifest, versioned install directory, installer display version and Settings diagnostics use `<version>+<short commit>` as the build identity. Earlier `owner-test-0.0.0-winui3+…` tags retain their original names.
 
@@ -746,3 +759,146 @@ Known limits at this scope: an old version directory stays locked until the appl
 the task, the pipe, the claim and the stop event are all
 single user × session, so a machine with several interactive users needs the install per user; and the installer is
 unsigned — signing and the distribution channel are still undecided (U4), and no MSI is produced.
+
+## R76 part 1 — Windows input indicator (taskbar mode item)
+
+Authority: `fusion-controller` `docs/windows-input-indicator.md` (D094, D072, D084 U6,
+D089, D092). Part 1 delivers the display side plus additive registration branding; it
+changes no user setting, removes no profile or list item and adds no click action.
+
+**Wire v11 (`protocol_version` 10→11 in C++ and C# together, `settings_api_version` 5).**
+`BindResponse` is 2 bytes (`[acceptance byte][mode byte]`, refusal mode = 0). `SendResponse`
+(`BackendBatch` fixed header byte 41) packs legacy `context_was_active` in bit 0 and an
+unsigned 7-bit mode code in bits 1–7 (`input_mode_bits_mask = 0x7F`). Mode codes are
+0 unknown, 1 inactive, 2 active shuangpin, 3 active pinyin, 4 other active; codes 5..127
+are reserved and carried verbatim on the wire (`0x7F` mask) but displayed as unknown
+(BrandOnly). `InputModeCode` and `classify_input_mode` are defined once in
+`include/fusion/backend.hpp` and used by both Host and TIP; classification tests the active
+flag before the method name because an inactive (off-slot) method can still be named
+`pinyin`/`shuangpin`. Both `IpcBackend` and `FcitxBackend` implement `bind_with_mode`
+(the base class default calls `bind` and returns mode 0 so existing fake backends compile
+unchanged), and `IpcBackend::bind` / `FcitxBackend::bind` delegate to it. Mode is sampled on
+the engine thread for that context *before* repeat suppression at activation (after bind)
+and on every accepted dispatch (key including forward/modifier release, and candidate
+action), and returned with that call's result. Indicator mode never consumes the
+`ENGINE_STATE` queue, never changes `context_was_active` or `CachedMode` (R44/R53/R71) and
+never changes R52 log sampling/suppression/history or Reset/Unbind replies. There is no
+background probe, no method string on the wire and no extra RPC. Wire assertions updated
+for v11 are only the design-listed ones in `stage4a_ipc.cpp`, `stage4b_reconnect.cpp` and
+`ProtocolVersionTests.cs`.
+
+**Per-binding samples (`SemanticController`).** `semantic.cpp/.hpp` stores a `ModeSample`
+(mode, backend session id, `Binding`, stimulus id (0 for bind), Host incarnation,
+connection generation) plus a monotonically increasing `mode_epoch_` fence and a
+refusal/link-loss latch. Bind records a bind sample (refusal latches `英`); rebind in
+`ensure_semantic_ready` replaces the sample only when link incarnation/generation did not
+move during rebind; accepted real (non-transport, non-Reject) dispatch replies record a
+sample only if binding, session, stimulus, link incarnation/generation and `mode_epoch_`
+all still match after any re-entrant callback and stimulus is not older than the stored
+sample. Invalid/transport-generated/Reject results invalidate via the existing reset path.
+Samples are discarded on link loss, incarnation fence, executed backend reset, context
+replace (which then binds fresh) and destroy; dropped releases (not admitted) leave the last
+observation untouched. `indicator_mode_view()` performs local reads only (link atomics,
+cached session id, `healthy()` local flag) and never dials, binds or probes the Host. Its
+output is read *only* by Display: key admission, T/K answers, routing, modifier admission,
+composition, recovery and `engine_has_work_for` never read it, and `context_was_active` is
+independent of the displayed glyph (an active non-pinyin/shuangpin method or an inactive
+off-slot can diverge). Focus change alone queries nothing.
+
+**Pure display decision (`src/tsf/input_indicator_decision.hpp`).**
+`decide_indicator_glyph(const IndicatorDisplayInput&)` is a pure function applying the
+design table in strict order, after resolving focus:
+1. Another IME selected / Fusion deactivated (`fusion_active == false`) → `Withdraw`.
+2. Observed Ctrl+Space close (`keyboard_open == false`, including before the first key) →
+   `English` (`英`); reopen recomputes from the still-valid current sample (never forces
+   activation or guesses a toggle).
+3. Host absent/restarting/incompatible/link lost (`host_link_established == false`) →
+   `English` once disconnection/refusal is observed (idle failure may surface on next
+   normal operation); recovery comes only from a new accepted bind/sample.
+4. Sensitive/password scope (cached `InputScopeClass::Sensitive` only; `Unknown` InputScope
+   is not treated as password), keyboard disabled, empty context or missing context →
+   `English` once the block is known.
+5. Eligible context without a sample yet (lazy context awaiting ordinary bind, or
+   BrandOnly/unknown observation including active unsupported method `mode 4` and
+   reserved codes `> 4`) → `BrandOnly` until known.
+6. Inactive sample (including Shift to English, even when the off-slot is named pinyin or
+   shuangpin) → `English`, updated on the actual reply.
+7. Active shuangpin / full pinyin (including Shift back) → `Shuangpin` (`双`) / `Pinyin`
+   (`拼`); dropped release keeps the prior observation.
+
+`BrandOnly` renders the static monochrome brand F (`IDI_FUSION_BRAND`) with neutral
+accessible text `L"Fusion 输入法"` rather than claiming a mode glyph.
+
+**Language-bar item and lifetime (`src/tsf/input_indicator.{hpp,cpp}`).**
+Implements `ITfLangBarItemButton` and `ITfSource` for `GUID_LBI_INPUTMODE`
+(`{2C77A81E-41CC-4178-A3A7-5F8A987568E6}`, declared in `<ctffunc.h>` and resolved from
+`uuid.lib`, which `FusionTsf` already links). `GetInfo` sets `guidItem` =
+`GUID_LBI_INPUTMODE`, `clsidService` = Fusion CLSID, `dwStyle` = `TF_LBI_ICON | TF_LBI_TOOLTIP`
+and `szDescription` = `L"Fusion 输入法"`. Accessible text and tooltip come from
+`GetText`/`GetTooltipString` (independent `SysAllocString` BSTRs): `Fusion 输入法（双）`,
+`Fusion 输入法（拼）`, `Fusion 输入法（英）` for the three mode glyphs and neutral
+`Fusion 输入法` for `BrandOnly`/`Withdraw`. `OnClick`, `InitMenu`, `OnMenuSelect` and
+`Show` are inert `S_OK` no-ops (Windows keeps its own switcher).
+
+`InputIndicatorController` mounts the item at `Activate` *after* U6
+`declare_keyboard_open("activation")` and existing sinks, and tears it down first in
+`Deactivate` and `~TextService`. U6 still declares open once at activation and once per new
+document manager; Display never writes open/close or conversion compartments, never opens
+an edit session and never requests text. `service.cpp` `refresh_input_indicator()` only
+projects facts on focus/open-close/key/release/candidate-action notifications (and
+observed `note_openclose_change`): resolves focus via `GetFocus`→`GetTop`→`find_entry`
+(lookup only, never creates lazy entries or binds), reads cached `openclose_state_` and
+`entry->input_scope`, reads `keyboard_disabled`/`empty_context` compartment `GetValue`
+flags directly without `InputScopeProbe`, and calls `entry->semantic.indicator_mode_view()`.
+
+Notifications and icon resources:
+- Notifies the advised `ITfLangBarItemSink` via `OnUpdate` once per effective rendering
+  change and zero times for identical state. After `AddItem` (where the shell already read
+  initial icon/text) no redundant `OnUpdate` is sent. Glyph changes send
+  `TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP`; visual-only changes (HC or DPI pixels while
+  glyph unchanged) send `TF_LBI_ICON`. Non-HC system foreground/background changes are not
+  part of the rendering signature, so they emit zero notifications.
+- Visual resources are re-evaluated on `refresh_visual_resources()` (from projection
+  events), on explicit calls, and on the next `GetIcon` request. No theme, DPI, runtime or
+  process-wide library state is changed; candidate-window colours, ownership, tray
+  signalling and lifetime are never shared with the mode provider.
+- `GetIcon` returns an independent caller-owned `HICON` on every call (caller calls
+  `DestroyIcon`), never a `LR_SHARED`/cached handle. Size maps shell small-icon DPI
+  (`MulDiv(16, dpi, 96)` clamped to 16..48): 96/120/144/192/240/288 DPI →
+  16/20/24/32/40/48 px. Default glyphs load embedded 32-bit alpha ICO families (original
+  artwork from step b). In High Contrast, dynamic glyphs (双/拼/英) are recolored to system
+  `COLOR_WINDOWTEXT` foreground on `COLOR_WINDOW` background by alpha-weighted glyph
+  luminance coverage into a fresh DIB; `BrandOnly` uses the static monochrome brand F (black
+  F on white tile, verified legible in both HC polarities). An icon failure returns
+  `E_FAIL` with `*phIcon == nullptr` so Windows draws its system fallback.
+- Partial startup, `Withdraw` (another IME selected — item is removed via `RemoveItem` and
+  never covers another IME), `Deactivate`, teardown and re-entrant callbacks all unadvise,
+  remove and release, break sink references and discard pending notifications. The COM
+  item holds only `shared_ptr<InputIndicatorSharedState>` (never a raw controller pointer);
+  teardown sets `alive = false` and clears callbacks before releasing references, so a late
+  shell `GetIcon` or `OnClick` on a still-held reference is safe. `flush_update()` holds a
+  `ComRef` on the sink across `OnUpdate` (safe against re-entrant `UnadviseSink` or
+  `deactivate()`), prevents nested `OnUpdate` (`in_update_`), tracks `sink_generation` so a
+  newly advised sink syncs once, and converges re-entrant real `project()` changes with at
+  most a bounded pass count; mount/unmount re-entry is guarded by `changing_mount_`.
+- Failures never block activation, typing or deactivation. At most one opt-in diagnostic
+  line per failed activation lifetime is emitted through `diag::diagf("INPUT_INDICATOR",
+  "failed reason=%s", fixed_literal)` (only fixed literals such as `no-langbar-mgr`,
+  `add-item-failed`, `icon-load-failed`, `notify-failed`, `remove-item-failed`), with no key,
+  candidate, document, conversion or method text.
+
+**Tests.** `r76_wire_modes` (wire v11 round-trip, bounds, codes and legacy bit semantics),
+`r76_indicator_display` (all mode codes 0..127 table mapping and priority, sample identity,
+rebind/reset/link invalidation, dropped release, `context_was_active` independence and
+zero engine queries across focus churn), `r76_input_indicator` (item contract, accessible
+text, independent icons, 6 DPI sizes, HC polarities and brand contrast, notifications,
+Withdraw, visual re-eval, injected AddItem/icon/notify/RemoveItem failures with ≤1 real
+opt-in log line per failed lifetime audited in file, sink disconnect/re-advise, re-entrant
+GetIcon/GetText/Unadvise/Deactivate/project, and 50 activation/deactivation cycles with exact
+COM sink/manager refs and USER/GDI resource baseline equality), and `r76_registration`
+(injected fake TSF/profile/category/registry seams asserting exact `Fusion 输入法` labels,
+CLSID/profile GUIDs, brand icon path + `cchFile` + index 0, preserved language scope and
+`EnableLanguageProfile`, exact 4 categories and symmetric removal including partial failure,
+and read-only `PrivateExtractIconsW` index-0 brand lookup at 16/20/24/32/40/48 px in
+`FusionTsf.dll`). None of these tests registers anything, touches real TSF managers or
+alters the machine's language list or registry.
