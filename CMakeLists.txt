@@ -74,6 +74,7 @@ if(WIN32 AND MSVC)
     src/tsf/context_registry.cpp
     src/tsf/register.cpp
     src/tsf/dll.cpp
+    src/tsf/FusionTsf.rc
     src/tsf/fusiontsf.def)
   target_include_directories(FusionTsf PRIVATE include src tests "${FUSION_GENERATED_INCLUDE_DIR}")
   target_compile_features(FusionTsf PRIVATE cxx_std_20)
