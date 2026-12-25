@@ -71,6 +71,7 @@ if(WIN32 AND MSVC)
     src/tsf/candidate_palette.cpp
     src/tsf/display_attribute.cpp
     src/tsf/service.cpp
+    src/tsf/input_indicator.cpp
     src/tsf/context_registry.cpp
     src/tsf/register.cpp
     src/tsf/dll.cpp
@@ -247,7 +248,7 @@ if(BUILD_TESTING)
     # R75: the candidate presentation transitions through the real TextService, CandidateView
     # and SemanticController, with test-owned windows and a scripted isolated backend.
     add_executable(candidate_refresh tests/candidate_refresh.cpp
-      src/tsf/key_map.cpp src/tsf/semantic.cpp src/tsf/service.cpp
+      src/tsf/key_map.cpp src/tsf/semantic.cpp src/tsf/service.cpp src/tsf/input_indicator.cpp
       src/tsf/context_registry.cpp src/tsf/candidate_view.cpp src/tsf/candidate_view_paint.cpp
       src/tsf/candidate_view_detail.cpp src/tsf/candidate_palette.cpp
       src/tsf/display_attribute.cpp src/tsf/key_pairing.cpp src/tsf/diag.cpp src/tsf/guids.cpp
@@ -593,7 +594,8 @@ if(BUILD_TESTING)
   endforeach()
   if(WIN32 AND MSVC)
     target_sources(tsf_orchestration PRIVATE tests/tsf_edit_fixture.cpp
-      src/tsf/service.cpp src/tsf/context_registry.cpp src/tsf/candidate_view.cpp
+      src/tsf/service.cpp src/tsf/input_indicator.cpp
+      src/tsf/context_registry.cpp src/tsf/candidate_view.cpp
       src/tsf/candidate_view_paint.cpp src/tsf/candidate_view_detail.cpp src/tsf/candidate_palette.cpp
       src/tsf/display_attribute.cpp src/tsf/key_pairing.cpp src/tsf/diag.cpp src/tsf/guids.cpp)
     target_include_directories(tsf_orchestration PRIVATE "${FUSION_GENERATED_INCLUDE_DIR}")
@@ -632,6 +634,21 @@ if(BUILD_TESTING)
     target_compile_options(r76_indicator_display PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
   add_test(NAME r76_indicator_display COMMAND r76_indicator_display)
+  # R76 language-bar item and lifetime. Always runs (never skips) with injected
+  # langbar manager/sink and icon seams, plus read-only loads from FusionTsf.dll
+  # resources (never registers or advises any real TSF manager).
+  if(WIN32 AND MSVC)
+    add_executable(r76_input_indicator tests/r76_input_indicator.cpp
+      src/tsf/input_indicator.cpp src/tsf/diag.cpp src/tsf/guids.cpp)
+    target_include_directories(r76_input_indicator PRIVATE include src)
+    target_compile_features(r76_input_indicator PRIVATE cxx_std_20)
+    target_compile_definitions(r76_input_indicator PRIVATE UNICODE _UNICODE
+      FUSION_TSF_DLL_PATH="$<TARGET_FILE:FusionTsf>")
+    target_compile_options(r76_input_indicator PRIVATE /W4 /WX /utf-8)
+    target_link_libraries(r76_input_indicator PRIVATE ole32 oleaut32 user32 gdi32 advapi32)
+    add_dependencies(r76_input_indicator FusionTsf)
+    add_test(NAME r76_input_indicator COMMAND r76_input_indicator)
+  endif()
   # Stage 6 WP3 input-method selection is a platform-free decision (no Fcitx
   # instance), so it is tested without the engine.
   add_executable(wp3_input_methods tests/wp3_input_methods.cpp)

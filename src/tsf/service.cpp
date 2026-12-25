@@ -731,6 +731,7 @@ TextService::TextService() {
 }
 
 TextService::~TextService() {
+  input_indicator_.deactivate();
   destroy_all_entries("destroy");
   // TSF deactivates before releasing, so Deactivate has normally closed this window already.
   // Closing it here too is what keeps a wake-up that arrived after the last entry went away from
@@ -842,6 +843,10 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
   // logged change rather than a write that happened before anyone was listening.
   advise_openclose_sink();
   declare_keyboard_open("activation");
+  // R76: mount the mode indicator after U6 open declaration and existing sinks.
+  // activate() absorbs its own failures (never blocks activation); U6 untouched.
+  input_indicator_.activate(thread_mgr_.as<ITfLangBarItemMgr>(IID_ITfLangBarItemMgr).get());
+  refresh_input_indicator();
   diag::diagf("ACTIVATE", "tid=%lu", static_cast<unsigned long>(tid));
   return S_OK;
 }
@@ -852,6 +857,9 @@ STDMETHODIMP TextService::Deactivate() {
   // U6: the next activation starts a new tracking set (the previous window pointers
   // are no longer meaningful).
   open_declarations_.clear();
+  // R76: remove the item, unadvise and release sink/manager references before
+  // the rest of teardown. Never writes any compartment.
+  input_indicator_.deactivate();
   if (thread_mgr_) {
     if (auto keystroke_mgr = thread_mgr_.as<ITfKeystrokeMgr>(IID_ITfKeystrokeMgr)) {
       keystroke_mgr->UnadviseKeyEventSink(client_id_);
@@ -960,6 +968,7 @@ STDMETHODIMP TextService::OnSetFocus(BOOL fForeground) {
   }
   diag::diagf("FOCUS_FOREGROUND", "fg=%d entries=%zu end_context=%d", fForeground ? 1 : 0,
         registry_.size(), obligation.end_context ? 1 : 0);
+  refresh_input_indicator();
   return S_OK;
 }
 
@@ -1136,6 +1145,7 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
   }
   entry->semantic.retire_terminals();
   handling_key_ = false;
+  refresh_input_indicator(); // Shift release reply updates mode on actual reply
   return S_OK;
 }
 
@@ -1199,6 +1209,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
 
   dispatch_key_action(*entry, action, pfEaten, policy_allows, modifier_name(wparam, lparam));
   handling_key_ = false;
+  refresh_input_indicator(); // after reply: projects this context's new mode sample
   return S_OK;
 }
 
@@ -1396,6 +1407,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *pdimFocus, ITfDocumentMgr *
       schedule_async_pump(entry);
     });
   }
+  refresh_input_indicator(); // re-evaluate destination context's own sample; no engine query
   return S_OK;
 }
 
@@ -1425,6 +1437,7 @@ STDMETHODIMP TextService::OnPushContext(ITfContext *pic) {
     // is the moment its layout notifications have to start arriving. Idempotent.
     advise_layout_sink(*entry);
   }
+  refresh_input_indicator(); // stack push changes focused top context
   return S_OK;
 }
 
@@ -1449,6 +1462,7 @@ STDMETHODIMP TextService::OnPopContext(ITfContext *pic) {
     // No edit cookie here either: the reset runs directly.
     flush_backend_reset(*entry, ResetSource::Pop);
   }
+  refresh_input_indicator(); // stack pop re-evaluates exposed context
   return S_OK;
 }
 
@@ -1779,6 +1793,68 @@ void TextService::note_openclose_change() {
   // identity that owns it is the thread, which every log line already carries as `tid=`.
   diag::diagf("OPENCLOSE", "old=%s new=%s source=%s", old_state, new_state,
         take_openclose_self_write() ? "self" : "other");
+  // Observed Ctrl+Space close -> 英 on the observed change; reopen recomputes.
+  refresh_input_indicator();
+}
+
+void TextService::refresh_input_indicator() {
+  if (!input_indicator_.active() || !thread_mgr_)
+    return;
+  // Resolve focus FIRST. GetFocus/GetTop/find_entry only look up existing objects:
+  // they never create a lazy entry, never bind/reconnect and never query engine.
+  IndicatorDisplayInput in;
+  in.fusion_active = true;
+  const int open = openclose_state_.load();
+  if (open >= 0)
+    in.keyboard_open = (open == 1); // -1 unknown is not an observed close
+
+  ComRef<ITfDocumentMgr> document;
+  if (FAILED(thread_mgr_->GetFocus(document.out())) || !document) {
+    in.context_present = false; // missing context -> 英 when block known
+    input_indicator_.project(in);
+    return;
+  }
+  ComRef<ITfContext> top;
+  if (FAILED(document->GetTop(top.out())))
+    top.reset();
+  in.context_present = top.get() != nullptr;
+  ContextEntry *entry = top ? find_entry(top.get()) : nullptr; // lookup only, lazy waits
+  if (entry != nullptr) {
+    const auto mode_view = entry->semantic.indicator_mode_view();
+    in.host_link_established = mode_view.host_link_established;
+    in.mode = mode_view.mode;
+  } else {
+    // Lazy context has no binding sample yet: BrandOnly until ordinary bind.
+    in.host_link_established = true;
+    in.mode = std::nullopt;
+  }
+  // Cached InputScope only: never calls refresh_input_scope (which opens an edit
+  // session) or hard_policy_allows. Unknown InputScope is not Sensitive.
+  in.sensitive_scope = entry != nullptr && entry->input_scope == InputScopeClass::Sensitive;
+  // Existing compartment facts via GetValue only (no edit session, no admission change).
+  if (top) {
+    auto comps = qi<ITfCompartmentMgr>(top.get(), IID_ITfCompartmentMgr);
+    auto read_flag = [&comps](const GUID &guid) -> bool {
+      if (!comps)
+        return false;
+      ComRef<ITfCompartment> compartment;
+      if (FAILED(comps->GetCompartment(guid, compartment.out())) || !compartment)
+        return false;
+      VARIANT value;
+      VariantInit(&value);
+      bool set = false;
+      if (SUCCEEDED(compartment->GetValue(&value))) {
+        set = (value.vt == VT_I4 && value.lVal != 0) ||
+              (value.vt == VT_UI4 && value.uintVal != 0) ||
+              (value.vt == VT_BOOL && value.boolVal != VARIANT_FALSE);
+      }
+      VariantClear(&value);
+      return set;
+    };
+    in.keyboard_disabled = read_flag(GUID_COMPARTMENT_KEYBOARD_DISABLED);
+    in.empty_context = read_flag(GUID_COMPARTMENT_EMPTYCONTEXT);
+  }
+  input_indicator_.project(in);
 }
 
 bool TextService::release_admissible(ContextEntry &entry, const KeyAction &action) {
@@ -2473,6 +2549,7 @@ void TextService::on_candidate_hit(void *entry, std::uint64_t generation, Candid
   }
   sync_candidate_view(*target);
   handling_key_ = false;
+  refresh_input_indicator(); // candidate action sample updates mode on reply
 }
 
 void TextService::on_candidate_settings_request(void *entry, std::uint64_t generation) {
