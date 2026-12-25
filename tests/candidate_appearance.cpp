@@ -540,6 +540,27 @@ int main() {
     for (const auto &slot : drawn.slots)
       CHECK(slot.empty() || (slot.right <= g_work.right && slot.bottom <= g_work.bottom));
 
+    // A work-area change that leaves the panel's own size unchanged must still re-place a
+    // popup that now sits outside the new work area (e.g. resolution reduced or taskbar
+    // enlarged near the bottom edge). Colour-only notifications still do not move it.
+    g_dpi = 96;
+    g_work = RECT{0, 0, 2000, 600};
+    view.show(page, POINT{1950, 560});
+    const int placed_width = view.layout().width;
+    const int placed_height = view.layout().height;
+    RECT before_rect{};
+    GetWindowRect(view.window(), &before_rect);
+    CHECK(before_rect.right - before_rect.left == placed_width);
+    CHECK(before_rect.bottom - before_rect.top == placed_height);
+    g_work = RECT{0, 0, 1200, 400};
+    SendMessageW(view.window(), WM_SETTINGCHANGE, 0, 0);
+    CHECK(view.layout().width == placed_width);
+    CHECK(view.layout().height == placed_height);
+    RECT after_rect{};
+    GetWindowRect(view.window(), &after_rect);
+    CHECK(after_rect.left >= 0 && after_rect.top >= 0);
+    CHECK(after_rect.right <= 1200 && after_rect.bottom <= 400);
+
     // A hidden page never reappears on any of those notifications.
     view.hide();
     CHECK(!view.visible());

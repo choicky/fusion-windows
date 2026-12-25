@@ -502,8 +502,8 @@ and the PNG renderer can supply synthetic values. Drop shadow is kept wherever a
 Contrast; a window whose DWM rounding was not actually applied paints a square outline. Theme, accent,
 system-colour, High Contrast, DPI, display, work-area and tray-availability notifications refresh
 visible surfaces together without changing process-wide state, and a hidden page never reappears from a
-notification. A colour-only refresh repaints without moving the window; a geometry change resizes and
-re-places it. The gear and its separator appear only while a live compatible `FusionTray` of the same
+notification. A colour-only refresh repaints without moving the window; any geometry or work-area
+bounds change resizes and re-places it. The gear and its separator appear only while a live compatible `FusionTray` of the same
 installation version, user and session advertises availability and its live window carries the readiness
 property; the TIP checks that property in both the availability check and the request, and the tray
 ignores requests while not ready or while a session end is pending. A gear press records its target so

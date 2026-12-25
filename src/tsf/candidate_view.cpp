@@ -464,6 +464,7 @@ void CandidateView::refresh_visible(bool allow_move) {
   const int old_width = layout_.width;
   const int old_height = layout_.height;
   const int old_capacity = layout_.row_capacity;
+  const RECT old_work = work_area_;
   const bool was_deferred = tray_available_;
   refresh_palette();
   check_tray_availability();
@@ -474,9 +475,13 @@ void CandidateView::refresh_visible(bool allow_move) {
   // completed measurement: the next existing key or candidate action uses this capacity.
   if (service_ != nullptr && layout_.row_capacity != old_capacity)
     service_->note_candidate_capacity(entry_, generation_, layout_.row_capacity);
-  // Any geometry change must resize and place the window; a colour-only refresh leaves
-  // its position and size alone.
-  if (layout_.width != old_width || layout_.height != old_height)
+  // Any geometry or work-area change must resize and place the window: a panel whose own
+  // width and height happen not to change can still sit outside a shrunken work area or
+  // under a moved taskbar. A colour-only refresh leaves position and size alone.
+  const bool work_changed = old_work.left != work_area_.left || old_work.top != work_area_.top ||
+                            old_work.right != work_area_.right ||
+                            old_work.bottom != work_area_.bottom;
+  if (layout_.width != old_width || layout_.height != old_height || work_changed)
     place_and_paint();
   else
     relayout_and_paint();
@@ -589,7 +594,12 @@ void CandidateView::place_and_paint() {
       x = work_area_.left;
     if (y + height > work_area_.bottom) {
       const int above = anchor_.y - height - gap;
-      y = above >= work_area_.top ? above : (std::max)(work_area_.top, work_area_.bottom - height);
+      // Prefer opening above the anchor when that band is wholly inside the work area; an
+      // anchor outside a shrunken work area can make "above" land outside too.
+      if (above >= work_area_.top && above + height <= work_area_.bottom)
+        y = above;
+      else
+        y = (std::max)(work_area_.top, work_area_.bottom - height);
     }
     if (y < work_area_.top)
       y = work_area_.top;
