@@ -8,8 +8,10 @@
 //   mode: "fixed" (default) repeats one page; "vary" changes the text, and so the selected
 //         width, on every iteration (run without the full-text box).
 //   dpi:  0 (default) keeps the original 96/120 owner-cycle; 96 or 192 pins the display DPI.
-// Output: one RESULT line per metric, with sample count, median and p95 in nanoseconds,
-// plus GDI object counts before/after warm-up and after the cycles.
+// Output: the effective display DPI and work area the view really used; a configuration
+// whose effective display differs from the requested one is printed as not comparable and
+// emits no timing figure. Otherwise one RESULT line per metric, with sample count, median
+// and p95 in nanoseconds, plus GDI object counts before/after warm-up and after the cycles.
 
 #include "fusion/backend.hpp"
 #if defined(R75_BENCH_HAS_SETTINGS)
@@ -46,10 +48,41 @@ namespace {
 
 RECT bench_work = {0, 0, 2000, 600};
 int bench_dpi = 96;
+POINT bench_anchor = {220, 220};
 bool read_bench_display(POINT, HWND, RECT &work, int &dpi) {
   work = bench_work;
   dpi = bench_dpi;
   return true;
+}
+
+// A display-seam view uses the benchmark's injected display verbatim; an older view
+// (2939ac9) has no seam and resolves the real monitor at the anchor itself. Read back the
+// geometry the view actually used so a mismatched run is reported, never mislabelled.
+template <typename View>
+inline constexpr bool has_display_seam =
+    requires(View &view, bool (*reader)(POINT, HWND, RECT &, int &)) {
+      view.set_display_reader(reader);
+    };
+
+template <typename View>
+RECT effective_work_area(const View &view, POINT anchor) {
+  if constexpr (has_display_seam<View>) {
+    (void)view;
+    (void)anchor;
+    return bench_work;
+  } else {
+    (void)view;
+    const HMONITOR monitor = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(monitor, &info))
+      return info.rcWork;
+    return RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  }
+}
+
+bool same_rect(const RECT &a, const RECT &b) {
+  return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
 }
 
 fusion::CandidatePage make_bench_page(bool scroll, fusion::CandidateLayout layout, bool detail) {
@@ -160,8 +193,10 @@ int main(int argc, char **argv) {
 
   bench_work = RECT{0, 0, 2000, 600};
   bench_dpi = pinned_dpi > 0 ? pinned_dpi : 96;
-  std::printf("RESULT config mode=%s dpi=%d owner_interval=%u iterations=%u\n",
-              vary_width ? "vary" : "fixed", pinned_dpi, owner_interval, iterations);
+  std::printf("RESULT config mode=%s requested_dpi=%d requested_work=%ld,%ld,%ld,%ld "
+              "owner_interval=%u iterations=%u\n",
+              vary_width ? "vary" : "fixed", pinned_dpi, bench_work.left, bench_work.top,
+              bench_work.right, bench_work.bottom, owner_interval, iterations);
 
   HWND owner_a = CreateWindowExW(0, L"STATIC", L"bench-owner-a", WS_POPUP, 0, 0, 40, 40,
                                  nullptr, nullptr, nullptr, nullptr);
@@ -198,6 +233,8 @@ int main(int argc, char **argv) {
       }
       std::vector<double> cold_show, cold_paint, warm_show, warm_paint;
       int last_selected_width = -1;
+      bool comparable = true;
+      bool display_checked = false;
       for (unsigned i = 0; i < iterations; ++i) {
         if (vary_width) {
           // Every iteration changes the text length (wrapping 8 back to 1). Vertical panels
@@ -228,11 +265,29 @@ int main(int argc, char **argv) {
           drain();
         }
         const auto start = Clock::now();
-        view.show(page, POINT{220, 220});
+        view.show(page, bench_anchor);
         paint_now(view.window());
         if (detail && view.tip_window() != nullptr)
           paint_now(view.tip_window());
         const auto shown = Clock::now();
+        if (!display_checked) {
+          display_checked = true;
+          const int effective_dpi = view.dpi();
+          const RECT effective_work = effective_work_area(view, bench_anchor);
+          const bool dpi_matches = pinned_dpi <= 0 || effective_dpi == pinned_dpi;
+          const bool work_matches = same_rect(effective_work, bench_work);
+          comparable = dpi_matches && work_matches;
+          std::printf("RESULT display arrangement=%s detail=%d requested_dpi=%d "
+                      "requested_work=%ld,%ld,%ld,%ld effective_dpi=%d "
+                      "effective_work=%ld,%ld,%ld,%ld dpi_matches=%d work_area_matches=%d "
+                      "comparable=%d\n",
+                      name, d, pinned_dpi, bench_work.left, bench_work.top, bench_work.right,
+                      bench_work.bottom, effective_dpi, effective_work.left, effective_work.top,
+                      effective_work.right, effective_work.bottom, dpi_matches ? 1 : 0,
+                      work_matches ? 1 : 0, comparable ? 1 : 0);
+          if (!comparable)
+            break;
+        }
         if (vary_width) {
           const auto &slot = view.layout().slots[0];
           const int selected_width = slot.right - slot.left;
@@ -262,12 +317,18 @@ int main(int argc, char **argv) {
         if (current > gdi_peak)
           gdi_peak = current;
       }
-      report_metric({cold_show}, name, d, "cold", "show_ns");
-      report_metric({warm_show}, name, d, "warm", "show_ns");
-      report_metric({cold_paint}, name, d, "cold", "paint_ns");
-      report_metric({warm_paint}, name, d, "warm", "paint_ns");
-      std::printf("RESULT arrangement=%s detail=%d metric=show_samples n=%zu\n", name,
-                  d, warm_show.size());
+      if (comparable) {
+        report_metric({cold_show}, name, d, "cold", "show_ns");
+        report_metric({warm_show}, name, d, "warm", "show_ns");
+        report_metric({cold_paint}, name, d, "cold", "paint_ns");
+        report_metric({warm_paint}, name, d, "warm", "paint_ns");
+        std::printf("RESULT arrangement=%s detail=%d metric=show_samples n=%zu\n", name,
+                    d, warm_show.size());
+      } else {
+        std::printf("RESULT status arrangement=%s detail=%d comparable=0 "
+                    "reason=display_geometry_mismatch\n",
+                    name, d);
+      }
     }
   }
 #if defined(R75_BENCH_HAS_SETTINGS)
