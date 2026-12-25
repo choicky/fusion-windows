@@ -9,6 +9,7 @@
 #include "tsf/candidate_layout.hpp"
 #include "tsf/candidate_palette.hpp"
 #include "tsf/candidate_view.hpp"
+#include "tsf/candidate_view_shapes.hpp"
 #include "tsf/service.hpp"
 
 #include "candidate_window_layout_detail.hpp"
@@ -106,6 +107,20 @@ struct PixelSurface {
   PixelSurface() = default;
   PixelSurface(const PixelSurface &) = delete;
   PixelSurface &operator=(const PixelSurface &) = delete;
+  void prefill(COLORREF color) {
+    if (bits == nullptr)
+      return;
+    const std::uint8_t r = GetRValue(color);
+    const std::uint8_t g = GetGValue(color);
+    const std::uint8_t b = GetBValue(color);
+    for (int i = 0; i < width * height; ++i) {
+      std::uint8_t *p = bits + static_cast<std::size_t>(i) * 4;
+      p[0] = b;
+      p[1] = g;
+      p[2] = r;
+      p[3] = 0;
+    }
+  }
   COLORREF pixel(int x, int y) const {
     if (x < 0 || y < 0 || x >= width || y >= height || bits == nullptr)
       return CLR_INVALID;
@@ -752,6 +767,254 @@ void check_rendered_pixels() {
   }
 }
 
+// W1: the corner-tile selection mask (mirrored corners plus solid rectangles) must equal
+// the full rounded-rectangle mask pixel for pixel for several widths and both DPIs.
+void check_selection_mask_equivalence() {
+  using namespace fusion;
+  using namespace fusion::tsf;
+  const auto blend_reference = [](COLORREF foreground, COLORREF background, int alpha) {
+    if (alpha >= 255)
+      return foreground;
+    if (alpha <= 0)
+      return background;
+    const auto mix = [alpha](int top, int bottom) {
+      return (top * alpha + bottom * (255 - alpha) + 127) / 255;
+    };
+    return RGB(mix(GetRValue(foreground), GetRValue(background)),
+               mix(GetGValue(foreground), GetGValue(background)),
+               mix(GetBValue(foreground), GetBValue(background)));
+  };
+  for (int dpi : {96, 144}) {
+    g_dpi = dpi;
+    g_work = RECT{0, 0, 1920 * dpi / 96, 1080 * dpi / 96};
+    for (int mode = 0; mode < 3; ++mode) {
+      const bool dark = mode == 1;
+      const bool hc = mode == 2;
+      CandidateView view(read_test_cursor);
+      configure_pixel_view(view, dark, hc);
+      view.set_tray_bridge(CandidateView::no_tray_bridge());
+      CHECK(view.ensure_created(nullptr, nullptr, 0, nullptr, false));
+      for (int spaces : {0, 20, 60, 140}) {
+        CandidatePage page;
+        page.layout = CandidateLayout::Vertical;
+        // Pager controls live in the band above the row, so the selected block spans the full
+        // row width and no control or ellipsis ink overlaps it.
+        page.has_prev = true;
+        page.has_next = true;
+        page.cursor_index = 0;
+        CandidateEntry entry;
+        entry.text.assign(static_cast<std::size_t>(spaces), ' ');
+        page.entries.push_back(entry);
+        view.show(page, POINT{40, 40});
+        const auto &layout = view.layout();
+        const auto palette = view.palette();
+        const auto metrics = layout_metrics_for(view.line_height(), view.dpi());
+        const LayoutRect slot = layout.slots[0];
+        CHECK(!slot.empty());
+        if (slot.empty())
+          continue;
+        const LayoutRect block{slot.left, slot.top + metrics.selection_inset, slot.right,
+                               slot.bottom - metrics.selection_inset};
+        PixelSurface surface;
+        CHECK(capture_panel(view, surface));
+        candidate_view_detail::ShapeMaskSpec spec;
+        spec.kind = candidate_view_detail::ShapeMaskKind::RoundedRect;
+        spec.width = block.right - block.left;
+        spec.height = block.bottom - block.top;
+        spec.radius = metrics.selection_radius;
+        const auto mask = candidate_view_detail::rasterize_shape_mask(spec);
+        int mismatches = 0;
+        for (int y = block.top; y < block.bottom; ++y) {
+          for (int x = block.left; x < block.right; ++x) {
+            const int alpha =
+                mask.coverage[static_cast<std::size_t>(y - block.top) *
+                                  static_cast<std::size_t>(mask.width) +
+                              static_cast<std::size_t>(x - block.left)];
+            const COLORREF want =
+                blend_reference(palette.selection, palette.background, alpha);
+            if (surface.pixel(x, y) != want)
+              ++mismatches;
+          }
+        }
+        CHECK(mismatches == 0);
+      }
+      view.destroy();
+    }
+  }
+}
+
+// W2/W4: every pixel of the one-pixel panel outline outside the rounded corners is the
+// border colour for all arrangements, pager and gear states, appearance modes and 100%/150%.
+// The corner arc is also checked against the 8-DIP window radius (not 10).
+void check_panel_outline() {
+  using namespace fusion;
+  using namespace fusion::tsf;
+  const CandidateLayout layouts[] = {CandidateLayout::Horizontal, CandidateLayout::Vertical,
+                                     CandidateLayout::Horizontal};
+  const CandidateArrangement arrangements[] = {CandidateArrangement::Page,
+                                               CandidateArrangement::Page,
+                                               CandidateArrangement::Scroll};
+  for (int dpi : {96, 144}) {
+    g_dpi = dpi;
+    g_work = RECT{0, 0, 1920 * dpi / 96, 1080 * dpi / 96};
+    for (int mode = 0; mode < 3; ++mode) {
+      const bool dark = mode == 1;
+      const bool hc = mode == 2;
+      for (bool gear : {false, true}) {
+        CandidateView view(read_test_cursor);
+        configure_pixel_view(view, dark, hc);
+        if (gear)
+          view.set_tray_bridge(CandidateView::TrayBridge{always_available_tray, nullptr,
+                                                         nullptr});
+        else
+          view.set_tray_bridge(CandidateView::no_tray_bridge());
+        CHECK(view.ensure_created(nullptr, nullptr, 0, nullptr, false));
+        for (int arrangement = 0; arrangement < 3; ++arrangement) {
+          for (bool pager : {false, true}) {
+            auto page = candidate_window_layout::detail::make_page(layouts[arrangement], 5);
+            page.arrangement = arrangements[arrangement];
+            page.has_prev = pager;
+            page.has_next = pager;
+            page.cursor_index = 0;
+            if (arrangements[arrangement] == CandidateArrangement::Scroll) {
+              page.page_size = 5;
+              page.current_page = 0;
+              page.window_first_page = 0;
+              page.total_pages = 3;
+            }
+            view.show(page, POINT{40, 40});
+            const auto &layout = view.layout();
+            const auto palette = view.palette();
+            const auto metrics = layout_metrics_for(view.line_height(), view.dpi());
+            CHECK(layout.gear.empty() != gear);
+            const int expected_radius = (std::max)(4, 8 * dpi / 96);
+            CHECK(metrics.corner_radius == expected_radius);
+            PixelSurface surface;
+            CHECK(capture_panel(view, surface));
+            const int radius = metrics.corner_radius;
+            const int w = layout.width;
+            const int h = layout.height;
+            int bad = 0;
+            for (int x = radius; x < w - radius; ++x) {
+              if (surface.pixel(x, 0) != palette.border)
+                ++bad;
+              if (surface.pixel(x, h - 1) != palette.border)
+                ++bad;
+            }
+            for (int y = radius; y < h - radius; ++y) {
+              if (surface.pixel(0, y) != palette.border)
+                ++bad;
+              if (surface.pixel(w - 1, y) != palette.border)
+                ++bad;
+            }
+            CHECK(bad == 0);
+            // Reference outline at the 8-DIP window radius: every border pixel in the corner
+            // squares must be the border colour in the rendered panel as well.
+            PixelSurface reference;
+            CHECK(reference.create(w, h));
+            if (reference.bits != nullptr) {
+              RECT full{0, 0, w, h};
+              HBRUSH fill = CreateSolidBrush(palette.background);
+              FillRect(reference.dc, &full, fill);
+              DeleteObject(fill);
+              HPEN pen = CreatePen(PS_SOLID, 1, palette.border);
+              HGDIOBJ old_brush = SelectObject(reference.dc, GetStockObject(NULL_BRUSH));
+              HGDIOBJ old_pen = SelectObject(reference.dc, pen);
+              if (palette.rounded && view.rounded_applied())
+                RoundRect(reference.dc, 0, 0, w, h, expected_radius * 2, expected_radius * 2);
+              else
+                Rectangle(reference.dc, 0, 0, w, h);
+              SelectObject(reference.dc, old_pen);
+              SelectObject(reference.dc, old_brush);
+              DeleteObject(pen);
+              int arc_mismatches = 0;
+              for (int cy = 0; cy < 2; ++cy) {
+                for (int cx = 0; cx < 2; ++cx) {
+                  for (int y = 0; y < radius; ++y) {
+                    for (int x = 0; x < radius; ++x) {
+                      const int px = cx ? w - 1 - x : x;
+                      const int py = cy ? h - 1 - y : y;
+                      if (reference.pixel(px, py) == palette.border &&
+                          surface.pixel(px, py) != palette.border)
+                        ++arc_mismatches;
+                    }
+                  }
+                }
+              }
+              CHECK(arc_mismatches == 0);
+            }
+          }
+        }
+        view.destroy();
+      }
+    }
+  }
+}
+
+// W3: the full-text box fills its whole rectangle before drawing, so every corner pixel
+// outside the rounded arc is the panel background even when the target starts otherwise.
+void check_tip_corners() {
+  using namespace fusion;
+  using namespace fusion::tsf;
+  for (int dpi : {96, 144}) {
+    g_dpi = dpi;
+    g_work = RECT{0, 0, 1920 * dpi / 96, 1080 * dpi / 96};
+    for (int mode = 0; mode < 3; ++mode) {
+      const bool dark = mode == 1;
+      const bool hc = mode == 2;
+      CandidateView view(read_test_cursor);
+      configure_pixel_view(view, dark, hc);
+      CHECK(view.ensure_created(nullptr, nullptr, 0, nullptr, false));
+      CandidatePage page;
+      page.layout = CandidateLayout::Horizontal;
+      page.cursor_index = 0;
+      CandidateEntry entry;
+      entry.label = "1.";
+      entry.text = "1 ";
+      for (int i = 0; i < 20; ++i)
+        entry.text += "很";
+      page.entries.push_back(entry);
+      view.show(page, POINT{40, 40});
+      CHECK(view.tip_window() != nullptr && IsWindowVisible(view.tip_window()));
+      if (view.tip_window() != nullptr) {
+        RECT tip_rect{};
+        GetClientRect(view.tip_window(), &tip_rect);
+        const int w = static_cast<int>(tip_rect.right);
+        const int h = static_cast<int>(tip_rect.bottom);
+        PixelSurface surface;
+        CHECK(surface.create(w, h));
+        surface.prefill(RGB(255, 0, 255));
+        view.paint_tip_surface(surface.dc, w, h);
+        const auto palette = view.palette();
+        const auto metrics = layout_metrics_for(view.line_height(), view.dpi());
+        const int radius = metrics.corner_radius;
+        const bool rounded = palette.rounded && view.tip_rounded_applied();
+        const COLORREF corner_expected = rounded ? palette.background : palette.border;
+        CHECK(surface.pixel(0, 0) == corner_expected);
+        CHECK(surface.pixel(w - 1, 0) == corner_expected);
+        CHECK(surface.pixel(0, h - 1) == corner_expected);
+        CHECK(surface.pixel(w - 1, h - 1) == corner_expected);
+        int leftover = 0;
+        for (int cy = 0; cy < 2; ++cy) {
+          for (int cx = 0; cx < 2; ++cx) {
+            for (int y = 0; y < radius; ++y) {
+              for (int x = 0; x < radius; ++x) {
+                const int px = cx ? w - 1 - x : x;
+                const int py = cy ? h - 1 - y : y;
+                const COLORREF pixel = surface.pixel(px, py);
+                if (pixel != palette.background && pixel != palette.border)
+                  ++leftover;
+              }
+            }
+          }
+        }
+        CHECK(leftover == 0);
+      }
+      view.destroy();
+    }
+  }
+}
+
 } // namespace
 
 int main() {
@@ -1042,6 +1305,9 @@ int main() {
   check_geometry_coverage();
   check_capacity_unchanged();
   check_rendered_pixels();
+  check_selection_mask_equivalence();
+  check_panel_outline();
+  check_tip_corners();
 
   // 8. B5: the palette and rounding seam. A refused compositor rounding falls back to
   //    square outline (rounded_applied false) while the palette keeps its shadow; an

@@ -76,21 +76,34 @@ inline void fill_rect(HDC dc, const LayoutRect &rect, COLORREF color) {
     FillRect(dc, &cell, brush.handle);
 }
 
-inline void draw_rounded_surface(HDC dc, const LayoutRect &rect, COLORREF fill, COLORREF border,
-                                 int radius, bool rounded) {
-  if (rect.empty())
+// One shared paint sequence for both surfaces: fill the whole rectangle with the panel
+// background, draw all content, then draw the one-pixel outline last so no element can cover
+// it and no pixel stays unpainted outside a rounded corner. The outline radius is the window's
+// own DWM rounding radius (8 DIP) when rounding is applied.
+inline void draw_surface_outline(HDC dc, const LayoutRect &rect, COLORREF border, int radius,
+                                 bool rounded) {
+  if (dc == nullptr || rect.empty())
     return;
   RECT cell = to_rect(rect);
-  ScopedBrush brush(fill);
   ScopedPen pen(border);
-  HGDIOBJ previous_brush = SelectObject(dc, brush.handle);
-  HGDIOBJ previous_pen = SelectObject(dc, pen.handle);
+  HGDIOBJ previous_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+  HGDIOBJ previous_pen = pen.handle != nullptr ? SelectObject(dc, pen.handle) : nullptr;
   if (rounded)
     RoundRect(dc, cell.left, cell.top, cell.right, cell.bottom, radius * 2, radius * 2);
   else
     Rectangle(dc, cell.left, cell.top, cell.right, cell.bottom);
-  SelectObject(dc, previous_brush);
-  SelectObject(dc, previous_pen);
+  if (previous_pen != nullptr)
+    SelectObject(dc, previous_pen);
+  if (previous_brush != nullptr)
+    SelectObject(dc, previous_brush);
+}
+
+template <typename Content>
+inline void paint_surface(HDC dc, const LayoutRect &rect, COLORREF background, COLORREF border,
+                          int radius, bool rounded, Content &&content) {
+  fill_rect(dc, rect, background);
+  content();
+  draw_surface_outline(dc, rect, border, radius, rounded);
 }
 
 

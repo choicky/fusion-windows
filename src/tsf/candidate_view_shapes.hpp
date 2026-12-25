@@ -20,7 +20,13 @@
 
 namespace fusion::tsf::candidate_view_detail {
 
-enum class ShapeMaskKind : std::uint8_t { Gear, ChevronLeft, ChevronRight, RoundedRect };
+enum class ShapeMaskKind : std::uint8_t {
+  Gear,
+  ChevronLeft,
+  ChevronRight,
+  RoundedRect,
+  Corner
+};
 
 struct ShapeMaskSpec {
   ShapeMaskKind kind = ShapeMaskKind::Gear;
@@ -59,6 +65,18 @@ inline bool shape_contains(const ShapeMaskSpec &spec, double x, double y) {
   const double cx = w * 0.5;
   const double cy = h * 0.5;
   const double scale = static_cast<double>(spec.scale_q8) / 256.0;
+  if (spec.kind == ShapeMaskKind::Corner) {
+    // One top-left corner tile of a rounded rectangle whose corner radius is the tile
+    // size. Mirrored by the painter, one radius-keyed tile serves all four corners.
+    const double radius = static_cast<double>(spec.radius);
+    if (x < 0.0 || y < 0.0 || x > radius || y > radius)
+      return false;
+    if (radius <= 0.0)
+      return true;
+    const double dx = radius - x;
+    const double dy = radius - y;
+    return dx * dx + dy * dy <= radius * radius;
+  }
   if (spec.kind == ShapeMaskKind::RoundedRect) {
     if (x < 0.0 || y < 0.0 || x > w || y > h)
       return false;
@@ -176,10 +194,14 @@ private:
 };
 
 // Blend the antialiased coverage mask over the actual background and write the result into
-// the destination HDC. No GDI object is created: the temporary 32-bit DIB is handed straight
-// to SetDIBitsToDevice.
+// the destination HDC. Only pixels with non-zero coverage are written: the background pixels
+// of a mask must not erase the panel outline or anything else underneath it. No GDI object
+// is created: a small 32-bit DIB for each contiguous non-zero run is handed straight to
+// SetDIBitsToDevice. `flip_x`/`flip_y` mirror the mask so one corner tile can serve all four
+// corners.
 inline void blend_shape_mask(HDC dc, int dest_left, int dest_top, const ShapeMask &mask,
-                             COLORREF foreground, COLORREF background) {
+                             COLORREF foreground, COLORREF background, bool flip_x = false,
+                             bool flip_y = false) {
   if (dc == nullptr || mask.width <= 0 || mask.height <= 0)
     return;
   const int fr = GetRValue(foreground);
@@ -190,46 +212,62 @@ inline void blend_shape_mask(HDC dc, int dest_left, int dest_top, const ShapeMas
   const int bb = GetBValue(background);
   const int width = mask.width;
   const int height = mask.height;
-  std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) *
-                                    static_cast<std::size_t>(height));
+  std::vector<std::uint32_t> run_pixels(static_cast<std::size_t>(width));
   const auto mix = [](int top, int bottom, int alpha) {
     return (top * alpha + bottom * (255 - alpha) + 127) / 255;
   };
-  for (int row = 0; row < height; ++row) {
-    const std::size_t source_row =
-        static_cast<std::size_t>(row) * static_cast<std::size_t>(width);
-    // SetDIBitsToDevice expects a bottom-up DIB for a positive biHeight.
-    const std::size_t target_row =
-        static_cast<std::size_t>(height - 1 - row) * static_cast<std::size_t>(width);
-    for (int col = 0; col < width; ++col) {
-      const int alpha = mask.coverage[source_row + static_cast<std::size_t>(col)];
-      int r = br;
-      int g = bg;
-      int b = bb;
-      if (alpha == 255) {
-        r = fr;
-        g = fg;
-        b = fb;
-      } else if (alpha > 0) {
-        r = mix(fr, br, alpha);
-        g = mix(fg, bg, alpha);
-        b = mix(fb, bb, alpha);
-      }
-      pixels[target_row + static_cast<std::size_t>(col)] =
-          (static_cast<std::uint32_t>(r) << 16) | (static_cast<std::uint32_t>(g) << 8) |
-          static_cast<std::uint32_t>(b);
-    }
-  }
   BITMAPINFO info{};
   info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  info.bmiHeader.biWidth = width;
-  info.bmiHeader.biHeight = height;
   info.bmiHeader.biPlanes = 1;
   info.bmiHeader.biBitCount = 32;
   info.bmiHeader.biCompression = BI_RGB;
-  SetDIBitsToDevice(dc, dest_left, dest_top, static_cast<DWORD>(width),
-                    static_cast<DWORD>(height), 0, 0, 0, static_cast<UINT>(height),
-                    pixels.data(), &info, DIB_RGB_COLORS);
+  for (int row = 0; row < height; ++row) {
+    const int source_row = flip_y ? height - 1 - row : row;
+    const std::size_t source_base =
+        static_cast<std::size_t>(source_row) * static_cast<std::size_t>(width);
+    const auto coverage_at = [&](int column) {
+      const int source_column = flip_x ? width - 1 - column : column;
+      return static_cast<int>(mask.coverage[source_base + static_cast<std::size_t>(source_column)]);
+    };
+    int column = 0;
+    while (column < width) {
+      while (column < width && coverage_at(column) == 0)
+        ++column;
+      if (column >= width)
+        break;
+      const int run_start = column;
+      int run_length = 0;
+      while (column < width) {
+        const int alpha = coverage_at(column);
+        if (alpha == 0)
+          break;
+        int r = br;
+        int g = bg;
+        int b = bb;
+        if (alpha == 255) {
+          r = fr;
+          g = fg;
+          b = fb;
+        } else {
+          r = mix(fr, br, alpha);
+          g = mix(fg, bg, alpha);
+          b = mix(fb, bb, alpha);
+        }
+        run_pixels[static_cast<std::size_t>(run_length)] =
+            (static_cast<std::uint32_t>(r) << 16) | (static_cast<std::uint32_t>(g) << 8) |
+            static_cast<std::uint32_t>(b);
+        ++run_length;
+        ++column;
+      }
+      if (run_length <= 0)
+        continue;
+      info.bmiHeader.biWidth = run_length;
+      info.bmiHeader.biHeight = 1;
+      SetDIBitsToDevice(dc, dest_left + run_start, dest_top + row,
+                        static_cast<DWORD>(run_length), 1, 0, 0, 0, 1, run_pixels.data(), &info,
+                        DIB_RGB_COLORS);
+    }
+  }
 }
 
 } // namespace fusion::tsf::candidate_view_detail

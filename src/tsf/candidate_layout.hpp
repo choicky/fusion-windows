@@ -383,7 +383,8 @@ struct LayoutMetrics {
   // R75 appearance and control metrics, all derived once from DPI in layout_metrics_for.
   // The smaller index font is a ratio of the user's own font; the user's text is never
   // shrunk, and the border/inner padding fit inside the existing side_margin allowance.
-  int corner_radius = 10;
+  // DWM CP_ROUND uses 8 DIP, so the drawn outline uses the same scaled radius.
+  int corner_radius = 8;
   int selection_radius = 4;
   int selection_inset = 2;
   int panel_padding = 4;
@@ -409,7 +410,7 @@ inline LayoutMetrics layout_metrics_for(int line_height, int dpi) {
   metrics.pager_width = (std::max)(12, scaled(20));
   metrics.min_vertical_width = (std::max)(60, scaled(180));
   metrics.min_width = (std::max)(24, scaled(40));
-  metrics.corner_radius = (std::max)(4, scaled(10));
+  metrics.corner_radius = (std::max)(4, scaled(8));
   metrics.selection_radius = (std::max)(2, scaled(4));
   metrics.selection_inset = (std::max)(1, scaled(2));
   metrics.panel_padding = (std::max)(1, scaled(4));

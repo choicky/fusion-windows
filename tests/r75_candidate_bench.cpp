@@ -4,7 +4,10 @@
 // pages and an injected display reader, so the same machine, build mode, DPI, fonts, warm-up
 // and iteration count can be repeated on the baseline commit and on the final head.
 //
-// Usage: r75_candidate_bench.exe [iterations] [owner_toggle_interval]
+// Usage: r75_candidate_bench.exe [iterations] [owner_toggle_interval] [mode] [dpi]
+//   mode: "fixed" (default) repeats one page; "vary" changes the text, and so the selected
+//         width, on every iteration (run without the full-text box).
+//   dpi:  0 (default) keeps the original 96/120 owner-cycle; 96 or 192 pins the display DPI.
 // Output: one RESULT line per metric, with sample count, median and p95 in nanoseconds,
 // plus GDI object counts before/after warm-up and after the cycles.
 
@@ -21,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -140,13 +144,20 @@ double elapsed_ns(Clock::time_point from, Clock::time_point to) {
 int main(int argc, char **argv) {
   unsigned iterations = argc > 1 ? static_cast<unsigned>(std::atoi(argv[1])) : 120;
   unsigned owner_interval = argc > 2 ? static_cast<unsigned>(std::atoi(argv[2])) : 20;
+  const char *const mode = argc > 3 ? argv[3] : "fixed";
+  const bool vary_width = std::strcmp(mode, "vary") == 0;
+  int pinned_dpi = argc > 4 ? std::atoi(argv[4]) : 0;
+  if (pinned_dpi < 0 || pinned_dpi > 960)
+    pinned_dpi = 0;
   if (iterations < 10)
     iterations = 10;
   if (owner_interval < 2)
     owner_interval = 2;
 
   bench_work = RECT{0, 0, 2000, 600};
-  bench_dpi = 96;
+  bench_dpi = pinned_dpi > 0 ? pinned_dpi : 96;
+  std::printf("RESULT config mode=%s dpi=%d owner_interval=%u iterations=%u\n",
+              vary_width ? "vary" : "fixed", pinned_dpi, owner_interval, iterations);
 
   HWND owner_a = CreateWindowExW(0, L"STATIC", L"bench-owner-a", WS_POPUP, 0, 0, 40, 40,
                                  nullptr, nullptr, nullptr, nullptr);
@@ -171,20 +182,37 @@ int main(int argc, char **argv) {
                                : fusion::CandidateLayout::Horizontal;
     const char *name = a == 0 ? "horizontal" : (a == 1 ? "vertical" : "scroll");
     for (int d = 0; d < 2; ++d) {
+      if (vary_width && d != 0)
+        continue; // the width-varying mode measures without the full-text box
       const bool detail = d != 0;
-      const auto page = make_bench_page(scroll, layout, detail);
+      auto page = make_bench_page(scroll, layout, detail);
       std::vector<double> cold_show, cold_paint, warm_show, warm_paint;
+      int last_selected_width = -1;
       for (unsigned i = 0; i < iterations; ++i) {
+        if (vary_width) {
+          // 1..8 ideographs: the selected candidate width changes on every iteration,
+          // including the wrap from 8 back to 1, so the selection mask is never reused.
+          const int length = 1 + static_cast<int>(i % 8u);
+          std::string text;
+          for (int c = 0; c < length; ++c)
+            text += "候";
+          for (auto &entry : page.entries) {
+            entry.text = text;
+            entry.comment.clear();
+          }
+        }
         // Every owner_interval cycles: hide, owner replacement, DPI switch, hover, teardown.
         if (i > 0 && i % owner_interval == 0) {
           view.hide();
           drain();
           const HWND next_owner = i % (owner_interval * 2) == 0 ? owner_b : owner_a;
           view.ensure_created(nullptr, nullptr, 0, next_owner, true);
-          bench_dpi = bench_dpi == 96 ? 120 : 96;
-          RECT suggested{0, 0, 500, 300};
-          SendMessageW(view.window(), WM_DPICHANGED,
-                       MAKEWPARAM(bench_dpi, bench_dpi), reinterpret_cast<LPARAM>(&suggested));
+          if (pinned_dpi == 0) {
+            bench_dpi = bench_dpi == 96 ? 120 : 96;
+            RECT suggested{0, 0, 500, 300};
+            SendMessageW(view.window(), WM_DPICHANGED,
+                         MAKEWPARAM(bench_dpi, bench_dpi), reinterpret_cast<LPARAM>(&suggested));
+          }
           drain();
         }
         const auto start = Clock::now();
@@ -193,6 +221,13 @@ int main(int argc, char **argv) {
         if (detail && view.tip_window() != nullptr)
           paint_now(view.tip_window());
         const auto shown = Clock::now();
+        if (vary_width) {
+          const auto &slot = view.layout().slots[0];
+          const int selected_width = slot.right - slot.left;
+          if (slot.empty() || selected_width == last_selected_width)
+            return 5; // the varying mode must change the selected width every iteration
+          last_selected_width = selected_width;
+        }
         const bool was_cold = i < 4;
         (was_cold ? cold_show : warm_show).push_back(elapsed_ns(start, shown));
 
