@@ -69,16 +69,23 @@ inline std::string panel_upper_text(const CandidatePage &page) {
   return page.aux_up + page.panel_preedit;
 }
 
-// Only the final ASCII dot of a decimal index is dropped for display. Digits, empty
-// labels and arbitrary non-index labels survive byte-for-byte; the projection is never
-// mutated, and a detail box uses this same displayed form.
+// For display (including the detail box), a label made of decimal digits, one ASCII dot and
+// optional trailing ASCII spaces is shown as the digits alone: the engine's real labels end
+// in a space ("1. "), and the layout adds the only gap. Empty labels, labels with more than
+// one dot, dot-only labels without digits and arbitrary non-index labels stay byte for byte;
+// the projection is never mutated.
 inline std::string display_index(const std::string &label) {
-  if (label.size() < 2 || label.back() != '.')
+  std::size_t digits = 0;
+  while (digits < label.size() && label[digits] >= '0' && label[digits] <= '9')
+    ++digits;
+  if (digits == 0 || digits >= label.size() || label[digits] != '.')
     return label;
-  for (std::size_t i = 0; i + 1 < label.size(); ++i)
-    if (label[i] < '0' || label[i] > '9')
-      return label;
-  return label.substr(0, label.size() - 1);
+  std::size_t tail = digits + 1;
+  while (tail < label.size() && label[tail] == ' ')
+    ++tail;
+  if (tail != label.size())
+    return label;
+  return label.substr(0, digits);
 }
 
 // The one "too long" cap shared by every arrangement that lays cells out in a row: a cell

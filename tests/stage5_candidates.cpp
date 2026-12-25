@@ -154,7 +154,7 @@ CandidatePage make_page(std::vector<CandidateEntry> entries, std::int32_t cursor
 void mode_page() {
   ScriptBackend backend;
   SemanticController controller(/*context_id=*/1, 64, backend);
-  std::vector<CandidateEntry> entries = {entry("1", "你"), entry("", "", true), entry("2", "祢")};
+  std::vector<CandidateEntry> entries = {entry("1. ", "你"), entry("", "", true), entry("2. ", "祢")};
   backend.queue({preedit("ni"), snapshot(make_page(entries, 0, true))});
   const auto decision = controller.begin_key(char_key('n'), true);
   CHECK(decision.route == SemanticDecision::Route::State);
@@ -179,7 +179,7 @@ void mode_select() {
   ScriptBackend backend;
   SemanticController controller(1, 64, backend);
   backend.queue(
-      {preedit("ni"), snapshot(make_page({entry("1", "你"), entry("2", "祢")}, 1, true))});
+      {preedit("ni"), snapshot(make_page({entry("1. ", "你"), entry("2. ", "祢")}, 1, true))});
   controller.begin_key(char_key('n'), true);
   const std::size_t records_after_state = controller.core().records().size();
 
@@ -204,7 +204,7 @@ void mode_refuse() {
   {
     ScriptBackend backend;
     SemanticController controller(1, 64, backend);
-    backend.queue({preedit("ni"), snapshot(make_page({entry("1", "你")}, 0, false))});
+    backend.queue({preedit("ni"), snapshot(make_page({entry("1. ", "你")}, 0, false))});
     controller.begin_key(char_key('n'), true);
     const int sends_before = backend.sends();
     const auto decision = controller.begin_candidate_action(CandidateAction::Select, 7);
@@ -214,7 +214,7 @@ void mode_refuse() {
   {
     ScriptBackend backend;
     SemanticController controller(1, 64, backend);
-    backend.queue({preedit("ni"), snapshot(make_page({entry("1", "你")}, 0, true))});
+    backend.queue({preedit("ni"), snapshot(make_page({entry("1. ", "你")}, 0, true))});
     controller.begin_key(char_key('n'), true);
     CHECK(controller.displayed_page().has_value());
     backend.incarnation_ = 2; // the link moved to a new Host incarnation
@@ -231,9 +231,9 @@ void mode_refuse() {
 void mode_paging() {
   ScriptBackend backend;
   SemanticController controller(1, 64, backend);
-  backend.queue({preedit("nihao"), snapshot(make_page({entry("1", "你")}, 0, true))});
+  backend.queue({preedit("nihao"), snapshot(make_page({entry("1. ", "你")}, 0, true))});
   controller.begin_key(char_key('n'), true);
-  backend.queue({snapshot(make_page({entry("1", "泥"), entry("2", "倪")}, 0, false, true))});
+  backend.queue({snapshot(make_page({entry("1. ", "泥"), entry("2. ", "倪")}, 0, false, true))});
   const auto decision = controller.begin_candidate_action(CandidateAction::PageNext, -1);
   CHECK(decision.route == SemanticDecision::Route::State ||
         decision.route == SemanticDecision::Route::Pass);
@@ -252,7 +252,7 @@ void mode_paging() {
 void mode_truncation() {
   {
     CandidatePage page;
-    page.entries = {entry("1", "你"), entry("2", "祢"), entry("3", "倪")};
+    page.entries = {entry("1. ", "你"), entry("2. ", "祢"), entry("3. ", "倪")};
     page.cursor_index = 1; // inside the retained prefix
     page.truncated = true;
     page.normalize_cursor_to_retained_prefix();
@@ -260,7 +260,7 @@ void mode_truncation() {
   }
   {
     CandidatePage page;
-    page.entries = {entry("1", "你"), entry("2", "祢")};
+    page.entries = {entry("1. ", "你"), entry("2. ", "祢")};
     page.cursor_index = 2; // exactly at the truncation boundary: not retained
     page.truncated = true;
     page.normalize_cursor_to_retained_prefix();
@@ -268,7 +268,7 @@ void mode_truncation() {
   }
   {
     CandidatePage page;
-    page.entries = {entry("1", "你")};
+    page.entries = {entry("1. ", "你")};
     page.cursor_index = 7; // beyond the retained prefix
     page.truncated = true;
     page.normalize_cursor_to_retained_prefix();
@@ -276,7 +276,7 @@ void mode_truncation() {
   }
   {
     CandidatePage page; // no cursor stays no-highlight
-    page.entries = {entry("1", "你"), entry("2", "祢")};
+    page.entries = {entry("1. ", "你"), entry("2. ", "祢")};
     page.cursor_index = -1;
     page.normalize_cursor_to_retained_prefix();
     CHECK(page.cursor_index == -1);
@@ -293,7 +293,7 @@ void mode_truncation() {
   {
     ScriptBackend backend;
     SemanticController controller(1, 64, backend);
-    CandidatePage page = make_page({entry("1", "你"), entry("2", "祢"), entry("3", "倪")}, 2, true);
+    CandidatePage page = make_page({entry("1. ", "你"), entry("2. ", "祢"), entry("3. ", "倪")}, 2, true);
     page.truncated = true;
     page.normalize_cursor_to_retained_prefix();
     backend.queue({preedit("ni"), snapshot(std::move(page))});
@@ -319,7 +319,7 @@ void mode_focus() {
   ScriptBackend backend;
   SemanticController controller(1, 64, backend);
   backend.queue(
-      {preedit("ni"), snapshot(make_page({entry("1", "你"), entry("2", "祢")}, 0, true))});
+      {preedit("ni"), snapshot(make_page({entry("1. ", "你"), entry("2. ", "祢")}, 0, true))});
   CHECK(controller.begin_key(char_key('n'), true).route == SemanticDecision::Route::State);
   const std::uint64_t context_id = controller.context_id();
   const Binding binding = controller.core().binding();
@@ -338,7 +338,7 @@ void mode_focus() {
 
   // Focus returns: a normal state/update re-presents and selection still works.
   backend.queue(
-      {preedit("ni"), snapshot(make_page({entry("1", "你"), entry("2", "祢")}, 1, false))});
+      {preedit("ni"), snapshot(make_page({entry("1. ", "你"), entry("2. ", "祢")}, 1, false))});
   const auto again = controller.begin_key(char_key('i'), true);
   CHECK(again.route == SemanticDecision::Route::State);
   CHECK(again.page.has_value());
@@ -414,7 +414,7 @@ void mode_preedit() {
     const std::vector<TextSegment> segments = {{5, text_format::highlight | text_format::underline},
                                                {1, text_format::underline}};
     backend.queue({styled_preedit("ni hao", segments, 0),
-                   snapshot(make_page({entry("1", "你好")}, 0, false))});
+                   snapshot(make_page({entry("1. ", "你好")}, 0, false))});
     const auto decision = controller.begin_key(char_key('o'), true);
     CHECK(decision.route == SemanticDecision::Route::State);
     CHECK(decision.frontend.size() == 1);
@@ -441,7 +441,7 @@ void mode_preedit() {
     ScriptBackend backend;
     SemanticController controller(1, 64, backend);
     backend.queue({styled_preedit("你hao", {{6, text_format::underline}}, 3),
-                   snapshot(make_page({entry("1", "好")}, 0, false))});
+                   snapshot(make_page({entry("1. ", "好")}, 0, false))});
     const auto decision = controller.begin_key(char_key('h'), true);
     CHECK(decision.route == SemanticDecision::Route::State);
     const auto layout = layout_preedit(decision.frontend[0].operation.text,
@@ -463,7 +463,7 @@ void mode_preedit() {
     ScriptBackend backend;
     SemanticController controller(1, 64, backend);
     backend.queue({styled_preedit("你", {{3, text_format::underline}}, 1),
-                   snapshot(make_page({entry("1", "你")}, 0, false))});
+                   snapshot(make_page({entry("1. ", "你")}, 0, false))});
     const auto decision = controller.begin_key(char_key('n'), true);
     CHECK(decision.route == SemanticDecision::Route::CancelledRecovery);
     CHECK(!controller.displayed_page().has_value());
@@ -486,7 +486,7 @@ void mode_panel() {
   ScriptBackend backend;
   SemanticController controller(1, 64, backend);
   // Stroke filter shape: candidates plus the typed strokes in auxUp.
-  CandidatePage stroke = make_page({entry("1", "你")}, 0, false);
+  CandidatePage stroke = make_page({entry("1. ", "你")}, 0, false);
   stroke.aux_up = "[Stroke Filtering]h";
   backend.queue({preedit("ni"), snapshot(stroke)});
   CHECK(controller.begin_key(char_key('`'), true).route == SemanticDecision::Route::State);
@@ -541,14 +541,14 @@ void mode_comment() {
            measure(entry.text) +
            (entry.comment.empty() ? 0 : measure(" ") + measure(entry.comment));
   };
-  CandidateEntry first = entry("1", "你");
+  CandidateEntry first = entry("1. ", "你");
   first.comment = "(ni)";
-  CandidateEntry second = entry("2", "你");
+  CandidateEntry second = entry("2. ", "你");
   second.comment = "(nǐ)";                 // same text, distinguished only by the engine comment
-  CandidateEntry third = entry("3", "尼"); // empty comment: nothing appended
-  CHECK(slot_full_text(first) == "1 你 (ni)");
-  CHECK(slot_full_text(third) == "3 尼");
-  CHECK(slot_main_text(second) == "2 你");
+  CandidateEntry third = entry("3. ", "尼"); // empty comment: nothing appended
+  CHECK(slot_full_text(first) == "1.  你 (ni)");
+  CHECK(slot_full_text(third) == "3.  尼");
+  CHECK(slot_main_text(second) == "2.  你");
 
   for (const auto layout_kind : {CandidateLayout::Horizontal, CandidateLayout::Vertical}) {
     CandidatePage page = make_page({first, entry("", "", true), second, third}, 2, true);

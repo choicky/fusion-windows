@@ -100,7 +100,7 @@ fusion::CandidatePage make_bench_page(bool scroll, fusion::CandidateLayout layou
   page.cursor_index = 0;
   for (int index = 0; index < 10; ++index) {
     fusion::CandidateEntry entry;
-    entry.label = std::to_string(index + 1) + ".";
+    entry.label = std::to_string(index + 1) + ". ";
     entry.text = "候选" + std::to_string(index + 1);
     entry.comment = "c" + std::to_string(index);
     page.entries.push_back(std::move(entry));

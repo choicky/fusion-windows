@@ -54,7 +54,7 @@ CandidatePage make_page(int entries) {
   page.cursor_index = 0;
   for (int index = 0; index < entries; ++index) {
     CandidateEntry entry;
-    entry.label = std::to_string(index + 1) + ".";
+    entry.label = std::to_string(index + 1) + ". ";
     entry.text = "候选" + std::to_string(index + 1);
     page.entries.push_back(std::move(entry));
   }
@@ -179,7 +179,7 @@ CandidatePage make_scroll_page() {
   page.cursor_index = 0;
   for (int index = 0; index < 5; ++index) {
     CandidateEntry entry;
-    entry.label = std::to_string(index + 1) + ".";
+    entry.label = std::to_string(index + 1) + ". ";
     entry.text = "候选" + std::to_string(index + 1);
     page.entries.push_back(std::move(entry));
   }

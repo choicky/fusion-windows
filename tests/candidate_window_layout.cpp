@@ -168,7 +168,7 @@ fusion::CandidatePage make_scroll_page(int page_size, int rows, int current_row)
       fusion::CandidateEntry entry;
       // Labels exist only on the engine's own page — it is the row the number keys act on.
       if (row == current_row)
-        entry.label = std::to_string(column + 1) + ".";
+        entry.label = std::to_string(column + 1) + ". ";
       entry.text = "候选" + std::to_string(row * page_size + column + 1);
       page.entries.push_back(std::move(entry));
     }
@@ -373,14 +373,17 @@ int wrapped_detail_height_with(const fusion::CandidatePage &page,
     std::string text;
     bool index = false;
   };
+  // Independent expected rule: decimal digits, one dot, optional trailing ASCII spaces -> digits.
   std::string shown = entry.label;
-  if (shown.size() >= 2 && shown.back() == '.') {
-    bool digits = true;
-    for (std::size_t i = 0; i + 1 < shown.size(); ++i)
-      if (shown[i] < '0' || shown[i] > '9')
-        digits = false;
-    if (digits)
-      shown.pop_back();
+  std::size_t digit_end = 0;
+  while (digit_end < shown.size() && shown[digit_end] >= '0' && shown[digit_end] <= '9')
+    ++digit_end;
+  if (digit_end > 0 && digit_end < shown.size() && shown[digit_end] == '.') {
+    std::size_t after = digit_end + 1;
+    while (after < shown.size() && shown[after] == ' ')
+      ++after;
+    if (after == shown.size())
+      shown.resize(digit_end);
   }
   std::vector<Run> runs;
   if (!shown.empty()) {
@@ -620,7 +623,7 @@ void run_r75_layout_regression_checks() {
     page.cursor_index = -1;
     for (int i = 0; i < 10; ++i) {
       CandidateEntry entry;
-      entry.label = std::to_string(i + 1) + ".";
+      entry.label = std::to_string(i + 1) + ". ";
       entry.text = long_text;
       page.entries.push_back(entry);
     }
@@ -647,7 +650,7 @@ void run_r75_layout_regression_checks() {
     page.cursor_index = -1;
     for (int i = 0; i < 10; ++i) {
       CandidateEntry entry;
-      entry.label = std::to_string(i + 1) + ".";
+      entry.label = std::to_string(i + 1) + ". ";
       entry.text = long_text;
       page.entries.push_back(entry);
     }
@@ -764,7 +767,7 @@ void run_r75_layout_regression_checks() {
     page.cursor_index = 0;
     for (int i = 0; i < 5; ++i) {
       CandidateEntry entry;
-      entry.label = std::to_string(i + 1) + ".";
+      entry.label = std::to_string(i + 1) + ". ";
       entry.text = "候" + std::to_string(i);
       page.entries.push_back(entry);
     }
@@ -801,7 +804,7 @@ void run_r75_layout_regression_checks() {
     grid.cursor_index = 0;
     for (int i = 0; i < 10; ++i) {
       CandidateEntry entry;
-      entry.label = std::to_string(i + 1) + ".";
+      entry.label = std::to_string(i + 1) + ". ";
       entry.text = "候" + std::to_string(i);
       grid.entries.push_back(entry);
     }
@@ -1956,7 +1959,7 @@ int main() {
         fusion::CandidateEntry entry;
         // Labels exist only on the row the engine's number keys act on.
         if (row == 1)
-          entry.label = std::to_string(column + 1) + ".";
+          entry.label = std::to_string(column + 1) + ". ";
         entry.text = cells[row][column];
         page.entries.push_back(std::move(entry));
       }
@@ -1971,8 +1974,8 @@ int main() {
     const int inset = layout.text_inset;
     CHECK(inset == metrics.item_inset);
     const int one = bytes.natural(fusion::CandidateEntry{"", "藏", ""}) + 2 * inset;
-    const int numbered = bytes.natural(fusion::CandidateEntry{"1.", "仓", ""}) + 2 * inset;
-    const int label = bytes.label_advance("1."); // smaller "1" plus its gap
+    const int numbered = bytes.natural(fusion::CandidateEntry{"1. ", "仓", ""}) + 2 * inset;
+    const int label = bytes.label_advance("1. "); // smaller "1" plus its gap
     // The cap: eight ideographs of text, plus the inset. The long candidate in row 0 has no
     // label, so that is the whole width its cell may take.
     const int capped = measure("中中中中中中中中") + 2 * inset;
@@ -2043,12 +2046,12 @@ int main() {
     const int inset = metrics.item_inset;
     const int cap = measure(eight) + 2 * inset;
     // The smaller "2" and its gap, outside the unchanged eight-character cap.
-    const int label = bytes.label_advance("2.");
+    const int label = bytes.label_advance("2. ");
 
     fusion::CandidateEntry short_one;
     short_one.text = eight;
     fusion::CandidateEntry numbered;
-    numbered.label = "2.";
+    numbered.label = "2. ";
     numbered.text = twelve;
     fusion::CandidateEntry one_too_many;
     one_too_many.text = nine;
@@ -2140,7 +2143,7 @@ int main() {
     std::vector<fusion::CandidateEntry> grid_cells;
     for (int i = 0; i < 10; ++i) {
       fusion::CandidateEntry entry;
-      entry.label = std::to_string(i % 5 + 1) + ".";
+      entry.label = std::to_string(i % 5 + 1) + ". ";
       entry.text = long_text;
       grid_cells.push_back(std::move(entry));
     }
@@ -2196,7 +2199,7 @@ int main() {
     const std::string nine = "中中中中中中中中中";
     const int inset = metrics.item_inset;
     const int cap = measure(eight) + 2 * inset;
-    const int label = bytes.label_advance("1.");
+    const int label = bytes.label_advance("1. ");
 
     fusion::CandidatePage page;
     page.arrangement = fusion::CandidateArrangement::Scroll;
@@ -2216,7 +2219,7 @@ int main() {
       for (int column = 0; column < 3; ++column) {
         fusion::CandidateEntry entry;
         if (row == 0)
-          entry.label = std::to_string(column + 1) + ".";
+          entry.label = std::to_string(column + 1) + ". ";
         entry.text = cells[row][column];
         page.entries.push_back(std::move(entry));
       }
@@ -2245,7 +2248,7 @@ int main() {
     // The panel width still comes from the column widths, not from the cells: column 0 is the
     // numbered long candidate, column 1 the eight ideographs, column 2 a numbered character.
     const int sum = (cap + label) + cap +
-                    (bytes.natural(fusion::CandidateEntry{"3.", "舱", ""}) + 2 * inset);
+                    (bytes.natural(fusion::CandidateEntry{"3. ", "舱", ""}) + 2 * inset);
     CHECK(layout.width == 2 * metrics.side_margin + sum + 2 * metrics.item_gap);
     // A click anywhere in a cell is still that cell.
     for (std::size_t index = 0; index < layout.slots.size(); ++index) {

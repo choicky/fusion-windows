@@ -49,6 +49,36 @@ void (*g_settings_hook)(void *, std::uint64_t) = nullptr;
 HRESULT WINAPI refuse_dwm(HWND, DWORD, LPCVOID, DWORD) { return E_FAIL; }
 HRESULT WINAPI accept_dwm(HWND, DWORD, LPCVOID, DWORD) { return S_OK; }
 
+struct DwmCallRecord {
+  HWND hwnd = nullptr;
+  DWORD attr = 0;
+  DWORD value = 0;
+};
+std::vector<DwmCallRecord> g_dwm_calls;
+
+HRESULT record_dwm_impl(HWND hwnd, DWORD attr, LPCVOID data, DWORD size, bool fail_round,
+                        bool fail_border) {
+  DWORD value = 0;
+  if (data != nullptr && size == sizeof(DWORD))
+    value = *static_cast<const DWORD *>(data);
+  g_dwm_calls.push_back(DwmCallRecord{hwnd, attr, value});
+  if (fail_round && attr == 33)
+    return E_FAIL;
+  if (fail_border && attr == 34)
+    return E_FAIL;
+  return S_OK;
+}
+
+HRESULT WINAPI record_dwm_ok(HWND hwnd, DWORD attr, LPCVOID data, DWORD size) {
+  return record_dwm_impl(hwnd, attr, data, size, false, false);
+}
+HRESULT WINAPI record_dwm_round_refused(HWND hwnd, DWORD attr, LPCVOID data, DWORD size) {
+  return record_dwm_impl(hwnd, attr, data, size, true, false);
+}
+HRESULT WINAPI record_dwm_border_fail(HWND hwnd, DWORD attr, LPCVOID data, DWORD size) {
+  return record_dwm_impl(hwnd, attr, data, size, false, true);
+}
+
 bool always_available_tray(void *) { return true; }
 
 fusion::tsf::SystemAppearance render_appearance(bool dark, bool hc) {
@@ -58,7 +88,10 @@ fusion::tsf::SystemAppearance render_appearance(bool dark, bool hc) {
   appearance.theme_known = true;
   appearance.light_theme = !dark;
   appearance.accent_known = true;
-  appearance.accent = dark ? RGB(0x4C, 0xC2, 0xFF) : RGB(0x00, 0x67, 0xC0);
+  appearance.accent = RGB(0x00, 0x78, 0xD4);
+  appearance.accent_palette_known = true;
+  appearance.accent_light2 = RGB(0x4C, 0xC2, 0xFF);
+  appearance.accent_dark1 = RGB(0x00, 0x67, 0xC0);
   if (hc) {
     appearance.high_contrast = true;
     appearance.window = RGB(0, 0, 0);
@@ -310,7 +343,7 @@ const auto synthetic_measure = [](const std::string &text) {
 
 fusion::CandidateEntry long_entry(int index) {
   fusion::CandidateEntry entry;
-  entry.label = std::to_string(index + 1) + ".";
+  entry.label = std::to_string(index + 1) + ". ";
   entry.text.clear();
   for (int i = 0; i < 20; ++i)
     entry.text += "很长的候选文本";
@@ -358,7 +391,7 @@ void check_geometry_coverage() {
         page.cursor_index = 14;
         for (int i = 0; i < 15; ++i) {
           CandidateEntry entry;
-          entry.label = std::to_string(i + 1) + ".";
+          entry.label = std::to_string(i + 1) + ". ";
           entry.text = "候" + std::to_string(i);
           page.entries.push_back(entry);
         }
@@ -384,7 +417,7 @@ void check_geometry_coverage() {
         page.cursor_index = 14;
         for (int i = 0; i < 15; ++i) {
           CandidateEntry entry;
-          entry.label = std::to_string(i + 1) + ".";
+          entry.label = std::to_string(i + 1) + ". ";
           entry.text = "候" + std::to_string(i);
           page.entries.push_back(entry);
         }
@@ -452,7 +485,7 @@ void check_capacity_unchanged() {
     page.total_pages = 3;
     for (int i = 0; i < 10; ++i) {
       CandidateEntry entry;
-      entry.label = std::to_string(i + 1) + ".";
+      entry.label = std::to_string(i + 1) + ". ";
       entry.text = "候选" + std::to_string(i);
       entry.comment = "c" + std::to_string(i);
       page.entries.push_back(entry);
@@ -519,7 +552,7 @@ void check_capacity_unchanged() {
     page.layout = CandidateLayout::Horizontal;
     page.cursor_index = 0;
     CandidateEntry entry;
-    entry.label = "1.";
+    entry.label = "1. ";
     entry.text = "候";
     page.entries.push_back(entry);
     const int base = layout_candidate_panel(page, measure, previous).height;
@@ -648,7 +681,7 @@ void check_rendered_pixels() {
       baseline_page.layout = CandidateLayout::Horizontal;
       baseline_page.cursor_index = -1;
       CandidateEntry baseline_entry;
-      baseline_entry.label = "1.";
+      baseline_entry.label = "1. ";
       baseline_entry.text = "1";
       baseline_page.entries.push_back(baseline_entry);
       view.show(baseline_page, POINT{40, 40});
@@ -671,7 +704,7 @@ void check_rendered_pixels() {
         detail_page.layout = CandidateLayout::Horizontal;
         detail_page.cursor_index = 0;
         CandidateEntry entry;
-        entry.label = "1.";
+        entry.label = "1. ";
         entry.text = "1 ";
         for (int i = 0; i < 20; ++i)
           entry.text += "很";
@@ -970,7 +1003,7 @@ void check_tip_corners() {
       page.layout = CandidateLayout::Horizontal;
       page.cursor_index = 0;
       CandidateEntry entry;
-      entry.label = "1.";
+      entry.label = "1. ";
       entry.text = "1 ";
       for (int i = 0; i < 20; ++i)
         entry.text += "很";
@@ -1020,16 +1053,42 @@ void check_tip_corners() {
 
 int main() {
   fusion::tsf::CandidateView::set_default_tray_bridge(fusion::tsf::CandidateView::no_tray_bridge());
-  // 1. display_index: only the final ASCII dot of a decimal label is dropped.
+  // 1. display_index (X2): decimal digits + one ASCII dot + optional trailing ASCII spaces
+  //    are displayed as the digits alone; all other labels stay byte for byte. Projection is
+  //    never mutated, and the layout's own gap is the only space.
   CHECK(fusion::tsf::display_index("1.") == "1");
+  CHECK(fusion::tsf::display_index("1. ") == "1");
+  CHECK(fusion::tsf::display_index("10. ") == "10");
+  CHECK(fusion::tsf::display_index("1.  ") == "1");
   CHECK(fusion::tsf::display_index("10.") == "10");
   CHECK(fusion::tsf::display_index("1") == "1");
   CHECK(fusion::tsf::display_index("") == "");
   CHECK(fusion::tsf::display_index(".") == ".");
+  CHECK(fusion::tsf::display_index(". ") == ". ");
+  CHECK(fusion::tsf::display_index(".  ") == ".  ");
   CHECK(fusion::tsf::display_index("a.") == "a.");
+  CHECK(fusion::tsf::display_index("a. ") == "a. ");
   CHECK(fusion::tsf::display_index("1..") == "1..");
+  CHECK(fusion::tsf::display_index("1.. ") == "1.. ");
   CHECK(fusion::tsf::display_index("1.2.") == "1.2.");
-  CHECK(fusion::tsf::display_index("①.") == "①.");
+  CHECK(fusion::tsf::display_index("1.2. ") == "1.2. ");
+  CHECK(fusion::tsf::display_index("1. a") == "1. a");
+  CHECK(fusion::tsf::display_index("1.\t") == "1.\t");
+  CHECK(fusion::tsf::display_index("1.\xC2\xA0") == "1.\xC2\xA0"); // non-breaking space
+  CHECK(fusion::tsf::display_index("①. ") == "①. ");
+  {
+    fusion::CandidateEntry entry;
+    entry.label = "10. ";
+    entry.text = "你好";
+    const auto runs = fusion::tsf::slot_display_runs(
+        entry, fusion::tsf::LayoutMeasure{
+                   [](const std::string &s) { return static_cast<int>(s.size()) * 10; },
+                   [](const std::string &s) { return static_cast<int>(s.size()) * 6; }, 4});
+    CHECK(runs.index == "10");
+    CHECK(runs.gap_width == 4);
+    CHECK(runs.natural() == runs.index_width + 4 + runs.body_width);
+    CHECK(entry.label == "10. "); // projection entry untouched
+  }
 
   // 1b. The palette builder is pure: theme, accent, High Contrast pairs, missing values and
   //     Windows 10/11 fallback are tested from injected values, never by changing the machine.
@@ -1506,6 +1565,95 @@ int main() {
     square.destroy();
   }
 
+  // 8b. X3: DWMWA_BORDER_COLOR (34) goes through the DWM seam for both the panel and the
+  //     full-text box: DWMWA_COLOR_NONE (0xFFFFFFFE) when rounding is applied and
+  //     DWMWA_COLOR_DEFAULT (0xFFFFFFFF) otherwise and in High Contrast. Failures are ignored.
+  {
+    fusion::tsf::SystemAppearance light;
+    light.theme_known = true;
+    light.light_theme = true;
+    light.windows_11 = true;
+    light.accent_known = true;
+    light.accent = RGB(0x00, 0x78, 0xD4);
+    light.accent_palette_known = true;
+    light.accent_light2 = RGB(0x4C, 0xC2, 0xFF);
+    light.accent_dark1 = RGB(0x00, 0x67, 0xC0);
+
+    fusion::tsf::SystemAppearance dark = light;
+    dark.light_theme = false;
+    fusion::tsf::SystemAppearance hc = light;
+    hc.high_contrast = true;
+    hc.window = RGB(0, 0, 0);
+    hc.window_text = RGB(255, 255, 255);
+    hc.highlight = RGB(255, 255, 0);
+    hc.highlight_text = RGB(0, 0, 0);
+    fusion::tsf::SystemAppearance win10 = light;
+    win10.windows_11 = false;
+
+    const auto run_case = [](const char *name, fusion::tsf::SystemAppearance appearance,
+                             fusion::tsf::CandidateView::DwmAttributeApplier applier,
+                             bool expect_rounded, DWORD expected_border) {
+      (void)name;
+      g_dwm_calls.clear();
+      fusion::tsf::CandidateView view(read_test_cursor);
+      view.set_display_reader(read_test_display);
+      view.set_immersive_probe(false);
+      view.set_tray_bridge(fusion::tsf::CandidateView::no_tray_bridge());
+      view.set_appearance_override(appearance);
+      view.set_dwm_applier(applier);
+      CHECK(view.ensure_created(nullptr, nullptr, 0, nullptr, false));
+      g_dwm_calls.clear(); // record only the calls made for the shown page's palette
+      fusion::CandidatePage page;
+      page.layout = fusion::CandidateLayout::Horizontal;
+      page.cursor_index = 0;
+      fusion::CandidateEntry entry;
+      entry.label = "1. ";
+      for (int i = 0; i < 30; ++i)
+        entry.text += "很";
+      entry.comment = "border-comment";
+      page.entries.push_back(entry);
+      view.show(page, POINT{40, 40});
+      CHECK(view.rounded_applied() == expect_rounded);
+      const auto check_window = [&](HWND hwnd, bool present) {
+        CHECK((hwnd != nullptr) == present);
+        if (hwnd == nullptr)
+          return;
+        int last33 = -1;
+        int last34 = -1;
+        DWORD value33 = 0;
+        DWORD value34 = 0;
+        for (std::size_t i = 0; i < g_dwm_calls.size(); ++i) {
+          if (g_dwm_calls[i].hwnd != hwnd)
+            continue;
+          if (g_dwm_calls[i].attr == 33) {
+            last33 = static_cast<int>(i);
+            value33 = g_dwm_calls[i].value;
+          } else if (g_dwm_calls[i].attr == 34) {
+            last34 = static_cast<int>(i);
+            value34 = g_dwm_calls[i].value;
+          }
+        }
+        CHECK(last33 >= 0 && last34 > last33);
+        CHECK(value33 == (view.palette().rounded ? 2u : 1u));
+        CHECK(value34 == expected_border);
+      };
+      check_window(view.window(), true);
+      check_window(view.tip_window(), true); // long clipped entry opens the full-text box
+      if (view.tip_window() != nullptr)
+        CHECK(view.tip_rounded_applied() == expect_rounded);
+      view.destroy();
+    };
+
+    run_case("light rounded", light, &record_dwm_ok, true, 0xFFFFFFFEul);
+    run_case("dark rounded", dark, &record_dwm_ok, true, 0xFFFFFFFEul);
+    run_case("high contrast", hc, &record_dwm_ok, false, 0xFFFFFFFFul);
+    run_case("windows 10 unrounded", win10, &record_dwm_ok, false, 0xFFFFFFFFul);
+    run_case("rounding refused restores default border", light, &record_dwm_round_refused,
+             false, 0xFFFFFFFFul);
+    run_case("border failure ignored while rounded", light, &record_dwm_border_fail, true,
+             0xFFFFFFFEul);
+  }
+
   // 9. B6: the detail box paints body, index and comment fragments by their role, using the
   //    same colour decision as the panel.
   {
@@ -1527,7 +1675,7 @@ int main() {
     page.layout = fusion::CandidateLayout::Horizontal;
     page.cursor_index = 0;
     fusion::CandidateEntry entry;
-    entry.label = "1.";
+    entry.label = "1. ";
     for (int i = 0; i < 30; ++i)
       entry.text += "很";
     entry.comment = "a-comment-at-the-end";

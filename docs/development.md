@@ -40,7 +40,7 @@ repository entry point only.
 - `tests/tsf_semantic.cpp` — Stage 2.5 deterministic tests for the key map and semantic adapter.
 - `tests/tsf_lifecycle.cpp` — Stage 4C lifecycle obligation and teardown-reconciliation tests (context identity, unresolved responsibility, external termination, cross-context isolation).
 - `tests/stage5_candidates.cpp` — Stage 5 candidate projection/action tests (platform-free): page STATE, placeholder index alignment, select-to-EFFECT ordering, paging highlight, stale-page and out-of-range refusal, truncated-page cursor normalization, focus-loss/presentation-failure invariants, and the closure modes (`utf16`, `preedit`, `panel`, `comment`). Runs in the Mock-only build; the Win32 painting itself is covered on the real product path by `candidate_window_layout`, `candidate_refresh`, `candidate_settings_gear` (isolated tray receiver and gear) and `candidate_appearance` (palette, contrast, control placement, capacity, rendered-pixel checks and live changes).
-- `tests/stage5_real_projection.cpp` — Stage 5 closure against the real pinned pinyin engine (in-process `FusionFcitxHost`, `FUSION_WITH_FCITX5` build): preedit segments/format/cursor and their movement with Left/Right, partial selection and continued composition, stroke-filter and QuickPhrase auxUp, and the empty-panel hide signal.
+- `tests/stage5_real_projection.cpp` — Stage 5 closure against the real pinned pinyin engine (in-process `FusionFcitxHost`, `FUSION_WITH_FCITX5` build): preedit segments/format/cursor and their movement with Left/Right, partial selection and continued composition, stroke-filter and QuickPhrase auxUp, the real engine candidate label format (decimal digits, one ASCII dot, one trailing ASCII space such as `"1. "`), and the empty-panel hide signal.
 - `tests/fcitx_candidate_filter.cpp` — Stage 5 display outputFilter contract against the real Fcitx5 core (Windows `FUSION_WITH_FCITX5` build against the pinned runtime, and non-Windows builds with Fcitx5 dev libraries): candidate label/text/comment like classic-ui, the client preedit like the dbus frontend (segments, flags, cursor, engine password masking), and the panel rows like classic-ui.
 - `tools/tsf/*.ps1` — reversible development registration/unregistration/state check for the TSF service.
 - `tools/package/` — Stage 6 WP4 owner-only test packaging: `build-package.ps1` (zip + manifest from a fresh Release build), `source-access.ps1` (writes the built addon revision into the shipped source-access text), `install.ps1` / `uninstall.ps1` (elevated; versioned install directory, logon task, orderly stop through the Host's stop event), `host-state.ps1` (shared read-only state/identity helpers), `walkthrough-assertions.ps1` (the argument formatter, the elevated launcher and the assertions on the installed TIP) and `verify-wp4.ps1` (the on-demand owner install and lifecycle walkthrough).
@@ -511,11 +511,24 @@ candidate body and comment share the body font's baseline in both the panel and 
 Shared private GDI helpers
 (`ScopedBrush`, `ScopedPen`, `fill_rect`, `draw_surface_outline`, `paint_surface`) live once in
 `candidate_view_internal.hpp`. `candidate_palette.{hpp,cpp}` owns light/dark, system accent, High
-Contrast and Windows 10/11 fallback colours for both surfaces, including rounded opaque accent
-selection with black/white text chosen by WCAG contrast (≥ 4.5); palette resolution is split into
+Contrast and Windows 10/11 fallback colours for both surfaces; palette resolution is split into
 reading system values (`read_system_appearance`) and a pure builder (`build_candidate_palette`) so tests
-and the PNG renderer can supply synthetic values. Drop shadow is kept wherever available except High
-Contrast; a window whose DWM rounding was not actually applied paints a square outline. Theme, accent,
+and the PNG renderer can supply synthetic values. For selection blocks on Windows 11, the builder reads
+the raw `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` `AccentPalette` (`REG_BINARY`,
+32 bytes, eight RGBA entries ordered Light3, Light2, Light1, base, Dark1, Dark2, Dark3, complement; any
+other type or size rejected) and uses Dark1 on the light panel and Light2 on the dark panel; fallbacks
+are the DWM `AccentColor` (a valid black accent is still an accent) and then the system highlight pair.
+Text on the block (index and comment included) prefers white on the light panel and black on the dark
+panel, switching to the other only when the preferred colour has WCAG contrast below 4.5; High Contrast
+keeps the system highlight pair unchanged. Displayed index labels go through `display_index`: decimal
+digits, one ASCII dot and optional trailing ASCII spaces (the real engine format `"1. "`) render as the
+digits alone with the layout's own single gap, while every other label stays byte for byte and the
+projection is never mutated; `stage5_real_projection` asserts the engine's real label format.
+Drop shadow is kept wherever available except High
+Contrast; a window whose DWM rounding was not actually applied paints a square outline. When DWM rounding
+is applied to the panel or the full-text box, the DWM seam also sets `DWMWA_BORDER_COLOR` (34) to
+`DWMWA_COLOR_NONE` (`0xFFFFFFFE`) so Windows draws no grey ring over our own outline, and sets it to
+`DWMWA_COLOR_DEFAULT` (`0xFFFFFFFF`) otherwise and in High Contrast (failures ignored). Theme, accent,
 system-colour, High Contrast, DPI, display, work-area and tray-availability notifications refresh
 visible surfaces together without changing process-wide state, and a hidden page never reappears from a
 notification. A colour-only refresh repaints without moving the window; any geometry or work-area

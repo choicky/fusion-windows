@@ -97,6 +97,18 @@ void check_projection(const BackendOperation &op) {
           "preedit maps onto TSF UTF-16 positions");
 }
 
+// The real pinned engine labels every candidate on its page as decimal digits, one ASCII
+// dot and one trailing ASCII space (observed bytes: "1. "). This assertion fails if the
+// engine's label format changes.
+bool is_engine_index_label(const std::string &label) {
+  if (label.size() < 3 || label[label.size() - 2] != '.' || label.back() != ' ')
+    return false;
+  for (std::size_t i = 0; i + 2 < label.size(); ++i)
+    if (label[i] < '0' || label[i] > '9')
+      return false;
+  return true;
+}
+
 } // namespace
 
 int main() {
@@ -150,6 +162,8 @@ int main() {
     require(page_op && page_op->page && !page_op->page->entries.empty(), "nihao page present");
     std::int32_t single = -1;
     for (std::size_t i = 0; i < page_op->page->entries.size(); ++i) {
+      require(is_engine_index_label(page_op->page->entries[i].label),
+              "engine labels keep the real decimal-digits + dot + space format");
       std::cout << "  candidate[" << i << "] label=[" << page_op->page->entries[i].label
                 << "] text=[" << page_op->page->entries[i].text << "] comment=["
                 << page_op->page->entries[i].comment << "]\n";

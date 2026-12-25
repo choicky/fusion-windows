@@ -346,6 +346,13 @@ void CandidateView::apply_window_effects() {
         set_attribute(target, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &preference,
                       sizeof(preference));
     applied = palette_.rounded && SUCCEEDED(result);
+    // X3: suppress DWM's own grey border on rounded windows so it does not draw on top of our
+    // 1 px outline; restore the system default border otherwise and in High Contrast (where
+    // palette_.rounded is false and applied is therefore false). Failures are ignored and
+    // our own outline is still drawn.
+    const DWORD border_color = applied ? 0xFFFFFFFEul /* DWMWA_COLOR_NONE */
+                                       : 0xFFFFFFFFul /* DWMWA_COLOR_DEFAULT */;
+    set_attribute(target, 34 /* DWMWA_BORDER_COLOR */, &border_color, sizeof(border_color));
   };
   apply_rounding(hwnd_, hwnd_rounded_);
   if (tip_hwnd_ != nullptr)
