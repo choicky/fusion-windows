@@ -16,7 +16,12 @@ public sealed class DictionariesPage : SettingsPageBase
 
     protected override UIElement BuildContent()
     {
-        session ??= new DictionaryPageSession(Workspace.Endpoint);
+        session ??= new DictionaryPageSession(Workspace.Endpoint, message =>
+        {
+            // A download may finish after navigation. Keep its result on its own page.
+            if (IsLoaded && !Workspace.IsBusy)
+                Workspace.Report(message, dictionaryResult: true);
+        });
         var page = PageChrome.Create("词库", "用哪些词、怎么学", out var body, maximumWidth: 1100);
         body.Children.Add(session.CreateResultBar());
         const string entry = PresentationMap.PageDictionaries;

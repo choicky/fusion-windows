@@ -38,6 +38,7 @@ internal static class BusyWaitTests
     public static async Task RunAsync()
     {
         NamesOnlyWhatTheHostSaid();
+        await DictionaryFeedbackAsync().ConfigureAwait(false);
         await WaitsThenSavesAsync().ConfigureAwait(false);
         await DoesNotResubmitASavedPageAsync().ConfigureAwait(false);
         await CanBeStoppedAsync().ConfigureAwait(false);
@@ -139,6 +140,61 @@ internal static class BusyWaitTests
             "the bar says saved, because it is");
         Harness.Check(!workspace.SaveSummary.Contains("尚未保存", StringComparison.Ordinal),
             "and no longer says it is waiting");
+    }
+
+    private static async Task DictionaryFeedbackAsync()
+    {
+        Harness.Section("dictionary feedback: immediate results and deferred Extension B");
+        var enabled = PresentationMap.DictionarySwitchResult("测试", true, SettingsStatus.Ok, "");
+        var disabled = PresentationMap.DictionarySwitchResult("测试", false, SettingsStatus.Ok, "");
+        Harness.CheckEqual(("测试：已启用，立即生效。", true), enabled, "enable success");
+        Harness.CheckEqual(("测试：已停用，立即生效。", true), disabled, "disable success");
+        Harness.CheckEqual(("词库没有改变：正在输入中。请先完成或取消输入，再试一次。", false),
+            PresentationMap.DictionarySwitchResult("测试", false, SettingsStatus.Busy,
+                "A composition is in progress. Reloading dictionaries would change the candidate source."),
+            "composition refusal");
+        Harness.CheckEqual(("词库没有改变：输入法正忙。请稍后再试。", false),
+            PresentationMap.DictionarySwitchResult("测试", true, SettingsStatus.Busy, ""), "other Busy");
+        Harness.CheckEqual(("词库没有改变。请检查输入法后台和词库文件，再试一次。", false),
+            PresentationMap.DictionarySwitchResult("测试", true, SettingsStatus.Error, "write failed"),
+            "switch failure");
+        Harness.CheckEqual(("词库可能已改变。请重新加载，确认词库状态。", false),
+            PresentationMap.DictionarySwitchResult("测试", true, SettingsStatus.Indeterminate, ""),
+            "a missing acknowledgement does not prove refusal");
+
+        var endpoint = FakeHost.UniqueName();
+        byte[] Snapshot(string value) => Bytes.SnapshotPayload(
+            Bytes.Map(("ExtBEnabled", Bytes.Scalar(value))),
+            ("Pinyin", new[] { Bytes.Option("ExtBEnabled", "Boolean", Bytes.Scalar("False"),
+                Bytes.EmptyProperties()) }));
+        await using var peer = FakeHost.StartScripted(endpoint, (type, _) => type switch
+        {
+            MessageType.SettingsGetConfigRequest => Snapshot("False"),
+            MessageType.SettingsSetConfigRequest => Snapshot("True"),
+            MessageType.SettingsGetImListRequest => ImListBody(OldOrder, OldOrder),
+            _ => null,
+        });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var workspace = new SettingsWorkspace(endpoint);
+        Harness.Check(await workspace.InitializeAsync(deadline.Token).ConfigureAwait(false), "workspace loaded");
+        workspace.Report(enabled.Message, dictionaryResult: true);
+        Harness.Check(!workspace.HasChanges && workspace.PendingChangeCount == 0 && !workspace.SaveConfirmed,
+            "an immediate result neither dirties nor confirms a draft");
+        Harness.Check(workspace.TrySet(SettingsTarget.Pinyin, "ExtBEnabled", SettingsValue.Text("True")),
+            "Extension B edited");
+        workspace.Report(disabled.Message, dictionaryResult: true);
+        Harness.Check(workspace.HasChanges && workspace.PendingChangeCount == 1 &&
+            workspace.PinyinDraft!.Effective("ExtBEnabled").Scalar == "True", "Extension B survives");
+        Harness.CheckEqual("有 1 项未保存", PresentationMap.PendingSettings(workspace.PendingChangeCount),
+            "pending count alongside the notice");
+        Harness.CheckEqual("测试：已停用，立即生效。", workspace.StatusNotice, "bottom notice");
+        await workspace.SaveAsync(deadline.Token).ConfigureAwait(false);
+        Harness.Check(workspace.SaveConfirmed && workspace.StatusNotice == "", "save replaces the notice");
+        workspace.Report(enabled.Message, dictionaryResult: true);
+        Harness.Check(workspace.SaveConfirmed && !workspace.HasChanges && workspace.PendingChangeCount == 0,
+            "switch preserves the confirmed save");
+        workspace.ClearDictionaryNotice();
+        Harness.Check(workspace.SaveConfirmed && workspace.StatusNotice == "", "navigation clears only the notice");
     }
 
     internal static async Task PlacementsShareOneWriteAsync()

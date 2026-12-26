@@ -21,8 +21,11 @@ internal sealed class DictionaryPageSession
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "FusionSettings", "DictionaryCache");
 
-    public DictionaryPageSession(string endpoint)
+    private readonly Action<string> reportStatus;
+
+    public DictionaryPageSession(string endpoint, Action<string> reportStatus)
     {
+        this.reportStatus = reportStatus;
         Client = new SettingsClient(endpoint, TimeSpan.FromSeconds(60));
         string catalogPath = Path.Combine(AppContext.BaseDirectory, "dictionary-catalog", "index.json");
         try
@@ -88,7 +91,7 @@ internal sealed class DictionaryPageSession
         var result = reload
             ? await Client.ReloadDictionariesAsync(default)
             : await Client.ListDictionariesAsync(default);
-        if (!Apply(result))
+        if (!Apply(result, reload ? "已重新加载词库。" : null))
             Installed = null;
     });
 
@@ -142,6 +145,7 @@ internal sealed class DictionaryPageSession
         Result.Severity = severity;
         Result.Message = message;
         Result.IsOpen = true;
+        reportStatus(message);
     }
 
     private string? ReadReceipt(string id, string kind)

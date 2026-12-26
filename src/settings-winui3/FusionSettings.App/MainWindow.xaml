@@ -99,6 +99,7 @@
                         Style="{StaticResource CaptionTextBlockStyle}" />
                     <TextBlock
                         x:Name="SaveLine"
+                        AutomationProperties.LiveSetting="Polite"
                         Text=""
                         TextWrapping="Wrap"
                         Visibility="Collapsed"

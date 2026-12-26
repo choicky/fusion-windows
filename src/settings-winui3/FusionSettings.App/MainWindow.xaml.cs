@@ -9,6 +9,7 @@ using Fusion.Settings.App.Views;
 using Fusion.Settings.Workspace;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.Graphics;
@@ -154,6 +155,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        _workspace.ClearDictionaryNotice();
         _currentTag = tag;
         bool secondLevel = tag is InputPage.FuzzyTag or "punctuation" or CustomPhrasesPage.PageTag
             or QuickPhrasesPage.PageTag;
@@ -224,8 +226,13 @@ public sealed partial class MainWindow : Window
 
         var summary = waiting ? PresentationMap.SettingsWaiting
             : _workspace.IsBusy ? PresentationMap.SettingsCommunicating : _workspace.StatusNotice;
+        var announce = summary.Length > 0 && SaveLine.Text != summary;
         SaveLine.Text = summary;
         SaveLine.Visibility = string.IsNullOrEmpty(summary) ? Visibility.Collapsed : Visibility.Visible;
+
+        if (announce && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            FrameworkElementAutomationPeer.CreatePeerForElement(SaveLine)?.RaiseAutomationEvent(
+                AutomationEvents.LiveRegionChanged);
 
         var idle = !_workspace.IsBusy;
         var canSave = _workspace.HasChanges && idle;
