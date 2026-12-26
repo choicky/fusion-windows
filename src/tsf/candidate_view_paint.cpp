@@ -191,20 +191,21 @@ void CandidateView::draw(HDC dc) {
           }
           const int body_width = (std::max)(0, right - x);
           const std::wstring body = detail::to_wide(runs.body);
-          SIZE body_extent{};
-          GetTextExtentPoint32W(dc, body.c_str(), static_cast<int>(body.size()), &body_extent);
-          draw_text_at_baseline(dc, body, x, right, text_cell.bottom, baseline - body_ascent,
-                                text_color_for(palette, TextRole::Body, selected),
-                                DT_LEFT | DT_END_ELLIPSIS);
+          const int body_pixels = runs.body_width;
+          const auto body_colour = text_color_for(palette, TextRole::Body, selected);
+          if (!emoji_.paint(dc, body, x, line_top, right, body_colour, palette.high_contrast))
+            draw_text_at_baseline(dc, body, x, right, text_cell.bottom, baseline - body_ascent,
+                                  body_colour, DT_LEFT | DT_END_ELLIPSIS);
           // A comment is drawn only beside a complete main text: once the main text itself is
           // ellipsized, there is no honest place to put it, and the full-text box carries both.
-          if (!runs.comment.empty() && body_extent.cx <= body_width) {
-            const int comment_left = x + body_extent.cx + runs.space_width;
+          if (!runs.comment.empty() && body_pixels <= body_width) {
+            const int comment_left = x + body_pixels + runs.space_width;
             if (comment_left < right) {
-              draw_text_at_baseline(dc, detail::to_wide(runs.comment), comment_left, right,
-                                    text_cell.bottom, baseline - body_ascent,
-                                    text_color_for(palette, TextRole::Comment, selected),
-                                    DT_LEFT | DT_END_ELLIPSIS);
+              const auto comment = detail::to_wide(runs.comment);
+              const auto colour = text_color_for(palette, TextRole::Comment, selected);
+              if (!emoji_.paint(dc, comment, comment_left, line_top, right, colour, palette.high_contrast))
+                draw_text_at_baseline(dc, comment, comment_left, right, text_cell.bottom,
+                                      baseline - body_ascent, colour, DT_LEFT | DT_END_ELLIPSIS);
             }
           }
         }

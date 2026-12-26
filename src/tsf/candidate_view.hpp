@@ -21,6 +21,7 @@
 
 #include "fusion/backend.hpp"
 #include "tsf/candidate_layout.hpp"
+#include "tsf/candidate_emoji.hpp"
 #include "tsf/candidate_palette.hpp"
 
 #include <windows.h>
@@ -255,6 +256,7 @@ private:
   PanelHit press_target_{};
   CandidatePalette palette_{};
   HWND hwnd_ = nullptr;
+  CandidateEmoji emoji_;
   HFONT font_ = nullptr;
   bool font_owned_ = false; // a stock font must not be deleted
   HFONT index_font_ = nullptr;

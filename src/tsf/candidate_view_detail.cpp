@@ -112,7 +112,10 @@ void CandidateView::update_tip(std::int32_t index) {
     const std::wstring wide = detail::to_wide(piece);
     const HGDIOBJ previous = SelectObject(dc, role == TextRole::Index ? index_font_ : font_);
     SIZE extent{};
-    GetTextExtentPoint32W(dc, wide.c_str(), static_cast<int>(wide.size()), &extent);
+    if (role != TextRole::Index)
+      extent.cx = CandidateEmoji::width(dc, wide);
+    else
+      GetTextExtentPoint32W(dc, wide.c_str(), static_cast<int>(wide.size()), &extent);
     if (previous != nullptr)
       SelectObject(dc, previous);
     return static_cast<int>(extent.cx);
@@ -299,7 +302,9 @@ void CandidateView::paint_tip_surface(HDC dc, int width, int height) {
             const HGDIOBJ previous = SelectObject(dc, index_run ? index_font_ : font_);
             SetTextColor(dc, text_color_for(palette, fragment.role, false));
             const int top = line_top + (index_run ? body_ascent - index_ascent : 0);
-            TextOutW(dc, x, top, wide.c_str(), static_cast<int>(wide.size()));
+            if (index_run || !emoji_.paint(dc, wide, x, top, tip_wrap_width_, GetTextColor(dc),
+                                           palette.high_contrast, true))
+              TextOutW(dc, x, top, wide.c_str(), static_cast<int>(wide.size()));
             if (previous != nullptr)
               SelectObject(dc, previous);
             x += fragment.width;
