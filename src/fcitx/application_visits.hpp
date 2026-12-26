@@ -46,8 +46,35 @@ class Visits {
 public:
   Policy policy;
 
-  void changed_settings() {
-    application_.clear();
+  template<class Contexts>
+  void change_rules(const Rules &next, Contexts &contexts) {
+    const auto changed = [&](const auto &key) {
+      return policy.rules.lookup(key) != next.lookup(key);
+    };
+    // A previously unlisted visit can have no binding or saved state.
+    const auto remember = [&](const auto &key) {
+      if (auto target = next.lookup(key); target && changed(key))
+        application_[key] = *target;
+    };
+    for (const auto &[key, rule] : next.overrides)
+      remember(key);
+    for (const auto *name : terminals)
+      remember(identity(name));
+    for (auto &[id, context] : contexts) {
+      const auto &client = context->client;
+      auto target = next.lookup(client.key);
+      if (target && client.participating && changed(client.key)) {
+        if (!context->unfinished()) {
+          context->apply_active(*target);
+          context->prepare_switch();
+        }
+      }
+    }
+    policy.rules = next;
+  }
+
+  void changed_sharing() {
+    std::erase_if(application_, [&](const auto &item) { return !policy.rules.lookup(item.first); });
     shared_.reset();
   }
 
@@ -75,31 +102,57 @@ public:
     }
   }
 
-  template<class Context, class Contexts>
-  void enter(Context &context, Contexts &contexts, const fcitx::GlobalConfig &global,
-             EntryFacts facts) {
-    auto &client = context.client;
+  std::optional<bool> observe(Client &client, const fcitx::GlobalConfig &global, EntryFacts facts) {
     bool changed = false;
     client.participating = history_.observe(client.key, facts.folder, changed);
     if (!client.participating)
-      return;
+      return {};
     const bool first = !seen_.contains(client.pid) || seen_.at(client.pid) != client.birth;
     seen_[client.pid] = client.birth;
     const auto scope = sharing(global);
     auto previous = application_.find(client.key);
-    const bool unfinished = facts.pending || context.unfinished();
     auto target = decide({policy.rules.lookup(client.key), policy.rules.first_only, first,
-                          changed, !client.initialized, unfinished, scope,
+                          changed, !client.initialized, facts.pending, scope,
                           global.resetStateWhenFocusIn() == fcitx::PropertyPropagatePolicy::No
                               ? Reset::No : Reset::Program,
                           global.activeByDefault(),
                           previous == application_.end() ? std::optional<bool>{} : previous->second,
                           shared_});
     client.initialized = true;
+    return target;
+  }
+
+  // A focus-only visit consumes no engine slot. Keep a listed decision
+  // for the first real bind even when this was the first process visit.
+  template<class Contexts>
+  bool preview(Client &client, Contexts &contexts, const fcitx::GlobalConfig &global,
+               EntryFacts facts) {
+    const auto target = observe(client, global, facts);
+    if (target && (policy.rules.lookup(client.key) || sharing(global) == Sharing::Program)) {
+      application_[client.key] = *target;
+      for (auto &[id, context] : contexts) {
+        if (context->client.participating && context->client.key == client.key &&
+            !context->unfinished()) {
+          context->apply_active(*target);
+          context->prepare_switch();
+        }
+      }
+    }
+    return target.value_or(global.activeByDefault());
+  }
+
+  template<class Context, class Contexts>
+  void enter(Context &context, Contexts &contexts, const fcitx::GlobalConfig &global,
+             EntryFacts facts) {
+    auto &client = context.client;
+    facts.pending |= context.unfinished();
+    const auto target = observe(client, global, facts);
+    if (!client.participating)
+      return;
     if (target) {
       context.apply_active(*target);
-      publish(context, contexts, scope);
-    } else if (unfinished && policy.rules.lookup(client.key)) {
+      publish(context, contexts, sharing(global));
+    } else if (facts.pending && policy.rules.lookup(client.key)) {
       application_[client.key] = context.active();
     }
   }

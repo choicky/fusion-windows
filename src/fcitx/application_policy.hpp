@@ -2,6 +2,7 @@
 
 #include "entry_decision.hpp"
 #include "fusion/settings.hpp"
+#include <fcitx-config/configuration.h>
 #include <fcitx-config/iniparser.h>
 #include <fcitx-config/rawconfig.h>
 #include <fcitx-utils/standardpaths.h>
@@ -50,9 +51,24 @@ inline bool built_in(const std::wstring &key) {
   return names.contains(key);
 }
 
+inline constexpr bool default_enabled = true;
+inline constexpr bool default_first_only = false;
+
+FCITX_CONFIGURATION(
+    ApplicationRow,
+    fcitx::Option<std::string> name{this, "Name", "Name"};
+    fcitx::Option<std::string> state{this, "State", "State"};)
+
+FCITX_CONFIGURATION(
+    ApplicationConfig,
+    fcitx::Option<bool> enabled{this, "Enabled", "Enabled", default_enabled};
+    fcitx::Option<bool> first_only{this, "FirstOnly", "FirstOnly", default_first_only};
+    fcitx::Option<std::vector<ApplicationRow>> rows{this, "Rules", "Rules", {}};
+    fcitx::HiddenOption<bool> migrated{this, "Migrated", "Migrated", false};)
+
 struct Rules {
-  bool enabled = true;
-  bool first_only = false;
+  bool enabled = default_enabled;
+  bool first_only = default_first_only;
   // A disabled built-in is distinct from an explicit English rule.
   struct Rule { std::string name; std::string state; };
   std::map<std::wstring, Rule> overrides;
@@ -148,35 +164,28 @@ struct Policy {
     return {rules.values(), {std::move(type)}};
   }
 
-  void load(const fcitx::RawConfig &raw) {
-    auto scalar = [](const fcitx::RawConfig &node, const char *name) {
-      auto field = node.get(name);
-      return field ? field->value() : std::string{};
-    };
+  void load(const ApplicationConfig &config) {
     rules = {};
-    migrated = scalar(raw, "Migrated") == "True";
-    rules.enabled = scalar(raw, "Enabled") != "False";
-    rules.first_only = scalar(raw, "FirstOnly") == "True";
-    if (auto list = raw.get("Rules")) {
-      for (const auto &index : list->subItems()) {
-        if (auto row = list->get(index))
-          rules.insert(scalar(*row, "Name"), scalar(*row, "State"));
-      }
-    }
+    migrated = *config.migrated;
+    rules.enabled = *config.enabled;
+    rules.first_only = *config.first_only;
+    for (const auto &row : *config.rows)
+      rules.insert(*row.name, *row.state);
   }
 
   bool save(const Rules &next) const {
-    fcitx::RawConfig raw;
-    raw["Enabled"] = next.enabled ? "True" : "False";
-    raw["FirstOnly"] = next.first_only ? "True" : "False";
-    raw["Migrated"] = "True";
-    unsigned i = 0;
+    ApplicationConfig config;
+    config.enabled.setValue(next.enabled);
+    config.first_only.setValue(next.first_only);
+    config.migrated.setValue(true);
+    std::vector<ApplicationRow> rows;
     for (const auto &[key, rule] : next.overrides) {
-      auto &row = raw["Rules"][std::to_string(i++)];
-      row["Name"] = rule.name;
-      row["State"] = rule.state;
+      auto &row = rows.emplace_back();
+      row.name.setValue(rule.name);
+      row.state.setValue(rule.state);
     }
-    return fcitx::safeSaveAsIni(raw, config_file);
+    config.rows.setValue(std::move(rows));
+    return fcitx::safeSaveAsIni(config, config_file);
   }
 
   // Never publish a marker ahead of the global write. A failed marker also
@@ -193,7 +202,7 @@ struct Policy {
   }
 
   void start(fcitx::Instance &instance) {
-    fcitx::RawConfig raw;
+    ApplicationConfig raw;
     fcitx::readAsIni(raw, config_file);
     load(raw);
     migrate(instance.globalConfig());

@@ -915,6 +915,25 @@ public:
       mode = *observed;
     return ok;
   }
+  std::optional<EntryState> preview(std::uint32_t pid, EntryFacts facts) override {
+    auto result = std::make_shared<EntryState>();
+    if (!invoke("visit", [this, pid, facts, result] {
+          entry::Client client;
+          client.identify(pid);
+          const auto &group = instance_->inputMethodManager().currentGroup();
+          if (group.inputMethodList().empty())
+            return false;
+          const auto &off = group.inputMethodList().front().name();
+          const bool active = visits_.preview(client, contexts_, instance_->globalConfig(), facts);
+          result->active = active;
+          result->mode = classify_input_mode(true, active,
+              active ? group.defaultInputMethod() : off, off);
+          return true;
+        }))
+      return {};
+    return *result;
+  }
+
   std::optional<EntryState> enter(Binding binding, EntryFacts facts) override {
     auto result = std::make_shared<EntryState>();
     if (!invoke("entry", [this, binding, facts, result] {
@@ -2088,8 +2107,7 @@ private:
       if (next) {
         if (!policy.migrate(instance_->globalConfig()) || !policy.save(*next))
           return SettingsStatus::Error;
-        policy.rules = *next;
-        visits_.changed_settings();
+        visits_.change_rules(*next, contexts_);
       }
       if (recent)
         values->values = policy.applications();
@@ -2185,7 +2203,7 @@ private:
     instance_->reloadConfig();
     entry::Policy::isolate(*instance_);
     if (previous_sharing != entry::sharing(instance_->globalConfig()))
-      visits_.changed_settings();
+      visits_.changed_sharing();
     return read_global_settings_on_loop(snapshot, error);
   }
 

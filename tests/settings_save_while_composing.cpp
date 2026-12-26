@@ -545,6 +545,12 @@ void check_application_state() {
                 SettingsStatus::Ok, "save a listed application");
     require(host.settings_set_config(global, nested_value_tree("Behavior", "ShareInputState", "All"),
                                      snapshot, error) == SettingsStatus::Ok, "reload sharing");
+    const auto preview = host.preview(GetCurrentProcessId(), {});
+    require(preview && !preview->active &&
+                preview->mode == static_cast<std::uint8_t>(InputModeCode::Inactive),
+            "listed visit before first bind supplies English for display");
+    require(host.settings_get_config(ipc::recent_uri, snapshot, error) == SettingsStatus::Ok &&
+                snapshot.values.entries.empty(), "visiting alone never records input");
     const Binding unknown = d.binding;
     d.binding.context++;
     host.note_context_owner(d.binding.context, d.binding.context, GetCurrentProcessId());
@@ -578,11 +584,38 @@ void check_application_state() {
     require(released.context_was_active && mode(d.binding),
             "manual Shift remains active across repeat focus events");
     require(Driver::committed(d.send(quote)) == "”", "quotation closes across English entry");
+    auto save_rules = [&] {
+      require(host.settings_set_config(ipc::application_uri, policy, snapshot, error) ==
+                  SettingsStatus::Ok, "change rules");
+    };
+    save_rules();
+    policy.entries["Rules"].entries["other.exe"] = SettingsValue::string("English");
+    save_rules();
+    require(mode(d.binding), "unchanged and unrelated rules preserve manual switch");
     const Binding dialog{8303, 1, 1};
     host.note_context_owner(dialog.context, dialog.context, GetCurrentProcessId());
     require(host.bind(dialog) && mode(dialog), "dialog inherits listed state");
     require(d.send(letter).disposition == BackendBatch::Disposition::Consumed,
             "first Chinese key composes");
+    policy.entries["Rules"] = value_tree("settings_save_while_composing.exe", "Chinese");
+    save_rules();
+    policy.entries["Rules"] = value_tree("settings_save_while_composing.exe", "English");
+    save_rules();
+    auto check_idle = [&] {
+      auto key = letter;
+      key.binding = dialog;
+      key.stimulus_id = d.next++;
+      require(idle_forward(host.send(key)), "idle dialog switched without a new entry");
+    };
+    check_idle();
+    const auto pending = host.enter(d.binding, {false, true});
+    require(pending && pending->active, "rule change leaves unfinished input in Chinese");
+    policy.entries["Enabled"] = SettingsValue::string("False");
+    save_rules();
+    check_idle();
+    policy.entries["Rules"] = SettingsValue::object();
+    save_rules();
+    check_idle();
     require(host.reset(d.binding), "clear fixture");
     require(host.settings_set_config(global, nested_value_tree("Behavior", "ActiveByDefault", "False"),
                                      snapshot, error) == SettingsStatus::Ok, "explicit English default");

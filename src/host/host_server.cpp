@@ -429,7 +429,11 @@ void HostServer::Connection::run() {
       }
       std::optional<EntryState> state;
       auto it = context_map.find(entry->first.context);
-      if (it != context_map.end()) {
+      if (entry->first == Binding{} && !entry->second.pending) {
+        std::lock_guard lock(backend_mutex);
+        state = backend.preview(pipe->client_pid(), entry->second);
+        health.observe(backend);
+      } else if (it != context_map.end()) {
         auto binding = entry->first;
         binding.context = it->second.context;
         if (binding == it->second) {

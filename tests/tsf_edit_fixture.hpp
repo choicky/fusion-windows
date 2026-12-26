@@ -189,6 +189,7 @@ public:
   bool refuse_sync = false;
   bool refuse_async = false;
   bool keyboard_disabled = false;
+  unsigned session_requests = 0;
   unsigned write_sync_requests = 0;
   unsigned write_async_requests = 0;
   unsigned read_async_requests = 0;
@@ -223,6 +224,7 @@ public:
   }
   STDMETHODIMP RequestEditSession(TfClientId, ITfEditSession *session, DWORD flags,
                                   HRESULT *result) override {
+    ++session_requests;
     const bool write = (flags & TF_ES_READWRITE) == TF_ES_READWRITE;
     if (!write && !(allow_read_sessions && (flags & TF_ES_ASYNC) != 0 &&
                     (flags & TF_ES_READ) == TF_ES_READ)) {

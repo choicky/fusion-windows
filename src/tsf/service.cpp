@@ -1043,14 +1043,13 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
   entry->semantic.observe_key_down(action);
   const auto hold = hold_entry(entry);
   const bool routes = entry->semantic.routes_key(action);
-  const bool pending = entry->entry_needed || entry_work_.due() ||
-                       entry->semantic.backend_reset_pending() || !entry->semantic.semantic_ready();
-  // A focus exchange needs its own policy check. On the warm path only a
-  // possible T claim requests a synchronous scope probe. Native keys still
-  // check the compartments and the scope observed at focus/admission.
-  const bool probe = pending || (routes && entry->semantic.engine_has_work_for(action));
-  const bool allowed = hard_policy_allows(*entry, probe) && prepare_input(*entry, true);
+  // Check the compartments and cached scope first. A live scope probe
+  // is needed only for a possible claim, including one gained on entry.
+  const bool probe = routes && entry->semantic.engine_has_work_for(action);
+  bool allowed = hard_policy_allows(*entry, probe) && prepare_input(*entry, true);
   const bool mapped = routes && entry->semantic.engine_has_work_for(action);
+  if (allowed && mapped && !probe)
+    allowed = hard_policy_allows(*entry);
   *pfEaten = KeyRecovery::blocks_pass(entry->semantic, entry->cleanup.pending()) ||
              (mapped && allowed);
   if (!allowed)
@@ -1868,14 +1867,16 @@ void TextService::refresh_input_indicator() noexcept try {
     in.host_link_established = mode_view.host_link_established;
     in.mode = mode_view.mode;
   } else {
-    // Lazy context has no binding sample yet: BrandOnly until ordinary bind.
+    // A visit without a binding supplies only a display sample.
 #ifdef FUSION_WITH_FCITX5
     // Activate already attempted Hello, even if no context has bound yet.
     in.host_link_established = backend_ && backend_->link_status().state == LinkState::Established;
+    if (in.host_link_established && foreground_ &&
+        backend_->link_status().connection_generation == preview_connection_)
+      in.mode = preview_mode_;
 #else
     in.host_link_established = true;
 #endif
-    in.mode = std::nullopt;
   }
   // Cached InputScope only: never calls refresh_input_scope (which opens an edit
   // session) or hard_policy_allows. Unknown InputScope is not Sensitive.
@@ -1924,37 +1925,10 @@ bool TextService::release_admissible(ContextEntry &entry, const KeyAction &actio
          !entry.cleanup.pending() && entry.semantic.pending().empty();
 }
 
-bool TextService::hard_policy_allows(ContextEntry &entry, bool probe_scope) {
-  entry.keyboard_closed = false;
-  bool closed = false;
-  // Minimal Windows hard policy (D072 §10): keyboard open/close on the thread
-  // manager, keyboard-disabled and empty-context on the context. A
-  // failed read does not fabricate a policy verdict (treated as allowed and
-  // logged); the backend can never override this gate.
-  if (thread_mgr_) {
-    auto compartments = qi<ITfCompartmentMgr>(thread_mgr_.get(), IID_ITfCompartmentMgr);
-    if (compartments) {
-      ComRef<ITfCompartment> compartment;
-      if (SUCCEEDED(compartments->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
-                                                 compartment.out())) &&
-          compartment) {
-        // An unreadable compartment is not a policy verdict: only a compartment that does say
-        // "closed" blocks the key, exactly as before this reading was shared with the sink.
-        if (const auto state = read_openclose(compartment.get()); state && !*state) {
-          closed = true;
-          diag::diagf("HARD_POLICY", "openclose=closed");
-        }
-      }
-    }
-  }
-  if (probe_scope)
-    refresh_input_scope(*this, entry);
-  if (entry.input_scope == InputScopeClass::Sensitive) {
-    diag::diagf("SENSITIVE_SCOPE", "admission=blocked");
-    return false;
-  }
-  if (entry.context != nullptr) {
-    auto compartments = qi<ITfCompartmentMgr>(entry.context, IID_ITfCompartmentMgr);
+namespace {
+bool context_enabled(ITfContext *context) {
+  if (context != nullptr) {
+    auto compartments = qi<ITfCompartmentMgr>(context, IID_ITfCompartmentMgr);
     if (compartments) {
       for (const GUID &guid : {GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_EMPTYCONTEXT}) {
         ComRef<ITfCompartment> compartment;
@@ -1975,8 +1949,46 @@ bool TextService::hard_policy_allows(ContextEntry &entry, bool probe_scope) {
       }
     }
   }
-  entry.keyboard_closed = closed;
-  return !closed;
+  return true;
+}
+} // namespace
+
+bool TextService::keyboard_closed() const {
+  // Minimal Windows hard policy (D072 §10): keyboard open/close on the thread
+  // manager, keyboard-disabled and empty-context on the context. A
+  // failed read does not fabricate a policy verdict (treated as allowed and
+  // logged); the backend can never override this gate.
+  if (thread_mgr_) {
+    auto compartments = qi<ITfCompartmentMgr>(thread_mgr_.get(), IID_ITfCompartmentMgr);
+    if (compartments) {
+      ComRef<ITfCompartment> compartment;
+      if (SUCCEEDED(compartments->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
+                                                 compartment.out())) &&
+          compartment) {
+        // An unreadable compartment is not a policy verdict: only a compartment that does say
+        // "closed" blocks the key, exactly as before this reading was shared with the sink.
+        if (const auto state = read_openclose(compartment.get()); state && !*state) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+bool TextService::hard_policy_allows(ContextEntry &entry, bool probe_scope) {
+  entry.keyboard_closed = keyboard_closed();
+  if (entry.keyboard_closed) {
+    diag::diagf("HARD_POLICY", "openclose=closed");
+    return false;
+  }
+  if (probe_scope)
+    refresh_input_scope(*this, entry);
+  if (entry.input_scope == InputScopeClass::Sensitive) {
+    diag::diagf("SENSITIVE_SCOPE", "admission=blocked");
+    return false;
+  }
+  return context_enabled(entry.context);
 }
 
 fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCookie ec,
@@ -2418,11 +2430,25 @@ void TextService::request_backend_reset(ContextEntry &entry, ResetSource source)
 }
 
 void TextService::request_entry() {
+  preview_mode_.reset();
 #ifdef FUSION_WITH_FCITX5
   if (foreground_)
     entry_work_.request([&] { return post_deferred_reset_wakeup(); });
 #endif
 }
+
+namespace {
+bool folder_window(ITfContext *context) {
+  ComRef<ITfContextView> view;
+  HWND window = nullptr;
+  if (context && SUCCEEDED(context->GetActiveView(view.out())) && view)
+    view->GetWnd(&window);
+  wchar_t type[64]{};
+  if (window)
+    GetClassNameW(GetAncestor(window, GA_ROOT), type, 64);
+  return wcscmp(type, L"CabinetWClass") == 0 || wcscmp(type, L"ExploreWClass") == 0;
+}
+} // namespace
 
 bool TextService::prepare_input(ContextEntry &entry, bool from_key) {
   auto &controller = entry.semantic;
@@ -2434,15 +2460,8 @@ bool TextService::prepare_input(ContextEntry &entry, bool from_key) {
       !controller.backend_reset_pending())
     return true;
   const auto generation = entry_work_.generation();
-  ComRef<ITfContextView> view;
-  HWND window = nullptr;
-  if (entry.context && SUCCEEDED(entry.context->GetActiveView(view.out())) && view)
-    view->GetWnd(&window);
-  wchar_t type[64]{};
-  if (window)
-    GetClassNameW(GetAncestor(window, GA_ROOT), type, 64);
-  const bool folder = wcscmp(type, L"CabinetWClass") == 0 || wcscmp(type, L"ExploreWClass") == 0;
-  const bool ok = controller.prepare_entry({folder, entry.composition || entry.cleanup.pending()},
+  const bool ok = controller.prepare_entry({folder_window(entry.context),
+                                            entry.composition || entry.cleanup.pending()},
                                            from_key);
   entry.entry_needed = !ok;
   entry_work_.consume(generation);
@@ -2462,12 +2481,23 @@ void TextService::drain_entry() {
   if (FAILED(thread_mgr_->GetFocus(document.out())) || !document ||
       FAILED(document->GetTop(top.out())) || !top)
     return;
-  if (auto *entry = resolve_or_create_entry(top.get())) {
+  if (auto *entry = find_entry(top.get())) {
     const auto hold = hold_entry(entry);
-    if (hard_policy_allows(*entry))
+    if (hard_policy_allows(*entry, false))
       prepare_input(*entry, false);
     else
       entry->semantic.blocked_input();
+  } else if (!keyboard_closed() && context_enabled(top.get())) {
+    const auto generation = entry_work_.generation();
+    const auto connection = backend_->link_status().connection_generation;
+    // The all-zero binding denotes a visit. It allocates no Host or TIP
+    // context and grants no admission to a later key.
+    const auto sample = backend_->enter({}, {folder_window(top.get()), false});
+    if (sample && entry_work_.generation() == generation) {
+      preview_mode_ = sample->mode;
+      preview_connection_ = connection;
+    }
+    entry_work_.consume(generation);
   }
   refresh_input_indicator();
 #endif

@@ -180,6 +180,12 @@ public:
   }
 
 #ifdef FUSION_R69_FIXTURE
+  void fixture_focus(ITfThreadMgr *manager) {
+    thread_mgr_ = ComRef<ITfThreadMgr>(manager);
+    client_id_ = 1;
+    request_entry();
+    drain_entry();
+  }
   void fixture_backend(std::unique_ptr<Backend> backend) { backend_ = std::move(backend); }
   bool fixture_key(ContextEntry &entry, const KeyAction &action) {
     BOOL eaten = FALSE;
@@ -226,6 +232,9 @@ private:
   void drain_entry();
   bool prepare_input(ContextEntry &entry, bool from_key);
   EntryWork entry_work_;
+  bool keyboard_closed() const;
+  std::optional<std::uint8_t> preview_mode_;
+  std::uint64_t preview_connection_ = 0;
   bool foreground_ = true;
   static constexpr UINT deferred_reset_message = WM_APP + 2;
   static LRESULT CALLBACK deferred_reset_proc(HWND, UINT, WPARAM, LPARAM);
