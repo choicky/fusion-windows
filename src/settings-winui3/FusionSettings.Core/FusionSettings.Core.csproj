@@ -29,5 +29,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="FusionSettings.Core.Tests" />
+    <InternalsVisibleTo Include="FusionSettings" />
   </ItemGroup>
 </Project>
