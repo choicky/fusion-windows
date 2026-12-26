@@ -121,6 +121,7 @@ function Show-Status {
   if ($RegistrationOnly) { return $registration }
   foreach ($line in $registration.Lines) { Write-Host $line }
   foreach ($line in $registration.Warnings) { Write-Host $line -ForegroundColor Yellow }
+  if ($RegistrationRoot) { return } # scratch registration checks never inventory running processes
   $hosts = @(Get-VerifiedHosts)
   if ($hosts.Count -eq 0) {
     Write-Host 'running Host:  (none)'

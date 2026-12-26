@@ -103,6 +103,8 @@ try {
   }
   if (!$ready) { throw "the helper did not report a loaded module (exit=$($child.ExitCode))" }
 
+  # Restrict module queries to this fixture's owned child.
+  function Get-Process { [CmdletBinding()] param() $child }
   # The same inventory powers step 9's Test-DirectoryInUse and the R70 detector.
   $inUseOld = Test-DirectoryInUse -Path $oldDir
   Assert-True $inUseOld.InUse 'step 9 sees the scratch version directory in use'
@@ -139,6 +141,10 @@ try {
   Assert-Equal ([BitConverter]::ToString([IO.File]::ReadAllBytes($report))) ([BitConverter]::ToString($utf8.GetBytes($expected))) 'installer preserves non-ASCII process names in UTF-8'
   Write-StaleTsfHolders -Stale $asCurrent -ReportPath $report
   Assert-Equal (Get-Item -LiteralPath $report).Length 0 'zero holders leave a zero-byte report'
+  Write-StaleTsfHolders -Stale $stale -ReportPath $report -Guidance @('first','second')
+  Assert-Equal ([IO.File]::ReadAllText("$report.notice",[Text.Encoding]::Unicode)) 'first second' 'combined registration notice'
+  Write-StaleTsfHolders -Stale $asCurrent -ReportPath $report
+  Assert-Equal (Get-Item -LiteralPath "$report.notice").Length 0 'no extra notice after clean setup'
 } finally {
   if ($null -ne $child) {
     try {

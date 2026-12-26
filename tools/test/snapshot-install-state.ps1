@@ -50,6 +50,9 @@ $inputState = Get-FusionUserInputState
 
 [ordered]@{
   Registration = @(Get-FusionRegistrationState)
+  LanguageInventory = $inputState.LanguageList
+  DefaultOverride = $inputState.Override
+  UserProfiles = $inputState.Store
   EffectiveDll = $registration.EffectiveDll
   DllSource = $registration.Source
   InstallRoot = $installRoot

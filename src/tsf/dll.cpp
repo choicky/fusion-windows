@@ -118,3 +118,9 @@ STDAPI DllUnregisterServer() try {
 } catch (...) {
   return E_FAIL;
 }
+
+STDAPI DllInstall(BOOL install, LPCWSTR argument) try {
+  return fusion::tsf::RemoveLegacyProfiles(install, argument);
+} catch (...) {
+  return E_FAIL;
+}

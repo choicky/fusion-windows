@@ -219,6 +219,13 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
 SectionEnd
 
 Function ShowStaleTsfReport
+  StrCpy $R0 ""
+  ClearErrors
+  FileOpen $0 "${STALE_TSF_REPORT}.notice" r
+  ${IfNot} ${Errors}
+    FileReadUTF16LE $0 $R0
+    FileClose $0
+  ${EndIf}
   ClearErrors
   FileOpen $0 "${STALE_TSF_REPORT}" r
   IfErrors stale_done
@@ -273,9 +280,12 @@ Function ShowStaleTsfReport
       ${If} $5 > 10
         StrCpy $6 "$6$\r$\n  等 $5 个"
       ${EndIf}
-      MessageBox MB_OK|MB_ICONINFORMATION "以下应用仍在使用旧版输入法，重启这些应用前可能只能输入英文：$6$\r$\n$\r$\n注销后重新登录（或重启电脑）即可一次恢复。详见《日常使用指南》第 1 节。"
+      StrCpy $R0 "$R0$\r$\n以下应用仍在使用旧版输入法，重启这些应用前可能只能输入英文：$6$\r$\n$\r$\n注销后重新登录（或重启电脑）即可一次恢复。详见《日常使用指南》第 1 节。"
     ${EndIf}
   stale_done:
+    ${If} $R0 != ""
+      MessageBox MB_OK|MB_ICONINFORMATION "$R0" /SD IDOK
+    ${EndIf}
 FunctionEnd
 
 ; ---- uninstall --------------------------------------------------------------

@@ -39,7 +39,8 @@
 # -StaleTsfReportPath is optional. When provided, step 6a writes one UTF-8
 # record per holder (no BOM, CRLF, no header): process name, PID, session ID,
 # version directory, separated by tabs. Zero holders produce a zero-byte
-# file. Omit the parameter to skip writing. See the R68 name contract.
+# file. Registration guidance uses the same path plus .notice (one UTF-16LE
+# line, no BOM). The wrapper combines both in a single message.
 #
 # Usage (elevated):
 #   powershell -ExecutionPolicy Bypass -File install.ps1 [-PackageDir <dir>] [-NoStart] [-TranscriptPath <file>] [-StaleTsfReportPath <file>]
@@ -65,7 +66,7 @@ $currentStep = 'start'
 function Write-Step([string]$message) { Write-Host "== $message" }
 
 function Write-StaleTsfHolders {
-  param($Stale, [string]$ReportPath)
+  param($Stale, [string]$ReportPath, [string[]]$Guidance = @())
 
   $reportRow = "{0}`t{1}`t{2}`t{3}"
   [string[]]$rows = @(foreach ($holder in $Stale.Holders) {
@@ -75,6 +76,9 @@ function Write-StaleTsfHolders {
   })
   if ($ReportPath) {
     [IO.File]::WriteAllLines($ReportPath, $rows, [Text.UTF8Encoding]::new($false))
+    try {
+      [IO.File]::WriteAllText("$ReportPath.notice", ($Guidance -join ' '), [Text.UnicodeEncoding]::new($false,$false))
+    } catch { Write-Warning 'Registration guidance is available in the install log only.' }
   }
 }
 
@@ -211,12 +215,17 @@ try {
     $(if ($effective.HkcuKey) { $effective.HkcuDll } else { 'none' }),
     $effective.EffectiveDll, $effective.Source)
 
+  $currentStep = 'registration-cleanup'
+  $guidance = @(Invoke-FusionRegistrationCleanup -Installed $tsfDll -Effective $effective.EffectiveDll)
+  foreach ($message in $guidance) { Write-Host "  WARNING: $message" -ForegroundColor Yellow }
+  Write-Host 'Machine registration is shared. Other accounts may need their own check.'
+
   # R70: report applications that still hold an older FusionTsf.dll. The detector is
   # read-only and uses the same process/module inventory as step 9; nothing here
   # stops, signals or changes a process, and nothing is written to the registry.
   $currentStep = 'stale-dll-notice'
   $stale = Get-FusionStaleTsfHolders -CurrentVersionDir $versionDir
-  Write-StaleTsfHolders -Stale $stale -ReportPath $StaleTsfReportPath
+  Write-StaleTsfHolders -Stale $stale -ReportPath $StaleTsfReportPath -Guidance $guidance
 
   $currentStep = 'task'
   Write-Step "creating or updating the logon task '$taskName'"

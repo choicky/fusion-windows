@@ -8,6 +8,8 @@
 
 #include <cstdio>
 #include <cwchar>
+#include <set>
+#include <string_view>
 #include <vector>
 
 namespace fusion::tsf {
@@ -15,34 +17,6 @@ namespace fusion::tsf {
 namespace {
 
 const RegistrationDeps *g_test_deps = nullptr; // null in product code
-
-// Distinct LANGIDs of the currently installed keyboard layouts: the profile is
-// registered for the languages the user can already type in. Part 1 keeps this
-// language scope unchanged (part 2 changes it separately).
-std::vector<LANGID> installed_langids() {
-  std::vector<LANGID> langids;
-  int count = GetKeyboardLayoutList(0, nullptr);
-  if (count <= 0) {
-    langids.push_back(static_cast<LANGID>(GetUserDefaultUILanguage()));
-    return langids;
-  }
-  std::vector<HKL> layouts(static_cast<std::size_t>(count));
-  GetKeyboardLayoutList(count, layouts.data());
-  for (HKL hkl : layouts) {
-    const LANGID langid = LOWORD(hkl);
-    bool seen = false;
-    for (LANGID existing : langids) {
-      if (existing == langid) {
-        seen = true;
-        break;
-      }
-    }
-    if (!seen) {
-      langids.push_back(langid);
-    }
-  }
-  return langids;
-}
 
 std::wstring default_module_path(HMODULE module) {
   wchar_t path[MAX_PATH] = {};
@@ -116,7 +90,6 @@ RegistrationDeps production_deps() {
   deps.module_path = default_module_path;
   deps.write_com = write_com_registration;
   deps.delete_com = delete_com_registration;
-  deps.langids = installed_langids;
   deps.create_profiles = create_profiles_default;
   deps.create_categories = create_categories_default;
   return deps;
@@ -170,18 +143,13 @@ HRESULT RegisterServer(HMODULE module) {
   }
   const wchar_t *icon_file = module_path.c_str();
   const ULONG icon_cch = static_cast<ULONG>(module_path.size());
-  for (LANGID langid : deps.langids()) {
-    // Brand icon group is index 0 (IDI_FUSION_BRAND, first icon resource in FusionTsf.rc).
-    result = profile_mgr_raw->RegisterProfile(
-        CLSID_FusionTsfTextService, langid, GUID_FusionTsfProfile, kProfileDescription,
-        static_cast<ULONG>(std::wcslen(kProfileDescription)), icon_file, icon_cch, 0, 0, 0, TRUE, 0);
-    if (FAILED(result))
-      break;
-    result = profiles_raw->EnableLanguageProfile(CLSID_FusionTsfTextService, langid,
+  // Brand icon group is index 0. Registration does not depend on loaded layouts.
+  result = profile_mgr_raw->RegisterProfile(
+      CLSID_FusionTsfTextService, kFusionLanguage, GUID_FusionTsfProfile, kProfileDescription,
+      static_cast<ULONG>(std::wcslen(kProfileDescription)), icon_file, icon_cch, 0, 0, 0, TRUE, 0);
+  if (SUCCEEDED(result))
+    result = profiles_raw->EnableLanguageProfile(CLSID_FusionTsfTextService, kFusionLanguage,
                                                  GUID_FusionTsfProfile, TRUE);
-    if (FAILED(result))
-      break;
-  }
   if (SUCCEEDED(result))
     result = category_raw->RegisterCategory(CLSID_FusionTsfTextService, GUID_TFCAT_TIP_KEYBOARD,
                                             CLSID_FusionTsfTextService);
@@ -219,17 +187,9 @@ HRESULT UnregisterServer() {
   if (FAILED(result) || profiles_raw == nullptr) {
     return FAILED(result) ? result : E_FAIL;
   }
-  ITfInputProcessorProfileMgr *profile_mgr_raw = nullptr;
-  result = profiles_raw->QueryInterface(IID_ITfInputProcessorProfileMgr,
-                                        reinterpret_cast<void **>(&profile_mgr_raw));
-  if (FAILED(result) || profile_mgr_raw == nullptr) {
-    profiles_raw->Release();
-    return FAILED(result) ? result : E_FAIL;
-  }
   ITfCategoryMgr *category_raw = nullptr;
   result = deps.create_categories(&category_raw);
   if (FAILED(result) || category_raw == nullptr) {
-    profile_mgr_raw->Release();
     profiles_raw->Release();
     return FAILED(result) ? result : E_FAIL;
   }
@@ -248,16 +208,67 @@ HRESULT UnregisterServer() {
   observe(category_raw->UnregisterCategory(CLSID_FusionTsfTextService,
                                            GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
                                            CLSID_FusionTsfTextService));
-  for (LANGID langid : deps.langids()) {
-    observe(profile_mgr_raw->UnregisterProfile(CLSID_FusionTsfTextService, langid,
-                                               GUID_FusionTsfProfile, 0));
-  }
+  // Service-wide removal covers old profiles even for unloaded layouts.
   observe(profiles_raw->Unregister(CLSID_FusionTsfTextService));
   category_raw->Release();
-  profile_mgr_raw->Release();
   profiles_raw->Release();
   observe(deps.delete_com());
   return first_failure;
+}
+
+HRESULT RemoveLegacyProfiles(BOOL install, const wchar_t *argument) {
+  constexpr std::wstring_view prefix = L"remove-profiles:";
+  std::wstring_view rest(argument ? argument : L"");
+  if (install != TRUE || !rest.starts_with(prefix))
+    return E_INVALIDARG;
+  rest.remove_prefix(prefix.size());
+  std::vector<LANGID> targets;
+  std::set<LANGID> seen;
+  for (;;) {
+    if (rest.size() < 4)
+      return E_INVALIDARG;
+    unsigned value = 0;
+    for (wchar_t c : rest.substr(0, 4)) {
+      value *= 16;
+      if (c >= L'0' && c <= L'9')
+        value += c - L'0';
+      else if (c >= L'a' && c <= L'f')
+        value += c - L'a' + 10;
+      else if (c >= L'A' && c <= L'F')
+        value += c - L'A' + 10;
+      else
+        return E_INVALIDARG;
+    }
+    const auto id = static_cast<LANGID>(value);
+    if (!id || id == kFusionLanguage || !seen.insert(id).second)
+      return E_INVALIDARG;
+    targets.push_back(id);
+    rest.remove_prefix(4);
+    if (rest.empty())
+      break;
+    if (rest.front() != L',')
+      return E_INVALIDARG;
+    rest.remove_prefix(1);
+  }
+
+  ITfInputProcessorProfiles *profiles = nullptr;
+  HRESULT hr = effective_deps().create_profiles(&profiles);
+  if (FAILED(hr) || !profiles)
+    return FAILED(hr) ? hr : E_FAIL;
+  ITfInputProcessorProfileMgr *manager = nullptr;
+  hr = profiles->QueryInterface(IID_ITfInputProcessorProfileMgr,
+                                reinterpret_cast<void **>(&manager));
+  profiles->Release();
+  if (FAILED(hr) || !manager)
+    return FAILED(hr) ? hr : E_FAIL;
+  HRESULT first = S_OK;
+  for (auto id : targets) {
+    hr = manager->UnregisterProfile(CLSID_FusionTsfTextService, id, GUID_FusionTsfProfile, 0);
+    if (FAILED(hr) && SUCCEEDED(first))
+      first = hr;
+  }
+  manager->Release();
+  return first;
 }
 
 } // namespace fusion::tsf

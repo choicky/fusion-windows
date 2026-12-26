@@ -6,6 +6,8 @@
 
 #include <guiddef.h>
 
+constexpr unsigned short kFusionLanguage = 0x0804;
+
 // {8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}
 DEFINE_GUID(CLSID_FusionTsfTextService, 0x8b7c4a90, 0x5e2d, 0x4b1f, 0x9a, 0x31, 0x6c, 0x0f, 0x42,
             0xd1, 0xe7, 0xa4);
