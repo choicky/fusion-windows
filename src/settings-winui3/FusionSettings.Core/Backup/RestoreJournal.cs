@@ -18,7 +18,7 @@ internal sealed class RestoreJournal(string root, string folder, string version,
     internal static bool IsPending(string directory) =>
         PersonalFiles.Exists(PersonalFiles.CheckedPath(directory, Pending));
 
-    internal string Begin(PersonalArchive before, Groups groups)
+    internal string Begin(PersonalArchive before, Groups groups, out string hash)
     {
         if (HasPending || groups is not (Groups.Settings or Groups.Words or Groups.Both))
             throw new InvalidOperationException();
@@ -28,8 +28,8 @@ internal sealed class RestoreJournal(string root, string folder, string version,
         before.Save(path);
         checkpoint?.Invoke("automatic backup");
         using var input = File.OpenRead(path);
-        string hash = Convert.ToHexString(SHA256.HashData(input));
-        _ = PersonalArchive.Read(input, version);
+        hash = Convert.ToHexString(SHA256.HashData(input));
+        _ = PersonalArchive.Read(input, version, undo: true);
         Prune(folder, name);
         string temp = path + ".tmp";
         using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -62,13 +62,33 @@ internal sealed class RestoreJournal(string root, string folder, string version,
         }
     }
 
+    // Only a fully swapped image whose start timed out may be kept. Never offer
+    // this choice halfway through either direction. The first byte also holds the group mask.
+    private const byte MayKeep = 0x80;
+
+    internal bool CanKeep()
+    {
+        if (!HasPending)
+            return false;
+        using var file = File.OpenRead(Record);
+        int value = file.ReadByte();
+        return value > MayKeep && value <= MayKeep + (byte)Groups.Both;
+    }
+
+    internal void MarkUnknown(Groups groups)
+    {
+        using var file = File.Open(Record, FileMode.Open, FileAccess.Write, FileShare.None);
+        file.WriteByte((byte)(MayKeep | (byte)groups));
+        file.Flush(true);
+    }
+
     internal void Undo()
     {
-        using var file = File.OpenRead(Record);
+        using var file = File.Open(Record, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         if (file.Length > 256)
             throw new InvalidDataException();
         using var reader = new BinaryReader(file);
-        var groups = (Groups)reader.ReadByte();
+        var groups = (Groups)(reader.ReadByte() & ~MayKeep);
         string name = reader.ReadString();
         string hash = reader.ReadString();
         if (!Automatic(name) || groups is not (Groups.Settings or Groups.Words or Groups.Both))
@@ -76,7 +96,12 @@ internal sealed class RestoreJournal(string root, string folder, string version,
         using var input = File.OpenRead(PersonalFiles.CheckedPath(folder, name));
         if (Convert.ToHexString(SHA256.HashData(input)) != hash)
             throw new InvalidDataException();
-        Replace(PersonalArchive.Read(input, version), groups);
+        var image = PersonalArchive.Read(input, version, undo: true);
+        file.Position = 0;
+        file.WriteByte((byte)groups);
+        file.Flush(true);
+        file.Dispose();
+        Replace(image, groups);
     }
 
     internal void Complete() => File.Delete(Record);

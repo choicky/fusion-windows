@@ -15,6 +15,12 @@ internal sealed record FileNote(string Path, int Size, string Sha256, DateTimeOf
 internal sealed record Description(int Format, string Fusion, DateTimeOffset Created,
     FileNote[] Files, DictionaryNote[] Dictionaries);
 
+internal sealed class BackupLimitException : IOException;
+internal sealed class DamagedFileException(string kind) : IOException
+{
+    internal string Kind { get; } = kind;
+}
+
 internal sealed class PersonalArchive
 {
     // Bound the in-memory preview even on malicious input. Leave room for large learned
@@ -34,14 +40,35 @@ internal sealed class PersonalArchive
     internal IReadOnlyDictionary<string, byte[]> Files { get; }
     internal IReadOnlyDictionary<string, int?> Counts { get; }
 
-    private PersonalArchive(Description info, Dictionary<string, byte[]> files)
+    private PersonalArchive(Description info, Dictionary<string, byte[]> files, bool undo)
     {
         Info = info;
         Files = files;
-        Counts = files.ToDictionary(pair => pair.Key, pair => PersonalFiles.Check(pair.Key, pair.Value));
+        // The automatic pre-image must be able to undo repairs of damaged data.
+        Counts = files.ToDictionary(pair => pair.Key, pair => undo ? null : CheckFile(pair.Key, pair.Value));
     }
 
-    internal static PersonalArchive Capture(string root, string version, DictionaryNote[] dictionaries)
+    private static int? CheckFile(string name, byte[] bytes)
+    {
+        try { return PersonalFiles.Check(name, bytes); }
+        catch (Exception error) when (error is InvalidDataException or System.Text.DecoderFallbackException)
+        {
+            throw new DamagedFileException(name switch
+            {
+                PersonalFiles.Dictionary => "个人词库",
+                PersonalFiles.History => "学习历史",
+                PersonalFiles.English => "英文学习记录",
+                PersonalFiles.Custom => "自定义短语",
+                PersonalFiles.Quick => "快捷短语",
+                _ when name.StartsWith(PersonalFiles.Sets, StringComparison.Ordinal) => "快捷短语",
+                _ when name.StartsWith("punctuation/", StringComparison.Ordinal) => "标点表",
+                _ => "设置",
+            });
+        }
+    }
+
+    internal static PersonalArchive Capture(string root, string version, DictionaryNote[] dictionaries,
+        bool undo = false)
     {
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var notes = new List<FileNote>();
@@ -49,9 +76,11 @@ internal sealed class PersonalArchive
         foreach (string name in PersonalFiles.Names(root))
         {
             if (files.Count >= CountLimit)
-                throw new InvalidDataException();
+                throw new BackupLimitException();
             string path = PersonalFiles.Target(root, name);
             using var input = File.OpenRead(path);
+            if (input.Length > Math.Min(budget, FileLimit))
+                throw new BackupLimitException();
             byte[] data = ReadBytes(input, input.Length, Math.Min(budget, FileLimit));
             budget -= data.Length;
             files.Add(name, data);
@@ -59,7 +88,7 @@ internal sealed class PersonalArchive
         }
         var info = new Description(1, version, DateTimeOffset.UtcNow, notes.ToArray(), dictionaries);
         Validate(info, version);
-        return new(info, files);
+        return new(info, files, undo);
     }
 
     private static string Digest(byte[] data) => Convert.ToHexString(SHA256.HashData(data));
@@ -73,12 +102,12 @@ internal sealed class PersonalArchive
         return version;
     }
 
-    private static void Validate(Description info, string current)
+    private static void Validate(Description info, string current, bool undo = false)
     {
         if (info.Format != 1 || info.Created == default || info.Files is not { Length: <= CountLimit } ||
             info.Dictionaries is not { Length: <= CountLimit })
             throw new InvalidDataException();
-        if (Product(info.Fusion) > Product(current))
+        if (!undo && Product(info.Fusion) > Product(current))
             throw new NotSupportedException(NewerMessage);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in info.Dictionaries)
@@ -115,7 +144,7 @@ internal sealed class PersonalArchive
         using var zip = new ZipArchive(output, ZipArchiveMode.Create, true);
         byte[] description = JsonSerializer.SerializeToUtf8Bytes(Info, Json);
         if (description.Length > IndexLimit)
-            throw new InvalidDataException();
+            throw new BackupLimitException();
         using (var index = zip.CreateEntry(Index).Open())
             index.Write(description);
         foreach (var pair in Files)
@@ -125,7 +154,7 @@ internal sealed class PersonalArchive
         }
     }
 
-    internal static PersonalArchive Read(Stream input, string current)
+    internal static PersonalArchive Read(Stream input, string current, bool undo = false)
     {
         // Our writer never needs ZIP64. Bound the compressed input as well as expanded data.
         if (!input.CanSeek || input.Length > TotalLimit + 2 * IndexLimit)
@@ -149,7 +178,7 @@ internal sealed class PersonalArchive
         using var stream = index.Open();
         var info = JsonSerializer.Deserialize<Description>(ReadBytes(stream, index.Length, IndexLimit), Json)
             ?? throw new InvalidDataException();
-        Validate(info, current);
+        Validate(info, current, undo);
         if (info.Files.Length + 1 != zip.Entries.Count)
             throw new InvalidDataException();
 
@@ -170,7 +199,7 @@ internal sealed class PersonalArchive
             files.Add(name, bytes);
         }
         // A one-to-one lookup plus the count above excludes duplicates and unlisted paths.
-        return new(info, files);
+        return new(info, files, undo);
     }
 
     private static byte[] ReadBytes(Stream input, long size, int limit)

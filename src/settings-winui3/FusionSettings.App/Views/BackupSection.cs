@@ -81,12 +81,19 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
             var data = new PersonalData(workspace);
             if (pending)
             {
-                var dialog = Dialog("撤销上次恢复？", "稍后", PageChrome.Note(Recovery + "\n" + Warning));
+                bool canKeep = await Task.Run(data.CanKeep);
+                var prompt = canKeep ? "上次恢复后，输入法已正常启动。可以保留恢复后的数据，也可以撤销。" : Recovery;
+                var dialog = Dialog("上次恢复", "稍后", PageChrome.Note(prompt + "\n" + Warning));
                 dialog.PrimaryButtonText = "撤销上次恢复";
-                if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+                if (canKeep)
+                    dialog.SecondaryButtonText = "保留恢复后的数据";
+                var choice = await dialog.ShowAsync();
+                if (choice == ContentDialogResult.Primary)
                     await ApplyAsync(data, recover: true);
+                else if (choice == ContentDialogResult.Secondary)
+                    await ApplyAsync(data, keep: true);
                 else
-                    workspace.Report(Recovery);
+                    workspace.Report(prompt);
                 return;
             }
             if ((Application.Current as App)?.MainWindow is not { } window)
@@ -137,21 +144,25 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
         int settings = info.Files.Count(note => PersonalFiles.Resolve(note.Path).Group == Groups.Settings);
         var quick = image.Counts.Where(pair => pair.Key == PersonalFiles.Quick ||
             pair.Key.StartsWith(PersonalFiles.Sets, StringComparison.Ordinal) && pair.Value.HasValue);
+        string quickCount = image.Counts.Any(pair => pair.Key.EndsWith(".mb", StringComparison.Ordinal) && pair.Value == null)
+            ? "条数未知" : quick.Sum(pair => pair.Value ?? 0).ToString(CultureInfo.CurrentCulture);
         return $"{info.Created.LocalDateTime:g} · Fusion {info.Fusion}\n" +
             $"设置文件 {settings} 个，词和短语文件 {info.Files.Length - settings} 个\n" +
             $"个人词库：{Size(PersonalFiles.Dictionary)}\n学习历史：{Size(PersonalFiles.History)}\n" +
-            $"英文词：{Count(PersonalFiles.English)}，自定义短语：{Count(PersonalFiles.Custom)}，快捷短语：{quick.Sum(x => x.Value)}\n" +
+            $"英文词：{Count(PersonalFiles.English)}，自定义短语：{Count(PersonalFiles.Custom)}，快捷短语：{quickCount}\n" +
             $"词库清单 {info.Dictionaries.Length} 项，不含词库文件。";
     }
 
-    private async Task PreviewAsync(PersonalData data, string path)
+    private async Task PreviewAsync(PersonalData data, string path, string? undoDigest = null)
     {
         // Keep exactly the validated bytes the user reviewed, even if the ZIP is replaced.
-        var image = await Task.Run(() => data.Preview(path));
+        var image = await Task.Run(() => data.Preview(path, undoDigest));
         var settings = new CheckBox { Content = "设置", IsChecked = true };
         var words = new CheckBox { Content = "学过的词和短语", IsChecked = true };
         var body = new StackPanel { Spacing = 8 };
         body.Children.Add(PageChrome.Note(Summary(image)));
+        if (undoDigest != null)
+            body.Children.Add(PageChrome.Note("撤销会原样写回恢复前的文件，包括当时可能损坏的内容。"));
         body.Children.Add(settings);
         body.Children.Add(words);
         body.Children.Add(PageChrome.Note("勾选的组会被完整替换，备份中没有的内容也会清除。会先自动备份当前数据。"));
@@ -167,7 +178,7 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
             await ApplyAsync(data, image: image, groups: Selected());
     }
 
-    private async Task ApplyAsync(PersonalData data, bool recover = false, string? destination = null,
+    private async Task ApplyAsync(PersonalData data, bool recover = false, bool keep = false, string? destination = null,
         PersonalArchive? image = null, Groups groups = Groups.Both)
     {
         if (workspace.IsBusy || workspace.HasChanges)
@@ -175,7 +186,7 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
             workspace.Report(FinishEdits);
             return;
         }
-        var result = await workspace.RunBackupAsync(() => data.Run(recover, destination, image, groups));
+        var result = await workspace.RunBackupAsync(() => data.Run(recover, keep, destination, image, groups));
         bool loaded = await workspace.ReloadAsync(preserveEdits: false);
         if ((Application.Current as App)?.MainWindow is MainWindow window)
             window.RefreshCurrentPage();
@@ -185,7 +196,13 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
             Outcome.Done when restored => "恢复完成。恢复前的数据已自动备份，可从以下文件撤销：\n" + result.AutomaticCopy,
             Outcome.Done => "备份已保存：\n" + destination,
             Outcome.Pending => Recovery + " 请在“关于”中选择“恢复”。",
-            Outcome.StopFailed => "输入法未能正常停止，未更改文件。请稍后重试。",
+            Outcome.Kept => "已保留恢复后的数据。",
+            Outcome.PendingStopped => "未能完成撤销，输入法已停止或未能确认启动。已保留备份，请在“关于”中选择“恢复”继续撤销。",
+            Outcome.StopFailedRunning => "未能正常停止，未更改文件。输入法仍在运行。",
+            Outcome.StopFailedRestarted => "未能正常停止，未更改文件。输入法已重新启动。",
+            Outcome.StopFailedStopped => "未更改文件。输入法已停止或未能确认启动，请从托盘重新启动输入法。",
+            Outcome.TooLarge => "当前数据的文件大小或数量超出备份限制，未替换任何文件。请检查后再试。",
+            Outcome.InvalidFile => $"“{result.FileKind}”文件格式有误，无法备份。可用之前的备份恢复。",
             Outcome.StartFailed => "输入法未能重新启动，请从托盘重新启动输入法。",
             Outcome.RolledBack => recover ? "已撤销上次恢复。" : "恢复失败，已还原原来的文件并重启输入法。",
             _ => "操作没有完成。请检查文件权限、可用空间和备份格式。",
@@ -211,6 +228,6 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
         if (restored)
             resultDialog.PrimaryButtonText = "撤销恢复…";
         if (await resultDialog.ShowAsync() == ContentDialogResult.Primary && restored)
-            await PreviewAsync(data, result.AutomaticCopy!);
+            await PreviewAsync(data, result.AutomaticCopy!, result.UndoDigest);
     }
 }

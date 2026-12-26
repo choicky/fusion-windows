@@ -40,10 +40,18 @@ internal sealed class PersonalData
     internal static bool Pending(SettingsWorkspace workspace) => workspace.IsProductionEndpoint &&
         RestoreJournal.IsPending(BackupFolder());
 
-    internal PersonalArchive Preview(string file)
+    internal bool CanKeep() =>
+        new RestoreJournal(root, backups, version).CanKeep() &&
+        dictionaries.Client.GetConfigAsync(SettingsWorkspace.PinyinUri, CancellationToken.None)
+            .GetAwaiter().GetResult().IsOk;
+
+    internal PersonalArchive Preview(string file, string? undoDigest)
     {
         using var stream = File.OpenRead(file);
-        return PersonalArchive.Read(stream, version);
+        // Only the exact automatic copy from our last operation is eligible for raw undo.
+        if (undoDigest != null && Convert.ToHexString(SHA256.HashData(stream)) != undoDigest)
+            throw new InvalidDataException();
+        return PersonalArchive.Read(stream, version, undo: undoDigest != null);
     }
 
     private string? VerifiedVersion(DictionaryEntry entry)
@@ -79,10 +87,12 @@ internal sealed class PersonalData
             (dictionaries.IsCatalogEntry(item.Name) ? "去词库页重新下载" : "从文件重新导入")));
     }
 
-    internal BackupResult Run(bool recover, string? destination, PersonalArchive? image, Groups groups)
+    internal BackupResult Run(bool recover, bool keep, string? destination, PersonalArchive? image, Groups groups)
     {
         using var host = new InstalledBackupHost(new SettingsClient(dictionaries.Client.Endpoint, TimeSpan.FromSeconds(3)));
         var operation = new BackupOperation(root, backups, version, host);
+        if (keep)
+            return operation.Keep();
         if (recover)
             return operation.Recover();
         if (image != null)

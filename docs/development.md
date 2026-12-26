@@ -720,7 +720,8 @@ Settings and the Host check the exact IPC protocol version during Hello. Protoco
 **Personal backup and restore (R82, D097).** The installed Settings client uses the restart mutex,
 marker, `Stop-FusionHostOrderly` and logon task from the package. It never calls the restart
 script's force fallback. The user confirms loss of any uncommitted reading. A startup timeout
-leaves recovery pending. Only after a verified stop can Settings replay the selected groups from
+leaves recovery pending. A later healthy reply allows keeping that completed swap. On a failed stop
+Settings attempts the guarded task start again. Only after a verified stop can Settings replay the selected groups from
 the automatic backup. See [Settings](../src/settings-winui3/README.md#personal-backup-and-restore)
 for file handling and the isolated tests.
 

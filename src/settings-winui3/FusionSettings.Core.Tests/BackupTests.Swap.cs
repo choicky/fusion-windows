@@ -15,11 +15,18 @@ internal static partial class BackupTests
         internal bool RefuseStop;
         internal Startup NextStart = Startup.Healthy;
         internal bool Alive = true;
+        internal bool Unhealthy;
+        internal bool ExitOnRefusal;
+        public bool Healthy() => Alive && !Unhealthy;
         public bool Stop(bool allowAbsent)
         {
             Stops++;
             if (RefuseStop || !Alive && !allowAbsent)
+            {
+                if (ExitOnRefusal)
+                    Alive = false;
                 return false;
+            }
             Alive = false;
             return true;
         }
@@ -27,6 +34,8 @@ internal static partial class BackupTests
         public Startup Start()
         {
             Starts++;
+            if (Alive)
+                return Startup.AlreadyRunning;
             Alive = true;
             var result = NextStart;
             NextStart = Startup.Healthy;
@@ -71,11 +80,28 @@ internal static partial class BackupTests
             Reset();
             string manual = Path.Combine(temp, "manual.zip");
             host.RefuseStop = true;
-            Check(Session().Export(manual, Catalog).Status == Outcome.StopFailed && !File.Exists(manual),
+            Check(Session().Export(manual, Catalog).Status == Outcome.StopFailedRunning && !File.Exists(manual),
                 "no export on stop failure");
-            Check(Session().Restore(next, Groups.Both, Catalog).Status == Outcome.StopFailed && Original()
-                && !Directory.Exists(backups) && host.Starts == 0, "refused stop writes nothing");
-            host.RefuseStop = false;
+            Check(Session().Restore(next, Groups.Both, Catalog).Status == Outcome.StopFailedRunning && Original()
+                && !Directory.Exists(backups) && host.Starts == 2, "refused stop writes nothing and checks for restart");
+            foreach (bool export in new[] { true, false })
+            {
+                foreach (var (scenario, state, expected) in new[]
+                {
+                    ("nonzero exit", Startup.Healthy, Outcome.StopFailedRestarted),
+                    ("exit after deadline", Startup.Healthy, Outcome.StopFailedRestarted),
+                    ("task not ready", Startup.Failed, Outcome.StopFailedStopped),
+                    ("worker gone after signal", Startup.Unknown, Outcome.StopFailedStopped),
+                })
+                {
+                    host = new FakeHost { RefuseStop = true, ExitOnRefusal = true, NextStart = state };
+                    var failure = export ? Session().Export(manual, Catalog) :
+                        Session().Restore(next, Groups.Both, Catalog);
+                    Check(failure.Status == expected && host.Starts == 1 && host.Stops == 1 && Original() &&
+                        !File.Exists(manual) && !journal.HasPending, scenario + (export ? " backup" : " restore"));
+                }
+            }
+            host = new FakeHost();
             Check(Session().Export(manual, Catalog).Status == Outcome.Done && host.Alive, "backup restarts");
             using (var file = File.OpenRead(manual))
                 CheckSame(baseline, PersonalArchive.Read(file, Version));
@@ -128,6 +154,7 @@ internal static partial class BackupTests
                 }).Restore(next, Groups.Both, Catalog), "interrupt " + position);
                 if (position > 1)
                 {
+                    Check(!journal.CanKeep(), "no keep on interrupted forward swap");
                     Check(journal.HasPending && Session().Restore(next, Groups.Settings, Catalog).Status ==
                         Outcome.Pending, "pending blocks another swap " + position);
                     Check(Session().Recover().Status == Outcome.RolledBack && host.Alive, "resume " + position);
@@ -142,6 +169,17 @@ internal static partial class BackupTests
             host.NextStart = Startup.Unknown;
             Check(Session().Restore(next, Groups.Both, Catalog).Status == Outcome.Pending && journal.HasPending &&
                 !Original() && host.Stops == 1, "unknown startup defers rollback");
+            Check(Session().CanKeep(), "late healthy start offers keep");
+            host.Unhealthy = true;
+            Check(Session().Keep().Status == Outcome.Pending && journal.HasPending,
+                "recheck health before keeping");
+            host.Unhealthy = false;
+            Check(Session().Keep().Status == Outcome.Kept && !journal.HasPending && !Original(),
+                "keep retires record without reverting files");
+            Reset();
+            host.NextStart = Startup.Unknown;
+            Check(Session().Restore(next, Groups.Both, Catalog).Status == Outcome.Pending,
+                "second uncertain startup");
             host.RefuseStop = true;
             Check(Session().Recover().Status == Outcome.Pending && !Original(), "no rollback under a live writer");
             host.RefuseStop = false;
@@ -159,9 +197,43 @@ internal static partial class BackupTests
                     if (++index == position)
                         throw new Interruption();
                 }).Recover(), "interrupted rollback " + position);
+                Check(!journal.CanKeep(), "no keep after interrupted rollback");
                 Check(Session().Recover().Status == Outcome.RolledBack && Original(),
                     "idempotent rollback " + position);
             }
+            foreach (var name in baseline.Files.Keys)
+            {
+                Reset();
+                string path = PersonalFiles.Target(root, name);
+                byte[] damaged = [0xff, 0x00, 0x7e];
+                File.WriteAllBytes(path, damaged);
+                var manualFailure = Session().Export(Path.Combine(temp, "broken.zip"), Catalog);
+                Check(manualFailure.Status == Outcome.InvalidFile && !string.IsNullOrEmpty(manualFailure.FileKind),
+                    "manual backup identifies file kind");
+                var repaired = Session().Restore(baseline, Groups.Both, Catalog);
+                Check(repaired.Status == Outcome.Done && Original(), "repair damaged file");
+                using (var input = File.OpenRead(repaired.AutomaticCopy!))
+                {
+                    var raw = PersonalArchive.Read(input, "0.1.0", undo: true);
+                    Check(raw.Files[name].SequenceEqual(damaged), "raw undo survives version change");
+                    Check(Session().Restore(raw, Groups.Both, Catalog).Status == Outcome.Done &&
+                        File.ReadAllBytes(path).SequenceEqual(damaged), "undo preserves exact damaged bytes");
+                }
+                host.NextStart = Startup.Failed;
+                Check(Session().Restore(baseline, Groups.Both, Catalog).Status == Outcome.RolledBack &&
+                    File.ReadAllBytes(path).SequenceEqual(damaged), "automatic rollback preserves damaged bytes");
+            }
+            Reset();
+            using (var large = File.Create(PersonalFiles.Target(root, PersonalFiles.History)))
+                large.SetLength(PersonalArchive.FileLimit + 1);
+            Check(Session().Restore(next, Groups.Both, Catalog).Status == Outcome.TooLarge &&
+                !journal.HasPending && host.Alive, "oversized automatic copy fails explicitly");
+            Reset();
+            host.NextStart = Startup.Unknown;
+            var timeout = Session().Restore(next, Groups.Both, Catalog);
+            File.AppendAllText(timeout.AutomaticCopy!, "damaged");
+            Check(Session().Recover().Status == Outcome.PendingStopped && !host.Alive && journal.HasPending,
+                "bad automatic digest blocks rollback and reports stopped");
             Check(Directory.GetFiles(backups, "Fusion-auto-*.zip").Length == 3 && File.Exists(unrelated),
                 "three automatic archives retained, unrelated file untouched");
         }

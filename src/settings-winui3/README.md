@@ -32,12 +32,15 @@ discards unfinished input.
 `fusion.json` lists their sizes, hashes and dates. Validation runs before stopping the Host.
 A restore saves the old groups under `%LOCALAPPDATA%\fusion-settings\backups` (three automatic
 ZIPs retained), publishes an undo record, then renames staged files on the data volume.
-On interruption reopen Settings to undo. If the replacement Host cannot be verified stopped,
-leave the files and backup in place until recovery can finish.
+The automatic copy preserves even damaged bytes so a repair can be undone. Manual backups
+still validate file contents. Reopen Settings after an interruption to undo. Only a completed
+swap whose restart timed out can also be kept, after a fresh healthy reply. If Settings cannot
+verify the Host stopped, leave the files and backup in place until recovery can finish.
 
 Run `dotnet run --project src/settings-winui3/FusionSettings.Core.Tests -- --backup-only`
 from the repository root for the synthetic archive, fault injection and recovery checks.
-These use a fake lifecycle and temporary folders. The App disables installed backup controls
+These use a fake lifecycle and temporary folders. Run `FusionSettings.Core.Tests/BackupControl.tests.ps1`
+in Windows PowerShell for the worker's mock task, SID and restart checks. The App disables installed backup controls
 on a private pipe. For engine validation use a separate writable profile, private endpoint
 and matching private stop scope. Never use the installed task or marker for these checks.
 

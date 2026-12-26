@@ -64,7 +64,7 @@ internal static partial class BackupTests
             Throws<DecoderFallbackException>(() => PersonalFiles.Check(PersonalFiles.Custom, [0xff]), "invalid UTF-8");
             using (var big = File.Create(Path.Combine(root, "pinyin", "user.history")))
                 big.SetLength(PersonalArchive.FileLimit + 1);
-            Throws<InvalidDataException>(() => PersonalArchive.Capture(root, Version, []), "oversized input");
+            Throws<BackupLimitException>(() => PersonalArchive.Capture(root, Version, []), "oversized input");
             using var empty = new MemoryStream();
             using (var foreign = new ZipArchive(empty, ZipArchiveMode.Create, true))
                 foreign.CreateEntry("readme");
