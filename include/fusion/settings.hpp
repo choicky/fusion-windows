@@ -168,7 +168,7 @@ enum class SettingsStatus : std::uint8_t {
   // request with overwrite set replaces it. Separate from Invalid so the window can ask
   // instead of reporting a failure.
   Exists = 8,
-  Conflict = 9, // The revision changed before a custom or quick phrase save.
+  Conflict = 9, // The phrase revision or application rules changed before saving.
 };
 
 } // namespace fusion

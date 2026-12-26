@@ -71,7 +71,7 @@ public sealed partial class SettingsClient
                                                                  CancellationToken cancellationToken) =>
         RunAsync<SettingsSnapshot>(MessageType.SettingsSetConfigRequest, SettingsCodec.EncodeSetConfig(uri, values),
                                    MessageType.SettingsSetConfigResponse, SettingsCodec.TryDecodeSnapshot,
-                                   isMutation: true, cancellationToken);
+                                   isMutation: true, cancellationToken, allowConflict: uri == ApplicationCodec.PolicyUri);
 
     public Task<SettingsResult<ImList>> GetImListAsync(CancellationToken cancellationToken) =>
         RunAsync<ImList>(MessageType.SettingsGetImListRequest, Array.Empty<byte>(),

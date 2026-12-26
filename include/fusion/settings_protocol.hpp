@@ -27,6 +27,13 @@ inline constexpr std::uint32_t application_api_version = 6;
 inline constexpr char application_uri[] = "fcitx://config/fusion/applications";
 inline constexpr char recent_uri[] = "fcitx://config/fusion/recent";
 
+inline SettingsValue application_update(const SettingsValue &expected, const SettingsValue &next) {
+  auto update = SettingsValue::object();
+  update.entries.emplace("Expected", expected);
+  update.entries.emplace("Next", next);
+  return update;
+}
+
 inline bool application_request(const std::string &uri) {
   return uri == application_uri || uri == recent_uri;
 }

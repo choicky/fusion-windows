@@ -21,6 +21,9 @@ public static class ApplicationCodec
         name.Length is > 4 and <= 255 && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
         && !name.Any(c => c < 32 || "\\/:*?\"<>|".Contains(c));
 
+    public static SettingsValue Update(SettingsValue expected, SettingsValue next) =>
+        SettingsValue.Map(("Expected", expected), ("Next", next));
+
     public static SettingsValue Encode(ApplicationPolicy policy)
     {
         var rows = SettingsValue.Map(policy.Rules.Select(pair =>

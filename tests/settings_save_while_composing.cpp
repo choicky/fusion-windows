@@ -520,6 +520,14 @@ bool idle_forward(const BackendBatch &batch) {
          batch.operations.front().page && batch.operations.front().page->panel_empty();
 }
 
+SettingsValue update(Backend &host, const SettingsValue &next) {
+  SettingsSnapshot current;
+  std::string error;
+  require(host.settings_get_config(ipc::application_uri, current, error) == SettingsStatus::Ok,
+          "read policy for conditional save");
+  return ipc::application_update(current.values, next);
+}
+
 // Only called after the original guarded sections have created both files
 // inside the named fixture. No process uses either file between starts.
 void check_application_state() {
@@ -541,7 +549,7 @@ void check_application_state() {
     policy.entries["Enabled"] = SettingsValue::string("True");
     policy.entries["FirstOnly"] = SettingsValue::string("False");
     policy.entries["Rules"] = value_tree("Settings_Save_While_Composing.EXE", "English");
-    require(host.settings_set_config(ipc::application_uri, policy, snapshot, error) ==
+    require(host.settings_set_config(ipc::application_uri, update(host, policy), snapshot, error) ==
                 SettingsStatus::Ok, "save a listed application");
     require(host.settings_set_config(global, nested_value_tree("Behavior", "ShareInputState", "All"),
                                      snapshot, error) == SettingsStatus::Ok, "reload sharing");
@@ -585,7 +593,7 @@ void check_application_state() {
             "manual Shift remains active across repeat focus events");
     require(Driver::committed(d.send(quote)) == "”", "quotation closes across English entry");
     auto save_rules = [&] {
-      require(host.settings_set_config(ipc::application_uri, policy, snapshot, error) ==
+      require(host.settings_set_config(ipc::application_uri, update(host, policy), snapshot, error) ==
                   SettingsStatus::Ok, "change rules");
     };
     save_rules();
@@ -661,7 +669,7 @@ void temporary_switch_matrix() {
         auto policy = value_tree("Enabled", origin == Origin::Entry ? "True" : "False");
         policy.entries["FirstOnly"] = SettingsValue::string("False");
         policy.entries["Rules"] = value_tree("settings_save_while_composing.exe", "English");
-        save(ipc::application_uri, policy);
+        save(ipc::application_uri, update(*host, policy));
         auto tap = [&](SemanticController &c, bool right) {
           auto key = translate_key(right ? kVkRShift : kVkLShift, false, false, false);
           require(c.engine_has_work_for(key), "modifier admission");
