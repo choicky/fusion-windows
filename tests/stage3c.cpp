@@ -1260,6 +1260,45 @@ int main() {
                 "the engine no longer converts punctuation the way it did");
         symbols.destroy();
       }
+      // R88: the preceding application key may arrive in T alone, K alone or both.
+      for (const auto &row : punctuated) {
+        if (row.key != '.' && row.key != ',' && row.key != ':')
+          continue;
+        auto runtime = make_fcitx_backend();
+        for (auto vk : {std::uint32_t('3'), kVkNumpad0 + 3}) {
+          for (int delivery = 1; delivery <= 3; ++delivery) {
+            for (int clear = 0; clear <= 4; ++clear) {
+              SemanticController c(977, 64, *runtime);
+              Document punctDoc;
+              auto pass = [&](KeyAction key) {
+                if (delivery & 1) {
+                  require(!c.routes_key(key) || !c.engine_has_work_for(key), "R88 idle T");
+                  c.application_handled(key);
+                  c.application_handled(key);
+                }
+                if (delivery & 2) {
+                  auto result = c.begin_key(key, true);
+                  require(!result.eaten && result.frontend.empty(), "R88 idle K");
+                  require(c.finish_pass(), "R88 application barrier");
+                }
+              };
+              pass(translate_key(vk, false, false, false, '3'));
+              if (clear == 1 || clear == 2)
+                pass(translate_key(clear == 1 ? kVkReturn : kVkBack, false, false, false));
+              if (clear == 3)
+                c.document_changed();
+              if (clear == 4)
+                pass(translate_key(vk, true, false, false));
+              if (row.key == ':')
+                c.application_handled(translate_key(kVkLShift, false, false, false));
+              punctDoc.apply(c, c.begin_key(symbol_key(row.key), true));
+              require(punctDoc.committed == (clear ? std::string(row.expected) : std::string(1, row.key)),
+                      "R88 real-engine punctuation after application input");
+              c.destroy();
+            }
+          }
+        }
+      }
       // (e) Composing: a declined symbol commits the candidate first and then delivers
       // itself, in that order — the engine's own commit is not disturbed.
       {

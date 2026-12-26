@@ -363,6 +363,7 @@ SemanticDecision SemanticController::begin_real_key(const KeyAction &action, boo
   }
   retire_terminals();
   if (!routes_key(action)) {
+    application_handled(action);
     decision.route = SemanticDecision::Route::FailOpen;
     return decision;
   }
@@ -407,7 +408,14 @@ SemanticDecision SemanticController::begin_real_key(const KeyAction &action, boo
     return decision;
   }
   decision.symbolic = "fcitx:" + std::to_string(stimulus.keysym);
+  // A bare modifier is transparent even if the corresponding release toggles the engine.
+  if (!modifier_identity(action.virtual_key, 0, false)) {
+    stimulus.preceding = preceding_;
+    preceding_ = ApplicationInput::None;
+  }
   dispatch_real(stimulus, decision, engine_has_work_for(action));
+  if (decision.forward)
+    application_handled(action);
   if ((action.keysym == kKeysymShiftL || action.keysym == kKeysymShiftR) &&
       decision.route != SemanticDecision::Route::CancelledRecovery &&
       decision.backend_session_id != 0) {
@@ -1011,6 +1019,14 @@ bool SemanticController::engine_has_work_for(const KeyAction &action) const {
   if (!editing_key_needs_composition(action))
     return true;
   return engine_has_composition_work();
+}
+
+// Overwrite, never accumulate. A repeated T, or K forwarding the same
+// application-owned press, yields exactly the same fact.
+void SemanticController::application_handled(const KeyAction &action) {
+  if (!action.release && !modifier_identity(action.virtual_key, 0, false))
+    preceding_ = !action.modified && is_candidate_digit(action) ? ApplicationInput::Digit
+                                                               : ApplicationInput::Other;
 }
 
 bool SemanticController::is_candidate_digit(const KeyAction &action) {

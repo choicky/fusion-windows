@@ -51,8 +51,8 @@ internal static class ProtocolVersionTests
         Console.WriteLine($"   C++ {cpp} ({header}) vs C# {WireLimits.ProtocolVersion}");
         Harness.CheckEqual(WireLimits.ProtocolVersion, cpp,
             "WireLimits.ProtocolVersion matches fusion::ipc::protocol_version");
-        Harness.CheckEqual(11u, cpp, "transport protocol literal is 11 at both ends");
-        Harness.CheckEqual(5u, WireLimits.SettingsApiVersion, "settings API version stays 5");
+        Harness.CheckEqual(12u, cpp, "transport protocol literal is 12 at both ends");
+        Harness.CheckEqual(6u, WireLimits.SettingsApiVersion, "settings API version is 6");
 
         var settingsHeader = FindSource("include", "fusion", "settings_protocol.hpp");
         Harness.Check(settingsHeader is not null, "the C++ settings protocol header is reachable");
@@ -66,9 +66,8 @@ internal static class ProtocolVersionTests
         CheckLiteral(settings, "custom_phrase_revision_length", WireLimits.CustomPhraseRevisionLength);
         // settings_api_version 5: QuickPhrase set management. The bounds come from the
         // largest shipped set, and the revision length is the same SHA-256 token shape.
-        Harness.Check(Regex.IsMatch(settings,
-                @"settings_quick_phrase_api_version\s*=\s*settings_api_version\s*;"),
-            "the quick phrase API version follows settings_api_version");
+        Harness.CheckEqual(5u, WireLimits.QuickPhraseApiVersion, "QuickPhrase requires API 5");
+        CheckLiteral(settings, "settings_quick_phrase_api_version", WireLimits.QuickPhraseApiVersion);
         CheckLiteral(settings, "max_quickphrase_entries", WireLimits.MaxQuickPhraseEntries);
         CheckLiteral(settings, "max_quickphrase_payload", WireLimits.MaxQuickPhrasePayload);
         CheckLiteral(settings, "quickphrase_revision_length", WireLimits.QuickPhraseRevisionLength);

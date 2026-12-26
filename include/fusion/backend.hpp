@@ -156,6 +156,9 @@ inline const char *identity_failure_name(IdentityFailure why) {
 // selection means (commit, partial selection, list rebuild) is decided only by
 // the Fcitx candidate's own select(), and the resulting callbacks come back in
 // the same ordered batch as a key dispatch's would.
+// Application-owned input since the previous dispatch, without key identity.
+enum class ApplicationInput : std::uint8_t { None, Digit, Other };
+
 struct BackendStimulus {
   enum class Type {
     Character,
@@ -206,6 +209,7 @@ struct BackendStimulus {
   // screen that shows three rows therefore turns pages of three, instead of turning pages of
   // five and hiding two of them.
   std::int32_t window_rows = 0;
+  ApplicationInput preceding = ApplicationInput::None;
 };
 
 // Mirror of the Fcitx page contract (fcitx::CandidateLayoutHint, candidatelist.h)

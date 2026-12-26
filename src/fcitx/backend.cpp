@@ -961,6 +961,13 @@ public:
                       ? fcitx::Key(static_cast<fcitx::KeySym>(stimulus.keysym),
                                    fcitx::KeyStates(stimulus.modifiers))
                       : fcitx::Key(key_name(stimulus));
+              // Notify watchers only. InputContext::forwardKey would also call the
+              // frontend, duplicating text already handled by the application.
+              if (stimulus.preceding != ApplicationInput::None) {
+                const auto symbol = stimulus.preceding == ApplicationInput::Digit
+                                        ? FcitxKey_0 : FcitxKey_Return;
+                instance_->postEvent(fcitx::ForwardKeyEvent(context, fcitx::Key(symbol)));
+              }
               const bool was_active = context->was_active();
               if (!context->inactive_passthrough(stimulus)) {
                 context->dispatched_key = key;

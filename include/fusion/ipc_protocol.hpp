@@ -76,7 +76,8 @@ namespace fusion::ipc {
 // 10: dictionary import carries a required initial enabled state.
 // 11: BindResponse appends a mode byte after acceptance; SendResponse uses bits 1-7 of
 //     the existing activity byte for the independent input-mode code.
-inline constexpr std::uint32_t protocol_version = 11;
+// 12: entry, admission and preceding application-key state.
+inline constexpr std::uint32_t protocol_version = 12;
 
 // Size of the Stage 4B response envelope (one host_incarnation field).
 inline constexpr std::size_t response_envelope_size = 8;
@@ -301,6 +302,7 @@ inline void serialize(std::vector<std::uint8_t> &buf, const BackendStimulus &s) 
   detail::write_u32(buf, s.modifiers);
   detail::write_u32(buf, static_cast<std::uint32_t>(s.candidate_index));
   detail::write_u32(buf, static_cast<std::uint32_t>(s.window_rows));
+  detail::write_u8(buf, static_cast<std::uint8_t>(s.preceding));
 }
 
 inline std::optional<BackendStimulus> deserialize_stimulus(const std::uint8_t *data,
@@ -314,6 +316,9 @@ inline std::optional<BackendStimulus> deserialize_stimulus(const std::uint8_t *d
   auto modifiers = r.read_u32();
   auto index_bits = r.read_u32();
   auto window_rows = r.read_u32();
+  auto preceding = r.read_u8();
+  if (!preceding || *preceding > static_cast<std::uint8_t>(ApplicationInput::Other))
+    return std::nullopt;
   if (!binding || !stimulus_id || !type_byte || !character || !keysym || !modifiers ||
       !index_bits || !window_rows || !r.at_end())
     return std::nullopt;
@@ -350,6 +355,9 @@ inline std::optional<BackendStimulus> deserialize_stimulus(const std::uint8_t *d
   s.modifiers = *modifiers;
   s.candidate_index = index;
   s.window_rows = static_cast<std::int32_t>(*window_rows);
+  s.preceding = static_cast<ApplicationInput>(*preceding);
+  if (s.preceding != ApplicationInput::None && s.type > BackendStimulus::Type::Return)
+    return std::nullopt;
   return s;
 }
 

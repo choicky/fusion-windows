@@ -1034,8 +1034,13 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
   // modifier-only release could settle; a key-down of anything else ends it.
   entry->semantic.observe_key_down(action);
   bool mapped = entry->semantic.routes_key(action) && entry->semantic.engine_has_work_for(action);
+  const bool allowed = hard_policy_allows(*entry);
   *pfEaten = KeyRecovery::blocks_pass(entry->semantic, entry->cleanup.pending()) ||
-             (mapped && hard_policy_allows(*entry));
+             (mapped && allowed);
+  if (!allowed)
+    entry->semantic.blocked_input();
+  else if (!*pfEaten)
+    entry->semantic.application_handled(action);
   // R53 measurement: the sequence number pairs this line with the `KEY_ARRIVAL` line of the
   // same physical key. An ordinary key's `BACKEND` line carries no seq, so the log can answer
   // "did T and K pair" through the arrival without ever naming the key.
@@ -1215,6 +1220,8 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   auto lifetime_guard = hold_entry(entry);
   handling_key_ = true;
   const bool policy_allows = hard_policy_allows(*entry);
+  if (!policy_allows)
+    entry->semantic.blocked_input();
   const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
   const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
   const bool win = (GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0;
@@ -1407,6 +1414,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *pdimFocus, ITfDocumentMgr *
   if (pdimPrevFocus != nullptr && pdimPrevFocus != pdimFocus) {
     registry_.visit_document(pdimPrevFocus, [&](ContextEntry &entry) {
       hide_candidate_page(entry);
+      entry.semantic.document_changed();
       // R51: a separate, narrower obligation than the page above, and not what it looks
       // like. Focus leaving the document is not the application ending this input: the
       // composition may well live on behind the lost focus, and then nothing was armed, so
