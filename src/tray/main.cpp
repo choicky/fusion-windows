@@ -8,7 +8,7 @@
 //   - a cancelled session end (WM_ENDSESSION(FALSE)) resumes normal reporting,
 //     and a tray that already exited for a session end that was then cancelled is
 //     restarted by its own task's cancellation trigger, like the Host;
-//   - explicit Restart FusionHost and Open log folder actions, plus Exit;
+//   - explicit restart, log folder and exit actions;
 //   - left click on the icon opens the settings window, or brings the window that is
 //     already open to the foreground instead of stacking a duplicate; the right-click
 //     menu keeps every action above and stays keyboard reachable;
@@ -40,6 +40,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include "tray/recovery.hpp"
+#include "tray/tray_text.hpp"
 
 #include <cstdio>
 #include <string>
@@ -61,6 +62,7 @@ constexpr UINT command_exit = 3;
 constexpr UINT command_settings = 4;
 constexpr wchar_t restart_marker_name[] = L"restart-in-progress";
 
+const fusion::tray::TrayText *g_text = nullptr;
 fusion::tray::Watch g_watch;
 fusion::tray::Recovery g_recovery;
 fusion::tray::RestartProcess g_restart;
@@ -146,9 +148,9 @@ void update_status(bool running, unsigned long pid) {
   g_last_pid = pid;
   wchar_t tip[128];
   if (running) {
-    swprintf_s(tip, L"Fusion: Host running (pid %lu)", pid);
+    g_text->format_running(tip, pid);
   } else {
-    wcscpy_s(tip, L"Fusion: Host not running");
+    wcscpy_s(tip, g_text->absent);
   }
   g_icon.uFlags = NIF_ICON | NIF_TIP;
   g_icon.hIcon = running ? g_icon_running : g_icon_absent;
@@ -167,13 +169,13 @@ void add_icon(HWND window) {
   g_icon.uCallbackMessage = tray_callback_message;
   g_icon.hIcon = running ? g_icon_running : g_icon_absent;
   if (running && g_last_pid != 0) {
-    swprintf_s(g_icon.szTip, L"Fusion: Host running (pid %lu)", g_last_pid);
+    g_text->format_running(g_icon.szTip, g_last_pid);
   } else if (running) {
-    wcscpy_s(g_icon.szTip, L"Fusion: Host running");
+    wcscpy_s(g_icon.szTip, g_text->running);
   } else if (g_watch.state() == fusion::tray::HostState::Absent) {
-    wcscpy_s(g_icon.szTip, L"Fusion: Host not running");
+    wcscpy_s(g_icon.szTip, g_text->absent);
   } else {
-    wcscpy_s(g_icon.szTip, L"Fusion: checking the Host");
+    wcscpy_s(g_icon.szTip, g_text->checking);
   }
   g_icon.hWnd = window;
   g_icon_added = Shell_NotifyIconW(NIM_ADD, &g_icon) != FALSE;
@@ -184,10 +186,8 @@ void notify_host_stopped() {
     return;
   }
   g_icon.uFlags = NIF_INFO;
-  wcscpy_s(g_icon.szInfoTitle, L"Fusion Host stopped");
-  wcscpy_s(g_icon.szInfo,
-           L"The Fusion Host is not running, so the input method is unavailable. Use "
-           L"\"Restart FusionHost\" in this menu to start it again.");
+  wcscpy_s(g_icon.szInfoTitle, g_text->balloon_title);
+  g_text->format_balloon(g_icon.szInfo);
   g_icon.dwInfoFlags = NIIF_WARNING;
   Shell_NotifyIconW(NIM_MODIFY, &g_icon);
 }
@@ -221,7 +221,7 @@ fusion::tray::LaunchGuard g_settings_launch;
 
 void open_settings() {
   if (g_version_dir.empty()) {
-    MessageBoxW(nullptr, L"无法确定 Fusion 安装版本目录。", L"Fusion 设置",
+    MessageBoxW(nullptr, g_text->no_directory, g_text->error_title,
                 MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
     return;
   }
@@ -263,10 +263,8 @@ void open_settings() {
   info.lpDirectory = g_version_dir.c_str();
   info.nShow = SW_SHOWNORMAL;
   if (!ShellExecuteExW(&info)) {
-    MessageBoxW(nullptr,
-                L"无法启动 Fusion 设置。请确认当前安装包包含 bin\\settings\\FusionSettings.exe，"
-                L"且 FusionHost 正在运行。",
-                L"Fusion 设置", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    MessageBoxW(nullptr, g_text->launch_failed, g_text->error_title,
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
     return;
   }
   g_settings_launch.started(info.hProcess, now);
@@ -340,11 +338,11 @@ void poll() {
 void show_menu(HWND window, POINT point) {
   wchar_t status[128];
   if (g_watch.state() == fusion::tray::HostState::Running) {
-    swprintf_s(status, L"Fusion: Host running (pid %lu)", g_last_pid);
+    g_text->format_running(status, g_last_pid);
   } else if (g_watch.state() == fusion::tray::HostState::Absent) {
-    wcscpy_s(status, L"Fusion: Host not running");
+    wcscpy_s(status, g_text->absent);
   } else {
-    wcscpy_s(status, L"Fusion: checking the Host");
+    wcscpy_s(status, g_text->checking);
   }
   HMENU menu = CreatePopupMenu();
   if (menu == nullptr) {
@@ -352,11 +350,11 @@ void show_menu(HWND window, POINT point) {
   }
   AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status);
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, command_settings, L"Settings");
-  AppendMenuW(menu, MF_STRING, command_restart, L"Restart FusionHost");
-  AppendMenuW(menu, MF_STRING, command_open_logs, L"Open log folder");
+  AppendMenuW(menu, MF_STRING, command_settings, g_text->settings);
+  AppendMenuW(menu, MF_STRING, command_restart, g_text->restart);
+  AppendMenuW(menu, MF_STRING, command_open_logs, g_text->logs);
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, command_exit, L"Exit Fusion tray");
+  AppendMenuW(menu, MF_STRING, command_exit, g_text->exit);
   // Without this pair the menu can stay open after the click that dismissed it.
   SetForegroundWindow(window);
   (void)TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, point.x, point.y, 0, window,
@@ -489,6 +487,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
     return print_status();
   }
 
+  g_text = &fusion::tray::tray_text(GetUserDefaultUILanguage());
+
   // Single instance per user x session. The name carries both so the object is
   // unambiguous; `Local\` is already per-session. A second instance exits
   // quietly (0) - the logon task may start one while another is alive.
@@ -540,7 +540,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
   g_icon.uID = 1;
   g_icon.uCallbackMessage = tray_callback_message;
   g_icon.hIcon = g_icon_absent;
-  wcscpy_s(g_icon.szTip, L"Fusion: checking the Host");
+  wcscpy_s(g_icon.szTip, g_text->checking);
   g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
   add_icon(window);
 
