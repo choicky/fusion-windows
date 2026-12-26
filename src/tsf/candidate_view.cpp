@@ -273,13 +273,16 @@ LayoutMeasure CandidateView::layout_measure(HDC dc) const {
   // Measurement selects the exact handle each run is drawn with, then restores the
   // caller's font. Selecting fonts at the call site made the running result depend on
   // whichever font happened to be current there.
-  const auto measure_with = [dc](HFONT font, const std::string &utf8, int fallback_per_char) {
+  const auto measure_with = [dc](HFONT font, const std::string &utf8, int fallback_per_char, bool candidate = false) {
     const std::wstring text = detail::to_wide(utf8);
     if (dc == nullptr)
       return fallback_per_char * static_cast<int>(text.size());
     const HGDIOBJ previous = SelectObject(dc, font != nullptr ? font : GetStockObject(DEFAULT_GUI_FONT));
     SIZE extent{};
-    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &extent);
+    if (candidate)
+      extent.cx = CandidateEmoji::width(dc, text);
+    else
+      GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &extent);
     if (previous != nullptr)
       SelectObject(dc, previous);
     return static_cast<int>(extent.cx);
@@ -288,6 +291,9 @@ LayoutMeasure CandidateView::layout_measure(HDC dc) const {
   const HFONT body_font = font_;
   const HFONT index_font = index_font_;
   measure.text = [measure_with, body_font](const std::string &utf8) {
+    return measure_with(body_font, utf8, 12, true);
+  };
+  measure.auxiliary = [measure_with, body_font](const std::string &utf8) {
     return measure_with(body_font, utf8, 12);
   };
   measure.index = [measure_with, index_font](const std::string &utf8) {
@@ -524,6 +530,7 @@ void CandidateView::hide() {
 }
 
 void CandidateView::destroy() {
+  emoji_.reset();
   cancel_tip_close();
   destroy_tip();
   if (hwnd_ != nullptr) {

@@ -176,6 +176,16 @@ void mode_page() {
 // A select action commits and hides; it carries no key identity and its EFFECT
 // is ordered after the preceding STATE.
 void mode_select() {
+  {
+    ScriptBackend symbols;
+    SemanticController selection(1, 64, symbols);
+    symbols.queue({preedit("tou"), snapshot(make_page({entry("1. ", "🏳")}, 0, false))});
+    selection.begin_key(char_key('t'), true);
+    symbols.queue({commit("🏳"), snapshot(CandidatePage{})});
+    const auto result = selection.begin_candidate_action(CandidateAction::Select, 0);
+    CHECK(result.frontend.size() == 1);
+    CHECK(result.frontend[0].operation.text == "\xf0\x9f\x8f\xb3");
+  }
   ScriptBackend backend;
   SemanticController controller(1, 64, backend);
   backend.queue(

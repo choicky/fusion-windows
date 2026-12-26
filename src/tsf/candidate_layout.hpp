@@ -23,6 +23,7 @@
 // capacity budget from R42 is unchanged.
 
 #include "fusion/backend.hpp"
+#include "tsf/emoji_runs.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -109,7 +110,8 @@ enum class TextRole { Body, Index, Comment };
 struct LayoutMeasure {
   std::function<int(const std::string &)> text;
   std::function<int(const std::string &)> index;
-  int gap = 0; // width of the drawn space between the index and the candidate text
+  int gap = 0; // index gap
+  std::function<int(const std::string &)> auxiliary{};
 };
 
 struct SlotDisplayRuns {
@@ -194,6 +196,13 @@ inline std::size_t utf8_decode(const std::string &text, std::size_t offset,
   return 1;
 }
 
+inline size_t detail_cluster(const std::string &s, size_t offset, std::uint32_t &cp) {
+  const auto size = utf8_decode(s, offset, cp);
+  return emoji::cluster(cp, size, [&](size_t i, unsigned &c) {
+    return offset + i < s.size() ? utf8_decode(s, offset + i, c) : 0;
+  }).length;
+}
+
 // A break may occur between CJK ideographs (including the supplementary planes) and after
 // whitespace, never inside a Latin/digit word.
 inline bool is_break_after_codepoint(std::uint32_t cp) {
@@ -203,7 +212,7 @@ inline bool is_break_after_codepoint(std::uint32_t cp) {
 
 // Wrap the displayed detail runs at `width` using pure break opportunities: a break after
 // whitespace and between CJK ideographs, never inside a Latin/digit word. A single piece
-// wider than the line is broken at code-point boundaries. Explicit newlines are line breaks.
+// wider than the line is broken at cluster boundaries. Explicit newlines are line breaks.
 // Both measurement and painting call this one rule, so the height counted and the text drawn
 // cannot differ. Each returned line holds fragments in draw order; an empty input returns no
 // lines. A merged fragment accumulates both its text and its width.
@@ -238,10 +247,10 @@ wrap_detail_runs(const std::vector<DetailFragment> &runs, int width,
     if (!line.empty() && line_width + w > limit)
       flush();
     if (w > limit) {
-      // A single word wider than the line breaks at code-point boundaries.
+      // A single word wider than the line breaks at cluster boundaries.
       for (std::size_t offset = 0; offset < text.size();) {
         std::uint32_t cp = 0;
-        const std::size_t length = utf8_decode(text, offset, cp);
+        const std::size_t length = detail_cluster(text, offset, cp);
         const std::string piece = text.substr(offset, length);
         const int cw = measure_piece(piece, role);
         if (!line.empty() && line_width + cw > limit)
@@ -267,7 +276,7 @@ wrap_detail_runs(const std::vector<DetailFragment> &runs, int width,
     };
     for (std::size_t offset = 0; offset < run.text.size();) {
       std::uint32_t cp = 0;
-      const std::size_t length = utf8_decode(run.text, offset, cp);
+      const std::size_t length = detail_cluster(run.text, offset, cp);
       const std::string piece = run.text.substr(offset, length);
       offset += length;
       if (cp == '\r') {
@@ -549,7 +558,8 @@ layout_candidate_panel(const CandidatePage &page, const LayoutMeasure &measure,
   int top = panel_pad;
   int width = (std::max)(1, metrics.min_width);
   const auto place_text_row = [&](const std::string &text, LayoutRect &rect) {
-    const int natural = (measure.text ? measure.text(text) : 0) + side_margin;
+    const auto &plain = measure.auxiliary ? measure.auxiliary : measure.text;
+    const int natural = (plain ? plain(text) : 0) + side_margin;
     int right = side_margin + natural;
     if (bounded_width)
       right = (std::min)(right, (std::max)(side_margin + 1, limits.max_width - side_margin));
