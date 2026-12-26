@@ -717,6 +717,14 @@ with `$?`/`try`/`catch`, never with `$LASTEXITCODE` (a script call does not set 
 
 Settings and the Host check the exact IPC protocol version during Hello. Protocol 12 supports Settings API 1 through 6. Quick phrases require 5. API 6 adds configuration trees for application overrides and the session-only recent list. Only the application policy SetConfig takes Expected and Next trees. A stale baseline returns Conflict without changing any rule. The Host migrates ActiveByDefault to Chinese before recording the one-time marker in conf/fusion-application-state.conf. Relaunch components from the same build after upgrading.
 
+**Personal backup and restore (R82, D097).** The installed Settings client uses the restart mutex,
+marker, `Stop-FusionHostOrderly` and logon task from the package. It never calls the restart
+script's force fallback. The user confirms loss of any uncommitted reading. A startup timeout
+leaves recovery pending. A later healthy reply allows keeping that completed swap. On a failed stop
+Settings attempts the guarded task start again. Only after a verified stop can Settings replay the selected groups from
+the automatic backup. See [Settings](../src/settings-winui3/README.md#personal-backup-and-restore)
+for file handling and the isolated tests.
+
 **Windows release versions.** [`VERSION`](../VERSION) starts at `0.1.0`. Versions in the `0.x` series are for pre-1.0 testing. Increment the patch for each owner-test release and the minor version for a notable feature set. The first public release is `1.0.0`. Tag an owner-test release `v<version>`, mark it as a GitHub pre-release, and title it `Fusion for Windows <version>（测试版）`. Publish only `fusion-windows-<version>-setup.exe` and keep `fusion-windows-<version>.zip` locally as evidence. The package manifest, versioned install directory, installer display version and Settings diagnostics use `<version>+<short commit>` as the build identity. Earlier `owner-test-0.0.0-winui3+…` tags retain their original names.
 
 **The single EXE installer.** `fusion-windows-<version>-setup.exe` is the distribution entry point: the user downloads it and

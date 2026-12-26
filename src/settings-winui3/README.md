@@ -2,8 +2,8 @@
 
 The Windows settings surface, per D087: a Fusion-owned C# + WinUI 3 client over the
 existing Host settings protocol. Official Fcitx configuration semantics, storage and
-defaults are unchanged; the client is another consumer of `settings_protocol.hpp`, not a
-new configuration path.
+defaults are unchanged. Live edits use `settings_protocol.hpp`. D097 permits offline replacement
+of selected personal files during a confirmed restore.
 
 ## Layout
 
@@ -11,7 +11,7 @@ new configuration path.
 |---|---|
 | `FusionSettings.Core/` | Transport, framing, codecs, endpoint naming, connection/handshake, draft/baseline model, key and input-method models, and the workspace that routes edits, splits saves and reconciles uncertain writes |
 | `FusionSettings.Core.Tests/` | Focused checks plus real-Host checks over an isolated pipe |
-| `FusionSettings.App/` | The WinUI 3 window with eight entries, the key editor, schema-driven rows, application rules under `输入 → 中英文状态` and the zh_CN punctuation editor under `短语与符号` |
+| `FusionSettings.App/` | The WinUI 3 window with eight entries, the key editor, schema-driven rows, application rules under `输入 → 中英文状态` and the zh_CN punctuation editor under `短语与符号` and personal backup under `关于` |
 
 `FusionSettings.Core` targets `net10.0` and `net8.0`: the checks run on net10, the app on
 net8, which is the runtime it is published against.
@@ -19,6 +19,30 @@ net8, which is the runtime it is published against.
 `FusionSettings.Core` has **no `PackageReference`** on purpose. That is what lets it build
 and test with nothing but a .NET SDK, and it keeps the client's correctness-critical logic
 independently verifiable.
+
+## Personal backup and restore
+
+Save or discard drafts first. Under **关于 → 备份与恢复**, choose a local folder for an
+unencrypted ZIP or review one before replacing either group. The archive contains personal
+words and application names. Dictionaries are listed only. A verified catalog match supplies
+the version, otherwise the version is unknown. Finish typing first because the orderly stop
+discards unfinished input.
+
+`FusionSettings.Core/Backup/PersonalFiles.cs` maps the allowed Roaming files. The format-1
+`fusion.json` lists their sizes, hashes and dates. Validation runs before stopping the Host.
+A restore saves the old groups under `%LOCALAPPDATA%\fusion-settings\backups` (three automatic
+ZIPs retained), publishes an undo record, then renames staged files on the data volume.
+The automatic copy preserves even damaged bytes so a repair can be undone. Manual backups
+still validate file contents. Reopen Settings after an interruption to undo. Only a completed
+swap whose restart timed out can also be kept, after a fresh healthy reply. If Settings cannot
+verify the Host stopped, leave the files and backup in place until recovery can finish.
+
+Run `dotnet run --project src/settings-winui3/FusionSettings.Core.Tests -- --backup-only`
+from the repository root for the synthetic archive, fault injection and recovery checks.
+These use a fake lifecycle and temporary folders. Run `FusionSettings.Core.Tests/BackupControl.tests.ps1`
+in Windows PowerShell for the worker's mock task, SID and restart checks. The App disables installed backup controls
+on a private pipe. For engine validation use a separate writable profile, private endpoint
+and matching private stop scope. Never use the installed task or marker for these checks.
 
 ## Behaviour the core guarantees
 
@@ -53,7 +77,7 @@ These are the properties the presentation may rely on, each covered by a check:
   atomic save, and only then publishes it by exchanging containers, so nothing is re-parsed or
   re-allocated after the file is committed: a row the canonical file cannot hold and a write
   that did not complete are reported as two different failures, and both leave the file and the
-  live map at the previous table. Neither this client nor the Host serializes a row, opens the
+  live map at the previous table. During that save neither this client nor the Host serializes a row, opens the
   canonical file, or writes a compensating rollback.
 - **A write whose outcome is unknown says so.** Once the request frame has started, a lost,
   truncated, late or cancelled reply returns `Indeterminate` with
