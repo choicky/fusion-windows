@@ -472,6 +472,7 @@ public:
     mode = 0;
     return bind(binding);
   }
+  virtual std::optional<EntryState> preview(std::uint32_t, EntryFacts) { return std::nullopt; }
   virtual std::optional<EntryState> enter(Binding, EntryFacts) { return std::nullopt; }
   virtual bool reset(Binding binding) = 0;
   virtual void unbind(Binding binding) = 0;

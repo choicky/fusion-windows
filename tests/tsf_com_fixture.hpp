@@ -102,7 +102,7 @@ private:
   Document *document_;
 };
 
-class ThreadManager final : public TestCom<ITfThreadMgr> {
+class ThreadManager : public TestCom<ITfThreadMgr> {
 public:
   ITfDocumentMgr *focused = nullptr;
   STDMETHODIMP GetFocus(ITfDocumentMgr **out) override { return get(focused, out); }

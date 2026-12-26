@@ -426,7 +426,9 @@ shell to do with a Fusion context, and the sinks in `src/tsf/service.cpp` apply 
 `OnPopContext`, `OnUninitDocumentMgr`. An external `OnCompositionTerminated` reconciles the projection
 and settles queued/pending work but keeps the context identity and Host binding. Document focus,
 thread foreground and a context push coalesce entry work on the reset window. A pending reset
-runs before the entry exchange. A key arriving first takes that work in T or K even if posting failed.
+runs before the entry exchange. For a document without a binding, an all-zero binding in
+the exchange reports a visit for display only. It consumes no context slot. Focus uses cached
+scope and compartment facts without requesting an edit session. A key arriving first takes that work in T or K even if posting failed.
 Neither focus nor entry ends composition or advances an epoch. Focus loss hides
 and focus must not silently become discontinuity policy. Since Stage 5 a focus-loss event additionally hides
 a displayed candidate *presentation* — that is presentation only: no Host unbind, no incarnation advance, no
@@ -867,7 +869,8 @@ projects facts on focus/open-close/key/release/candidate-action notifications (a
 observed `note_openclose_change`): resolves focus via `GetFocus`→`GetTop`→`find_entry`
 (lookup only, never creates lazy entries or binds), reads cached `openclose_state_` and
 `entry->input_scope`, reads `keyboard_disabled`/`empty_context` compartment `GetValue`
-flags directly without `InputScopeProbe`, and calls `entry->semantic.indicator_mode_view()`.
+flags directly without `InputScopeProbe`, and uses `entry->semantic.indicator_mode_view()`
+or the current connection's display sample for an unbound visit.
 
 Notifications and icon resources:
 - Notifies the advised `ITfLangBarItemSink` via `OnUpdate` once per effective rendering

@@ -25,7 +25,7 @@ target_compile_definitions(r69_document PRIVATE FUSION_WITH_FCITX5 FUSION_R69_FI
 target_compile_options(r69_document PRIVATE /W4 /WX /utf-8)
 target_link_libraries(r69_document PRIVATE MockBackend FusionMock ole32 advapi32 user32 gdi32)
 add_dependencies(r69_document FusionHostExe FusionFaultHost)
-foreach(case stall crash killed_letter killed_enter killed_tab killed_sync_enter killed_sync_tab
+foreach(case lazy_focus stall crash killed_letter killed_enter killed_tab killed_sync_enter killed_sync_tab
              transport_letter transport_enter transport_tab transport_sync_enter transport_sync_tab
              moved_letter moved_enter moved_tab moved_sync_letter moved_sync_enter moved_sync_tab
              moved_termination)
