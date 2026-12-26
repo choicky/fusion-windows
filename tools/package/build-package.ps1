@@ -6,6 +6,7 @@
 #   bin\        FusionHost.exe, FusionTray.exe, FusionTsf.dll, FusionFcitxHost.dll and every
 #               runtime DLL the Host loads (all beside the executable, so no PATH
 #               change is needed and Fcitx resolves its data from ..\data)
+#   bin32\      FusionTsf.dll (x86 client with its runtime linked in)
 #   data\       fcitx5\ (addon/input-method definitions, pinyin data) + libime\
 #   lib\libime\ zh_CN.lm
 #   tools\      register.ps1 / unregister.ps1 / check-state.ps1 (reused as-is)
@@ -16,10 +17,11 @@
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File build-package.ps1 `
-#     -BuildDir <release-build-dir>
+#     -BuildDir <release-build-dir> -X86Tip <x86-client-dir>\bin\FusionTsf.dll
 
 param(
   [Parameter(Mandatory = $true)][string]$BuildDir,
+  [Parameter(Mandatory = $true)][string]$X86Tip,
   [string]$RuntimeIdentity = 'runtime-wp3-20261018',
   [string]$UpstreamRoot = '',
   # The published WinUI settings client (dotnet publish output). It ships in its own
@@ -76,6 +78,9 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 try {
   New-Item -ItemType Directory -Force (Join-Path $stage 'bin') | Out-Null
   New-Item -ItemType Directory -Force (Join-Path $stage 'tools') | Out-Null
+
+  New-Item -ItemType Directory (Join-Path $stage 'bin32') | Out-Null
+  Copy-Item -LiteralPath $X86Tip -Destination (Join-Path $stage 'bin32\FusionTsf.dll')
 
   # bin: the Host, the TSF DLL, the Host's own module and every runtime DLL. The
   # post-build step already staged the runtime beside the binaries, so this is
@@ -295,7 +300,7 @@ try {
       selectionUi          = 'official InputMethodManager group APIs; Items/0 selected, DefaultIM preserved as fallback'
       applySemantics       = 'official inputmethod/<name> schema and setConfigForInputMethod; only changed fields are submitted, split across the URIs whose schemas describe them'
     }
-    layout        = 'bin\ (Host + Tray + TSF DLL + runtime), bin\settings\ (WinUI settings client with its own runtimes), data\, lib\libime\, licenses\, source\'
+    layout        = 'bin\ (x64 Host + Tray + TSF DLL + runtime), bin32\ (static-runtime x86 TSF DLL), bin\settings\ (WinUI settings client with its own runtimes), data\, lib\libime\, licenses\, source\'
     files         = $files
   }
   $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $stage 'package.json') -Encoding UTF8
@@ -306,6 +311,12 @@ try {
     throw "The staged package record does not name the addon revision $addonRevision used to build the runtime"
   }
 
+  if ($stagedManifest.version -cne $version -or $stagedManifest.sourceCommit -cne $commit) {
+    throw 'Staged manifest does not match VERSION and HEAD'
+  }
+  Assert-FusionTipBinary (Join-Path $stage 'bin32\FusionTsf.dll') x86 $productVersion $commit
+  Assert-FusionTipBinary (Join-Path $stage 'bin\FusionTsf.dll') x64 $productVersion $commit
+
   # R58 A4: the package must not ship the builder's machine paths. This scans every
   # staged file, binaries and text, for the WorkRoot, vcpkg root, upstream source
   # root, build directory and user profile path. The guard allowlist is exact: one
@@ -314,7 +325,7 @@ try {
   # and an entry that matches nothing is stale; both fail the package.
   $policy = Get-FusionPackageBuildPathPolicy -ProfileRoot $env:USERPROFILE `
     -BuildDir $BuildDir -UpstreamRoot $UpstreamRoot -VcpkgRoot $VcpkgRoot
-  $scan = Test-FusionPackageBuildPaths -PackageRoot $stage -ForbiddenPaths $policy.ForbiddenRoots `
+  $scan = Test-FusionPackageBuildPaths -PackageRoot $stage -ForbiddenPaths @($policy.ForbiddenRoots + @((Split-Path -Parent (Resolve-Path -LiteralPath $X86Tip).Path))) `
     -AllowedHits $policy.AllowedHits
   Write-Host ("Build-path scan: {0} files; {1} hit(s); {2} allowed; {3} unexpected; {4} stale" -f
     $scan.Scanned, $scan.Hits.Count, $scan.Allowed.Count, $scan.Unexpected.Count, $scan.Stale.Count)

@@ -413,6 +413,93 @@ try {
   . (Join-Path $packageDir 'uninstall-cleanup.ps1')
   Remove-FusionUninstallRegistrationKeys -Keys @($machine)
   Assert-Equal (Get-FusionProfileStores $roots).Machine.Status 'Absent' 'machine tree removed without loaded English'
+
+  # Exercise only the registration function from the parsed installer.
+  # Substitute both regsvr32 calls. The two scratch stores must stay distinct.
+  $setup = $installAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+      $node.Name -eq 'Install-FusionTipClasses'
+  }, $false)
+  . ([scriptblock]::Create($setup.Extent.Text))
+  function Write-Step($message) {}
+  $pairRoot = "$scratch\pair"
+  $dir = Join-Path $env:TEMP $runId
+  $dir32 = Join-Path $dir 'bin32\FusionTsf.dll'
+  $dir64 = Join-Path $dir 'bin\FusionTsf.dll'
+  $views = @{}
+  foreach ($arch in 'x86','x64') {
+    $views[$arch] = Get-FusionRegistrationRoots -Base $pairRoot -Arch $arch
+    if (!$views[$arch].HklmClasses.StartsWith($pairRoot + '\') -or
+        !$views[$arch].HkcuClasses.StartsWith($pairRoot + '\')) { throw 'Unsafe fixture' }
+  }
+  $script:calls = @()
+  $script:failAt = ''
+  function Invoke-PackageScript($ScriptPath, $Parameters) {
+    $arch = $Parameters.Arch
+    $script:calls += $arch
+    if ($arch -eq $script:failAt) { return @{Ok=$false; Error='fixture'} }
+    if ((Split-Path -Leaf $ScriptPath) -eq 'register.ps1') {
+      Set-ComRegistration $views[$arch].HklmClasses $Parameters.DllPath
+    } elseif ((Split-Path -Leaf $ScriptPath) -eq 'unregister.ps1') {
+      Remove-ComRegistration $views[$arch].HklmClasses
+    } else { throw 'Unexpected helper' }
+    return @{Ok=$true}
+  }
+  function Test-Pair {
+    (Get-FusionRegisteredDll $views.x86) -eq $dir32 -and (Get-FusionRegisteredDll $views.x64) -eq $dir64
+  }
+  function Assert-StepFailure($Expected) {
+    $failed = $false
+    try { Install-FusionTipClasses $dir $pairRoot }
+    catch { if ($_.Exception.Message -notlike "$Expected failed*") { throw }; $failed = $true }
+    Assert-True ($failed -and $script:currentStep -eq $Expected) "named failure $Expected"
+  }
+  try {
+    Install-FusionTipClasses $dir $pairRoot
+    Assert-True ((Test-Pair) -and ($script:calls -join ',') -eq 'x86,x64') 'fresh install in order'
+    Install-FusionTipClasses $dir $pairRoot
+    Assert-True ((Test-Pair) -and ($script:calls -join ',') -eq 'x86,x64,x86,x64') 'repeat repairs both'
+    Remove-ComRegistration $views.x86.HklmClasses
+    Set-ComRegistration $views.x64.HklmClasses "$dir\old\bin\FusionTsf.dll"
+    Install-FusionTipClasses $dir $pairRoot
+    Assert-True (Test-Pair) 'upgrade x64-only version'
+    $null = New-Item -ItemType File $dir32,$dir64 -Force
+    $script:calls = @()
+    $owned = Remove-FusionTipClasses $dir $pairRoot
+    Assert-True ($owned -and ($script:calls -join ',') -eq 'x86,x64' -and
+      !(Get-FusionRegisteredDll $views.x86) -and !(Get-FusionRegisteredDll $views.x64)) 'complete removal in order'
+
+    $script:failAt = 'x64'
+    Assert-StepFailure 'register-x64'
+    Assert-True ((Get-FusionRegisteredDll $views.x86) -eq $dir32 -and
+      !(Get-FusionRegisteredDll $views.x64)) 'first class survives second failure'
+    $script:failAt = ''
+    Install-FusionTipClasses $dir $pairRoot
+    Assert-True (Test-Pair) 'repeat repairs interrupted install'
+    foreach ($arch in 'x86','x64') {
+      Set-ComRegistration $views[$arch].HkcuClasses $foreignDll
+      Assert-StepFailure "registration-check-$arch"
+      $view = Get-FusionRegistrationStatus $views[$arch]
+      Assert-True ($view.Stale -and $view.HkcuDll -eq $foreignDll) "status shows $arch override"
+      Remove-ComRegistration $views[$arch].HkcuClasses
+    }
+    Remove-Item -LiteralPath $dir32,$dir64
+    Set-ComRegistration $views.x86.HkcuClasses $foreignDll
+    Set-ComRegistration $views.x64.HkcuClasses $foreignDll
+    $owned = Remove-FusionTipClasses $dir $pairRoot
+    Assert-True ($owned -and !(Get-FusionRegisteredDll $views.x86) -and
+      !(Get-FusionRegisteredDll $views.x64)) 'missing DLLs leave neither class'
+    Assert-True ((Get-FusionEffectiveDll $views.x86).HkcuDll -eq $foreignDll -and
+      (Get-FusionEffectiveDll $views.x64).HkcuDll -eq $foreignDll) 'both user classes preserved'
+    Set-ComRegistration $views.x86.HklmClasses $dir32
+    Set-ComRegistration $views.x64.HklmClasses "$dir-other\bin\FusionTsf.dll"
+    $owned = Remove-FusionTipClasses $dir $pairRoot
+    Assert-True (!$owned -and !(Get-FusionRegisteredDll $views.x86) -and
+      (Get-FusionRegisteredDll $views.x64) -eq "$dir-other\bin\FusionTsf.dll") 'partial uninstall preserves foreign registration'
+  } finally {
+    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+  }
 } finally {
   if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
 }

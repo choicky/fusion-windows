@@ -101,37 +101,8 @@ try {
 
   $currentStep = 'unregister'
   Write-Step 'unregistering the TIP'
-  $registered = Get-FusionRegisteredDll
-  # A per-user COM class shadows HKLM for normal desktop processes. Neither this
-  # uninstall nor the installer deletes it - a per-user key belongs to the account
-  # that has it - so it must not go unreported.
-  $effective = Get-FusionEffectiveDll
-  if (Test-FusionStaleUserComOverride -Effective $effective) {
-    Write-Host ("  WARNING: a per-user COM class points at {0}, not the HKLM registration {1}; normal desktop applications load the per-user DLL. This uninstall leaves it. Back it up and delete it as the signed-in user, then sign out and back in (fusion-controller docs/windows-daily-use.md#1-install-upgrade-uninstall)." -f
-      $(if ($effective.HkcuDll) { $effective.HkcuDll } else { '(no DLL value)' }),
-      $(if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' })) -ForegroundColor Yellow
-  }
-  $ours = ($registered -and $registered.StartsWith(($installRoot + '\'), [StringComparison]::OrdinalIgnoreCase))
-  if ($ours) {
-    if (Test-Path -LiteralPath $registered) {
-      $unregistration = Invoke-PackageScript -ScriptPath (Join-Path $PSScriptRoot 'tools\unregister.ps1') `
-        -Parameters @{ DllPath = $registered }
-      if (-not $unregistration.Ok) {
-        # Registration removal below still runs: a DLL that refuses to unregister
-        # (already gone, or a broken handler) must not leave the TIP keys behind.
-        Write-Host ("  unregister.ps1 did not succeed{0}; removing the keys directly" -f
-          $(if ($unregistration.Error) { ": $($unregistration.Error)" } else { '' })) -ForegroundColor Yellow
-      }
-    } else {
-      Write-Host "  registered DLL is already gone: $registered"
-    }
-    # The COM unregister removes the profile, the categories and the COM class. The
-    # CTF\TIP container is a registration artifact of the persistent profile and is
-    # removed here so "no TIP remains" is true after the run.
-    foreach ($key in @("HKLM:\SOFTWARE\Microsoft\CTF\TIP\$clsid", "HKLM:\SOFTWARE\Classes\CLSID\$clsid")) {
-      try { Remove-FusionUninstallRegistrationKeys -Keys @($key) }
-      catch { Write-Warning "Incomplete removal: $key" }
-    }
+  if (Remove-FusionTipClasses $installRoot) {
+    Remove-FusionUninstallRegistrationKeys -Keys @("HKLM:\SOFTWARE\Microsoft\CTF\TIP\$clsid")
     if ((Test-FusionSessionUser) -eq $true) {
       try {
         $userInput = Remove-FusionUserInputState
@@ -139,10 +110,6 @@ try {
         if ($userInput.Warning) { Write-Warning $userInput.Warning }
       } catch { Write-Warning 'Incomplete user registration cleanup.' }
     } else { Write-Warning 'Session user differs or is unknown. Personal cleanup skipped.' }
-  } elseif ($registered) {
-    Write-Host "  HKLM registration points elsewhere ($registered); left untouched" -ForegroundColor Yellow
-  } else {
-    Write-Host '  no HKLM registration found'
   }
   try {
     foreach ($message in Get-FusionUninstallWarnings) { Write-Warning $message }

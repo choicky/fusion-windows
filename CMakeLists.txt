@@ -27,6 +27,11 @@ option(FUSION_TIP_IPC "Build the IPC TIP and client tests without a local engine
 if(FUSION_WITH_FCITX5)
   set(FUSION_TIP_IPC ON)
 endif()
+if(MSVC AND FUSION_TIP_IPC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  # A host application can have an older VC runtime loaded. Keep all x86
+  # objects, including the static libraries linked into FusionTsf, on /MT.
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 # The real-engine integration test types into the Host it connects to, so it runs
 # only against an endpoint named here. Leave it unset and the test skips: the
 # default endpoint is the installed product Host and the user's live data.
@@ -63,7 +68,13 @@ if(WIN32 AND MSVC)
   # Stage 2.5 real TSF/COM development shell (see docs/development.md for registration ownership).
   # Stage 4A: FusionTsf.dll no longer links Fcitx runtime directly.
   # FUSION_TIP_IPC also selects this path for a standalone client build.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+  file(STRINGS VERSION FUSION_VERSION LIMIT_COUNT 1)
+  string(REPLACE "." "," FUSION_VERSION_FIELDS "${FUSION_VERSION}")
+  string(SUBSTRING "${FUSION_BUILD_ID}" 0 7 FUSION_SHORT_ID)
+  configure_file(cmake/tip_version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/tip_version.rc" @ONLY)
   add_library(FusionTsf SHARED
+    "${CMAKE_CURRENT_BINARY_DIR}/tip_version.rc"
     src/tsf/guids.cpp
     src/tsf/key_map.cpp
     src/tsf/diag.cpp
@@ -219,6 +230,9 @@ if(BUILD_TESTING)
     target_link_libraries(key_matrix PRIVATE FusionFcitxHost MockBackend)
     add_test(NAME key_matrix_known_cases COMMAND key_matrix "${CMAKE_BINARY_DIR}" --quick)
 
+  endif()
+
+  if(WIN32 AND MSVC AND FUSION_TIP_IPC)
     # R70: a test-only DLL and helper process exercise the installer's read-only
     # stale-FusionTsf detector. The probe uses a .bin suffix so build-package.ps1's
     # bin\*.dll sweep never ships it; the test copies it to FusionTsf.dll in a
@@ -236,7 +250,11 @@ if(BUILD_TESTING)
     add_test(NAME r70_stale_dll_notice
       COMMAND "${R70_POWERSHELL_EXE}" -NoProfile -NonInteractive -ExecutionPolicy Bypass
         -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/package/tests/stale-dll-notice.tests.ps1"
-        -BuildDir "${CMAKE_BINARY_DIR}" -SourceRoot "${CMAKE_CURRENT_SOURCE_DIR}")
+        -BuildDir "${CMAKE_BINARY_DIR}" -SourceRoot "${CMAKE_CURRENT_SOURCE_DIR}"
+        -PointerSize "${CMAKE_SIZEOF_VOID_P}")
+  endif()
+
+  if(FUSION_WITH_FCITX5)
 
     # U7: the tray's transition rules (no window, no desktop session needed).
     include(cmake/R69Tests.cmake)

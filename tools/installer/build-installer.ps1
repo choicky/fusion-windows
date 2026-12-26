@@ -8,7 +8,7 @@
 #
 # Two inputs are enough:
 #   -PackageZip  an existing fusion-windows-<version>.zip (from build-package.ps1), or
-#   -BuildDir / -SettingsAppDir / ... to call build-package.ps1 first.
+#   -BuildDir / -X86Tip / -SettingsAppDir / ... to call build-package.ps1 first.
 #
 # Usage (from a clean committed worktree):
 #   powershell -ExecutionPolicy Bypass -File tools\installer\build-installer.ps1 `
@@ -27,6 +27,7 @@ param(
   [string]$StageDir = '',
   # Forwarded to build-package.ps1 when neither -PackageZip nor -PayloadDir is given.
   [string]$BuildDir = '',
+  [string]$X86Tip = '',
   [string]$SettingsAppDir = '',
   [string]$RuntimeIdentity = 'runtime-wp3-20261018',
   [string]$UpstreamRoot = '',
@@ -64,12 +65,12 @@ $payload = if ($PayloadDir) { (Resolve-Path -LiteralPath $PayloadDir).Path } els
 try {
   if (-not $PayloadDir) {
     if (-not $PackageZip) {
-      if (-not $BuildDir -or -not $SettingsAppDir) {
-        throw 'Pass -PackageZip, or -PayloadDir, or -BuildDir with -SettingsAppDir so build-package.ps1 can run'
+      if (-not $BuildDir -or -not $X86Tip -or -not $SettingsAppDir) {
+        throw 'Pass -PackageZip, or -PayloadDir, or -BuildDir with -X86Tip and -SettingsAppDir so build-package.ps1 can run'
       }
       Write-Host 'Building the owner-test package first...'
       $packageArgs = @{
-        BuildDir = $BuildDir; SettingsAppDir = $SettingsAppDir; RuntimeIdentity = $RuntimeIdentity
+        BuildDir = $BuildDir; X86Tip = $X86Tip; SettingsAppDir = $SettingsAppDir; RuntimeIdentity = $RuntimeIdentity
         OutDir = $OutDir; RepoRoot = $RepoRoot
       }
       if ($UpstreamRoot) { $packageArgs.UpstreamRoot = $UpstreamRoot }

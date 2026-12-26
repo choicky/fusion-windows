@@ -15,6 +15,44 @@ function Remove-FusionUninstallRegistrationKeys {
   }
 }
 
+# Return whether this installation owned the shared (x64) registration.
+# Even when regsvr32 cannot run, remove the owned class from the same view.
+function Remove-FusionTipClasses([string]$InstallRoot, [string]$Base = '') {
+  $owned64 = $false
+  $prefix = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\') + '\'
+  foreach ($arch in 'x86','x64') {
+    $roots = Get-FusionRegistrationRoots -Base $Base -Arch $arch
+    $state = Get-FusionEffectiveDll -Roots $roots
+    if ($state.HkcuKey) {
+      Write-Warning "$arch per-user class left untouched ($($state.HkcuDll)). See fusion-controller docs/windows-daily-use.md#1-install-upgrade-uninstall"
+    }
+    $dll = $state.HklmDll
+    if (!$dll) { continue }
+    if (![IO.Path]::IsPathRooted($dll) -or
+        ![IO.Path]::GetFullPath($dll).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+      Write-Warning "$arch machine registration points elsewhere ($dll), left untouched"
+      continue
+    }
+    if ($arch -eq 'x64') { $owned64 = $true }
+    Write-Host "Unregistering $arch class"
+    if (Test-Path -LiteralPath $dll -PathType Leaf) {
+      $result = Invoke-PackageScript -ScriptPath (Join-Path $PSScriptRoot 'tools\unregister.ps1') `
+        -Parameters @{ DllPath = $dll; Arch = $arch }
+      if (!$result.Ok) { Write-Warning "unregister-$arch failed, checking residual class" }
+    }
+    $location = Get-FusionClassLocation $roots.HklmClasses $arch
+    $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey($location.Hive, $location.View)
+    try {
+      $remaining = Get-FusionClass $roots.HklmClasses $arch
+      if ($remaining -and (!$remaining.Dll -or $remaining.Dll -eq $dll)) {
+        $machine.DeleteSubKeyTree($location.Path, $false)
+      }
+    } finally { $machine.Dispose() }
+    if (Get-FusionClass $roots.HklmClasses $arch) { throw "unregister-$arch left a machine class" }
+  }
+  return $owned64
+}
+
 # Inputs: install root and optional version name. Returns the removed and kept
 # version names. A loaded or undeletable version is reported as kept. Other
 # errors, such as inability to enumerate the root, propagate to the caller.
@@ -27,10 +65,10 @@ function Remove-FusionUninstallVersions {
   if (Test-Path -LiteralPath $installRoot) {
     foreach ($directory in @(Get-ChildItem -LiteralPath $installRoot -Directory)) {
       if ($Version -and $directory.Name -ne $Version) { continue }
-      $inUse = Test-DirectoryInUse -Path $directory.FullName
+      $inUse = Test-DirectoryInUse -Path $directory.FullName -BeforeRemoval
       if ($inUse.InUse) {
         $kept += $directory.Name
-        Write-Host ("  kept {0}: in use by {1}" -f $directory.Name, ($inUse.Names -join ', ')) -ForegroundColor Yellow
+        Write-Host ("  kept {0}: in use by {1}" -f $directory.Name, $(if ($inUse.Names.Count) { $inUse.Names -join ', ' } else { 'TIP file unavailable for exclusive access' })) -ForegroundColor Yellow
         continue
       }
       try {

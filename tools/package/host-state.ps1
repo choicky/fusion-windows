@@ -14,6 +14,39 @@ $script:FusionOrderlyStopMs = 20000
 
 if (-not ('FusionNative' -as [type])) {
   Add-Type -Namespace '' -Name 'FusionNative' -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+private static extern bool K32EnumProcessModulesEx(System.IntPtr process,
+    [System.Runtime.InteropServices.Out] System.IntPtr[] modules, int size, out int needed, uint filter);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+private static extern int K32GetModuleFileNameExW(System.IntPtr process, System.IntPtr module,
+    System.Text.StringBuilder path, int size);
+
+public static string[] ModulePaths(int pid) {
+  System.IntPtr process = OpenProcess(0x0410, false, pid); // QUERY_INFORMATION | VM_READ
+  if (process == System.IntPtr.Zero) return null;
+  try {
+    var modules = new System.IntPtr[256];
+    int needed;
+    for (;;) {
+      int bytes = modules.Length * System.IntPtr.Size;
+      if (!K32EnumProcessModulesEx(process, modules, bytes, out needed, 3)) return null; // LIST_MODULES_ALL
+      if (needed <= bytes) break;
+      modules = new System.IntPtr[needed / System.IntPtr.Size + 64];
+    }
+    var paths = new System.Collections.Generic.List<string>();
+    var path = new System.Text.StringBuilder(512);
+    for (int i = 0; i < needed / System.IntPtr.Size; i++) {
+      int n = K32GetModuleFileNameExW(process, modules[i], path, path.Capacity);
+      if (n == path.Capacity) {
+        path.EnsureCapacity(32768);
+        n = K32GetModuleFileNameExW(process, modules[i], path, path.Capacity);
+      }
+      if (n > 0 && n < path.Capacity) paths.Add(path.ToString());
+    }
+    return paths.ToArray();
+  } finally { CloseHandle(process); }
+}
+
 [System.Runtime.InteropServices.DllImport("dbghelp.dll", SetLastError = true)]
 public static extern bool MiniDumpWriteDump(System.IntPtr process, uint pid,
     Microsoft.Win32.SafeHandles.SafeFileHandle file, uint type, System.IntPtr exception,
@@ -174,21 +207,52 @@ function Get-FusionTsfIdentity {
 # HKCU:\Software\FusionTest\<run-id>) every helper can be pointed at that root, so a
 # test never reads or writes the real CLSID key, HKLM or CTF\TIP.
 function Get-FusionRegistrationRoots {
-  param([string]$Base = '')
+  param([string]$Base = '', [ValidateSet('x64','x86')][string]$Arch = 'x64')
+  # Test stores are distinct even when WOW64 shares the parent key.
+  $classes = if ($Arch -eq 'x86') { 'Classes32' } else { 'Classes' }
   if ($Base) {
     return @{
-      HklmClasses = Join-Path $Base 'machine\Classes'
-      HkcuClasses = Join-Path $Base 'user\Classes'
+      Arch = $Arch
+      HklmClasses = Join-Path $Base "machine\$classes"
+      HkcuClasses = Join-Path $Base "user\$classes"
       HklmTip     = Join-Path $Base 'machine\CTF\TIP'
       HkcuTip     = Join-Path $Base 'user\CTF\TIP'
     }
   }
   return @{
+    Arch = $Arch
     HklmClasses = 'HKLM:\SOFTWARE\Classes'
     HkcuClasses = 'HKCU:\SOFTWARE\Classes'
     HklmTip     = 'HKLM:\SOFTWARE\Microsoft\CTF\TIP'
     HkcuTip     = 'HKCU:\SOFTWARE\Microsoft\CTF\TIP'
   }
+}
+
+# The classes path selects the hive (including for both simulated hives).
+# Never rely on the bitness of the PowerShell registry provider.
+function Get-FusionClassLocation([string]$Classes, [string]$Arch) {
+  if ($Classes -notmatch '^(HKCU|HKLM):\\(.+)$') { throw 'Invalid classes root' }
+  $hive = if ($Matches[1] -eq 'HKCU') { 'CurrentUser' } else { 'LocalMachine' }
+  $path = $Matches[2] + '\CLSID\' + (Get-FusionTsfIdentity).Clsid
+  $view = if ($Arch -eq 'x86') { 'Registry32' } else { 'Registry64' }
+  return @{ Hive = $hive; View = $view; Path = $path }
+}
+
+function Get-FusionClass([string]$Classes, [string]$Arch) {
+  $location = Get-FusionClassLocation $Classes $Arch
+  $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($location.Hive, $location.View)
+  try {
+    $key = $base.OpenSubKey($location.Path)
+    if (!$key) { return }
+    try {
+      $server = $key.OpenSubKey('InprocServer32')
+      $dll = $null
+      if ($server) {
+        try { $dll = $server.GetValue('') } finally { $server.Dispose() }
+      }
+      return [pscustomobject]@{ Dll = $dll }
+    } finally { $key.Dispose() }
+  } finally { $base.Dispose() }
 }
 
 # Keep COM lookup independent of TIP read failures. Missing and inaccessible
@@ -240,19 +304,16 @@ function Get-FusionProfileStores($Roots) {
 function Get-FusionRegistrationState {
   param([hashtable]$Roots)
   if (-not $Roots) { $Roots = Get-FusionRegistrationRoots }
-  $identity = Get-FusionTsfIdentity
-  $clsid = $identity.Clsid
   $result = @()
   foreach ($entry in @(
       @{ Hive = 'HKLM'; Classes = $Roots.HklmClasses; Tip = $Roots.HklmTip },
       @{ Hive = 'HKCU'; Classes = $Roots.HkcuClasses; Tip = $Roots.HkcuTip })) {
-    $com = Join-Path (Join-Path $entry.Classes "CLSID\$clsid") 'InprocServer32'
+    $class = Get-FusionClass $entry.Classes $Roots.Arch
     $store = Get-FusionProfileStore $entry.Tip
-    $dll = $null
-    if (Test-Path -LiteralPath $com) { $dll = (Get-Item -LiteralPath $com).GetValue('') }
+    $dll = if ($class) { $class.Dll }
     $result += [pscustomobject]@{
       Hive      = $entry.Hive
-      ComKey    = Test-Path -LiteralPath $com
+      ComKey    = [bool]$class
       Dll       = $dll
       DllExists = if ($dll) { Test-Path -LiteralPath $dll } else { $false }
       TipKey    = $store.TipKey
@@ -430,7 +491,7 @@ function Get-FusionRegistrationStatus {
   }
   $resolved = if ($effective.EffectiveDll) { $effective.EffectiveDll } else { '(none)' }
   $lines = @(
-    ("TIP registration: HKLM DLL: {0}" -f $hklm),
+    ("TIP registration ({0}): HKLM DLL: {1}" -f $Roots.Arch, $hklm),
     ("                  HKCU DLL: {0}" -f $hkcu),
     ("                  effective DLL: {0} (from {1})" -f $resolved, $effective.Source)
   )
@@ -449,6 +510,7 @@ function Get-FusionRegistrationStatus {
     )
   }
   return [pscustomobject]@{
+    Arch         = $Roots.Arch
     HklmDll      = $effective.HklmDll
     HkcuDll      = $effective.HkcuDll
     EffectiveDll = $effective.EffectiveDll
@@ -751,13 +813,12 @@ function Get-FusionLoadedModuleInventory {
   $unreadable = 0
   foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
     try {
-      $processModules = $process.Modules
-      if (!$processModules) { continue }
+      $processModules = [FusionNative]::ModulePaths($process.Id)
+      if (!$processModules) { ++$unreadable; continue }
       $name = $process.ProcessName
       $processId = $process.Id
       $sessionId = $process.SessionId
-      foreach ($module in $processModules) {
-        $fileName = $module.FileName
+      foreach ($fileName in $processModules) {
         if ($fileName) {
           $modules.Add([pscustomobject]@{
             ProcessName = $name
@@ -784,9 +845,23 @@ function Get-FusionLoadedModuleInventory {
 # Output: [pscustomobject]@{ InUse; Pids;
 #   Names } with the same fields and meaning as before the R70 extraction. Failure:
 #   unreadable processes are skipped by Get-FusionLoadedModuleInventory and do not
-#   fail the check; nothing is touched or written.
+#   fail the inventory. Before deletion, independently try both possible TIP
+#   files with exclusive write access. An unmapped/missing file is harmless.
+function Test-FusionTipFilesFree([string]$Directory) {
+  foreach ($bin in 'bin','bin32') {
+    $file = [IO.Path]::Combine($Directory, $bin, 'FusionTsf.dll')
+    try {
+      $handle = [IO.File]::Open($file, 'Open', 'Write', 'None')
+      $handle.Dispose()
+    } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+      continue
+    } catch { return $false }
+  }
+  return $true
+}
+
 function Test-DirectoryInUse {
-  param([string]$Path, $Inventory = (Get-FusionLoadedModuleInventory))
+  param([string]$Path, $Inventory = (Get-FusionLoadedModuleInventory), [switch]$BeforeRemoval)
   $prefix = $Path.TrimEnd('\') + '\'
   $pids = @()
   $names = @()
@@ -800,18 +875,18 @@ function Test-DirectoryInUse {
   }
   $unique = @($pids | Sort-Object -Unique)
   return [pscustomobject]@{
-    InUse = ($unique.Count -gt 0)
+    InUse = ($unique.Count -gt 0 -or ($BeforeRemoval -and !(Test-FusionTipFilesFree $Path)))
     Pids  = $unique
     Names = @($names | Sort-Object -Unique)
   }
 }
 
 # Private path helper for the R70 notice: a version directory is the parent of the
-# `bin` folder that holds FusionTsf.dll, or the DLL's own parent when the layout is
+# `bin` or `bin32` folder that holds FusionTsf.dll, or the DLL's own parent when the layout is
 # not the installed one (the detector test uses a scratch layout under its run root).
 function Get-FusionTsfVersionDirectory([string]$ModulePath) {
   $binDir = Split-Path -Parent $ModulePath
-  if ((Split-Path -Leaf $binDir) -ieq 'bin') { return (Split-Path -Parent $binDir) }
+  if ((Split-Path -Leaf $binDir) -in 'bin','bin32') { return (Split-Path -Parent $binDir) }
   return $binDir
 }
 
@@ -843,7 +918,7 @@ function Get-FusionStaleTsfHolders {
     $versionDir = Get-FusionTsfVersionDirectory $module.FileName
     if ($scopePrefix -and !$versionDir.StartsWith($scopePrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
     if ($versionDir.Equals($current, [StringComparison]::OrdinalIgnoreCase)) { continue }
-    $key = "{0}|{1}|{2}|{3}" -f $module.Pid, $module.SessionId, $module.ProcessName, $versionDir
+    $key = $module.Pid
     if ($seen.ContainsKey($key)) { continue }
     $seen[$key] = $true
     $holders += [pscustomobject]@{
@@ -916,16 +991,11 @@ function Get-FusionFileHolders {
   param([string]$Path)
   $pids = @()
   $names = @()
-  foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
-    try {
-      foreach ($module in $process.Modules) {
-        if ($module.FileName.Equals($Path, [StringComparison]::OrdinalIgnoreCase)) {
-          $pids += $process.Id
-          $names += "$($process.ProcessName)($($process.Id))"
-          break
-        }
-      }
-    } catch { }
+  foreach ($module in (Get-FusionLoadedModuleInventory).Modules) {
+    if ($module.FileName.Equals($Path, [StringComparison]::OrdinalIgnoreCase)) {
+      $pids += $module.Pid
+      $names += "$($module.ProcessName)($($module.Pid))"
+    }
   }
   return [pscustomobject]@{
     Pids  = @($pids | Sort-Object -Unique)

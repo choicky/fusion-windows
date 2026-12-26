@@ -11,7 +11,8 @@
 
 param(
   [Parameter(Mandatory = $true)][string]$BuildDir,
-  [Parameter(Mandatory = $true)][string]$SourceRoot
+  [Parameter(Mandatory = $true)][string]$SourceRoot,
+  [int]$PointerSize = 8
 )
 
 $ErrorActionPreference = 'Stop'
@@ -72,7 +73,11 @@ $currentDir = Join-Path $scratch 'current'
 $null = New-Item -ItemType Directory -Force (Join-Path $oldDir 'bin'), (Join-Path $currentDir 'bin')
 $probe = Join-Path $BuildDir 'bin\r70-probe.bin'
 $holderExe = Join-Path $BuildDir 'bin\r70_holder.exe'
-$oldDll = Join-Path $oldDir 'bin\FusionTsf.dll'
+$bin = if ($PointerSize -eq 4) { 'bin32' } else { 'bin' }
+$null = New-Item -ItemType Directory -Force (Join-Path $oldDir 'bin32')
+$oldDll = Join-Path $oldDir "$bin\FusionTsf.dll"
+$otherDll = Join-Path $oldDir "$(if ($PointerSize -eq 4) { 'bin' } else { 'bin32' })\FusionTsf.dll"
+Copy-Item -LiteralPath $probe -Destination $otherDll
 $currentDll = Join-Path $currentDir 'bin\FusionTsf.dll'
 if (!(Test-Path -LiteralPath $probe -PathType Leaf)) { throw "missing test probe: $probe" }
 if (!(Test-Path -LiteralPath $holderExe -PathType Leaf)) { throw "missing test helper: $holderExe" }
@@ -109,6 +114,14 @@ try {
   $inUseOld = Test-DirectoryInUse -Path $oldDir
   Assert-True $inUseOld.InUse 'step 9 sees the scratch version directory in use'
   Assert-True (@($inUseOld.Pids) -contains $child.Id) 'step 9 names the helper PID'
+  Assert-True ((Get-FusionFileHolders $oldDll).Pids -contains $child.Id) 'file holder includes the helper'
+  $unreadable = [pscustomobject]@{ Modules = @(); UnreadableCount = 1 }
+  Assert-True (Test-DirectoryInUse $oldDir $unreadable -BeforeRemoval).InUse 'exclusive check keeps the version without inventory'
+  . (Join-Path $SourceRoot 'tools\package\uninstall-cleanup.ps1')
+  function Get-FusionLoadedModuleInventory { $unreadable }
+  $cleanup = Remove-FusionUninstallVersions -InstallRoot $scratch -Version old
+  Assert-True ($cleanup.Kept -contains 'old' -and (Test-Path $oldDll) -and (Test-Path $otherDll)) 'both DLLs retained'
+  . (Join-Path $SourceRoot 'tools\package\host-state.ps1')
   $inUseCurrent = Test-DirectoryInUse -Path $currentDir
   Assert-Equal $inUseCurrent.InUse $false 'step 9 sees no holder for the unused current directory'
 

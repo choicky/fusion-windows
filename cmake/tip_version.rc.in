@@ -1,0 +1,23 @@
+#include <winver.h>
+
+1 VERSIONINFO
+FILEVERSION @FUSION_VERSION_FIELDS@,0
+PRODUCTVERSION @FUSION_VERSION_FIELDS@,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileVersion", "@FUSION_VERSION@.0"
+            VALUE "ProductVersion", "@FUSION_VERSION@+@FUSION_SHORT_ID@"
+            VALUE "ProductName", "Fusion for Windows"
+            VALUE "FileDescription", "Fusion Text Service"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

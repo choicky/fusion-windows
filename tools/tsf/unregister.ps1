@@ -11,7 +11,8 @@
 
 param(
   [Parameter(Mandatory = $true)]
-  [string]$DllPath
+  [string]$DllPath,
+  [ValidateSet('x86','x64')][string]$Arch = 'x64'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,7 +24,8 @@ if (-not (Test-Path -LiteralPath $DllPath)) {
 $dll = Resolve-Path -LiteralPath $DllPath
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
-$psi.FileName = 'regsvr32.exe'
+$system = if ($Arch -eq 'x86') { 'SysWOW64' } elseif ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' }
+$psi.FileName = Join-Path $env:SystemRoot "$system\regsvr32.exe"
 $psi.Arguments = '/s /u "' + $dll.Path + '"'
 $psi.UseShellExecute = $true
 $psi.Verb = 'runas'

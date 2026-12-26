@@ -21,6 +21,32 @@ Assert-FusionEnglishLexicon $PackagedLexicon $PinnedEnglishManifest $tools -Chec
 $caseDir = Join-Path $WorkRoot ('package-check-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $caseDir | Out-Null
 try {
+  . (Join-Path $tools 'package-guard.ps1')
+  $package = [IO.Path]::GetFullPath((Join-Path $CatalogDir '..\..\..'))
+  $manifest = Get-Content -LiteralPath (Join-Path $package 'package.json') -Raw | ConvertFrom-Json
+  $tip = Join-Path $package 'bin32\FusionTsf.dll'
+  $commit = $manifest.sourceCommit
+  Assert-FusionTipBinary $tip x86 $productVersion $commit
+  Assert-FusionTipBinary (Join-Path $package 'bin\FusionTsf.dll') x64 $productVersion $commit
+  Write-Host 'PASS both packaged TIPs match the manifest'
+  function Assert-RejectedTip($File, $Version, $Revision, $Reason) {
+    try { Assert-FusionTipBinary $File x86 $Version $Revision }
+    catch {
+      if ($_.Exception.Message -notlike "$Reason*") { throw }
+      Write-Host "PASS rejected $Reason"
+      return
+    }
+    throw "TIP guard missed $Reason"
+  }
+  $badTip = Join-Path $caseDir 'bad.dll'
+  Assert-RejectedTip $badTip $productVersion $commit 'Missing'
+  Assert-RejectedTip (Join-Path $package 'bin\FusionTsf.dll') $productVersion $commit 'Wrong machine'
+  Assert-RejectedTip $tip '99.99.99' $commit 'Wrong version'
+  $other = $commit.Substring(0,39) + $(if ($commit.EndsWith('0')) { '1' } else { '0' })
+  Assert-RejectedTip $tip $productVersion $other 'Wrong version'
+  Copy-Item $tip $badTip
+  [IO.File]::AppendAllText($badTip, ('VCRUNTIME140.dll' + [char]0))
+  Assert-RejectedTip $badTip $productVersion $commit 'Dynamic runtime'
   Copy-Item -LiteralPath (Join-Path $CatalogDir 'index.json') -Destination $caseDir
   $changedIndex = Join-Path $caseDir 'index.json'
   $index = Get-Content -LiteralPath $changedIndex -Raw -Encoding UTF8 | ConvertFrom-Json
