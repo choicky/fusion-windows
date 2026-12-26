@@ -8,7 +8,7 @@ namespace Fusion.Settings.Presentation;
 public sealed record Placement(string Page, string Section, int Order, string? Label, string? Help = null,
                                IReadOnlyDictionary<string, string>? EnumLabels = null);
 
-/// <summary>One row of an entry. Secondary rows keep the primary display name and enum labels.</summary>
+/// <summary>One row of an entry. Secondary rows use the primary labels unless the design names a separate control.</summary>
 public sealed record PresentedRow(PresentedOptionKey Key, Placement Placement, bool IsSecondary,
                                   OptionDisplayForm Form, OptionDependency? Dependency);
 
@@ -29,7 +29,7 @@ public static partial class PresentationMap
     public const string InputMethods = "输入方式";
     public const string InputCandidates = "候选";
     public const string FuzzyOptions = "模糊拼音";
-    public const string InputState = "开关与状态";
+    public const string InputState = "中英文状态";
     public const string InputPreedit = "输入时的显示";
     public const string AppearanceWindow = "候选窗口";
     public const string AppearanceText = "文字";
@@ -109,7 +109,7 @@ public static partial class PresentationMap
             foreach (var secondary in mapped.Secondary.Where(secondary => secondary.Page == entry))
             {
                 var location = new Placement(entry, secondary.Section, secondary.Order,
-                    mapped.Primary.Label, secondary.Help, mapped.Primary.EnumLabels);
+                    key == AltTriggerKeys && entry == PageInput ? "中英文切换键" : mapped.Primary.Label, secondary.Help, mapped.Primary.EnumLabels);
                 yield return new(key, location, true, OptionDisplayForm.Normal, mapped.Dependency);
             }
         }

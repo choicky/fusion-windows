@@ -94,6 +94,7 @@ internal static class IntegrationTests
                 .ConfigureAwait(false);
             Harness.Check(restoredApps.IsOk, "restore isolated policy");
         }
+        await ApplicationTests.RunAsync(endpoint, cancellation.Token);
         Harness.Check(!ApplicationCodec.TryRecent(SettingsValue.Map(("1", SettingsValue.Text("a.exe"))),
             out _), "a gap in the recent list is invalid");
         Harness.Check(!ApplicationCodec.TryPolicy(SettingsValue.EmptyMap(), out _),

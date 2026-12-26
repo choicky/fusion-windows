@@ -11,7 +11,7 @@ new configuration path.
 |---|---|
 | `FusionSettings.Core/` | Transport, framing, codecs, endpoint naming, connection/handshake, draft/baseline model, key and input-method models, and the workspace that routes edits, splits saves and reconciles uncertain writes |
 | `FusionSettings.Core.Tests/` | Focused checks plus real-Host checks over an isolated pipe |
-| `FusionSettings.App/` | The WinUI 3 window: five navigation pages, the key editor, the schema-driven option rows, and the zh_CN punctuation map editor reached from `候选与输入 → 更多工具` |
+| `FusionSettings.App/` | The WinUI 3 window with eight entries, the key editor, schema-driven rows, application rules under `输入 → 中英文状态` and the zh_CN punctuation editor under `短语与符号` |
 
 `FusionSettings.Core` targets `net10.0` and `net8.0`: the checks run on net10, the app on
 net8, which is the runtime it is published against.
@@ -29,6 +29,9 @@ These are the properties the presentation may rely on, each covered by a check:
   only the Shuangpin view describes, and adopting a reply from either view cannot replace the
   other's schema.
 - **Only changed options are submitted**, and a no-change save sends no request at all.
+  Application rules use the same save bar. API 6 compares the original rules with the
+  live policy before replacing it. If the tray changed the policy, the page keeps the
+  draft until the user chooses to reload. The Host supplies built-ins and recent names.
   CJK Extension B waits for 保存. Catalog and imported dictionary switches apply immediately.
   The page InfoBar and the bottom status line share dictionary results, leaving the pending
   count and save confirmation intact. After a refused switch the page rereads the Host list

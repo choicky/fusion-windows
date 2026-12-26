@@ -36,8 +36,8 @@ public static partial class PresentationMap
         Place(OptionDomain.Fuzzy, "VE_UE", PageInput, FuzzyOptions, 37, "将 ue 匹配为 ve"),
         Place(OptionDomain.Fuzzy, "V_U", PageInput, FuzzyOptions, 38, "u 与 v"),
         Place(OptionDomain.Fuzzy, "Z_ZH", PageInput, FuzzyOptions, 39, "z 与 zh"),
-        Place(OptionDomain.Global, "Behavior/ActiveByDefault", PageInput, InputState, 10, "启动时默认为中文输入", "关闭时，切到本输入法先是英文状态。"),
-        Place(OptionDomain.Pinyin, "SwitchInputMethodBehavior", PageInput, InputState, 20, "切换输入法时未上屏的内容", null, labels: new Dictionary<string, string> { ["Clear"] = "清空", ["Commit current preedit"] = "上屏拼音串", ["Commit default selection"] = "上屏首选" }),
+        Place(OptionDomain.Global, "Behavior/ActiveByDefault", PageInput, InputState, 10, "默认状态", "新打开的窗口先用哪种状态。", labels: new Dictionary<string, string> { ["True"] = Chinese, ["False"] = English }),
+        Place(OptionDomain.Pinyin, "SwitchInputMethodBehavior", PageInput, InputPreedit, 50, "切换输入法时未上屏的内容", null, labels: new Dictionary<string, string> { ["Clear"] = "清空", ["Commit current preedit"] = "上屏拼音串", ["Commit default selection"] = "上屏首选" }),
         Place(OptionDomain.Pinyin, "PreeditMode", PageInput, InputPreedit, 10, "在文中显示正在输入的内容", null, labels: new Dictionary<string, string> { ["Do not show"] = "不显示", ["Composing pinyin"] = "显示拼音", ["Commit preview"] = "显示将要上屏的文字" }),
         Place(OptionDomain.Pinyin, "PinyinInPreedit", PageInput, InputPreedit, 20, "显示完整拼音"),
         Place(OptionDomain.Pinyin, "PreeditCursorPositionAtBeginning", PageInput, InputPreedit, 30, "光标停在开头"),
@@ -49,18 +49,19 @@ public static partial class PresentationMap
         Place(OptionDomain.Global, "Behavior/DefaultPageSize", PageInput, Advanced, 50, "其他候选列表每页数量", "用于快捷短语等其他列表；拼音候选以“每页候选数”为准。"),
         Place(OptionDomain.Global, "Behavior/AllowInputMethodForPassword", PageInput, Advanced, 60, "允许在密码框中使用输入法"),
         Place(OptionDomain.Global, "Behavior/ShowPreeditForPassword", PageInput, Advanced, 70, "在密码框中显示正在输入的内容", null, dependency: new(new(OptionDomain.Global, "Behavior/AllowInputMethodForPassword"), "False", "允许在密码框中使用输入法后可用")),
-        Place(OptionDomain.Global, "Behavior/resetStateWhenFocusIn", PageInput, Advanced, 80, "切换窗口时重置状态", null, labels: PropagatePolicy()),
-        Place(OptionDomain.Global, "Behavior/ShareInputState", PageInput, Advanced, 90, "各窗口共享输入状态", null, labels: PropagatePolicy()),
+        Place(OptionDomain.Global, "Behavior/resetStateWhenFocusIn", PageInput, Applications, 10, "没有列出的应用，切回来时", null,
+            labels: new Dictionary<string, string> { ["No"] = "保持离开时的状态", ["Program"] = "恢复默认状态", ["All"] = "恢复默认状态（旧值）" },
+            dependency: new(new(OptionDomain.Global, "Behavior/ShareInputState"), "All", AllShared)),
+        Place(OptionDomain.Global, "Behavior/ShareInputState", PageInput, InputState, 20, "切换状态时影响", null,
+            labels: new Dictionary<string, string> { ["No"] = "只影响当前窗口", ["Program"] = "同一应用的所有窗口", ["All"] = "所有应用" }),
     ];
 
     private static SecondaryOptionPlacement[] InputSecondaryPlacements() =>
     [
+        new(AltTriggerKeys, new(PageInput, InputState, 40, "也可在“快捷键”中设置。")),
         new(new(OptionDomain.Pinyin, "PageSize"), new(PageInput, InputCandidates, 10, "也可在“外观”中设置。")),
     ];
 
     private static OptionDependency PredictionOff() =>
         new(new(OptionDomain.Pinyin, "Prediction"), "False", "打开“联想”后可用");
-
-    private static Dictionary<string, string> PropagatePolicy() =>
-        new() { ["All"] = "所有", ["Program"] = "程序", ["No"] = "否" };
 }

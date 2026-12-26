@@ -106,7 +106,8 @@ public sealed partial class MainWindow : Window
         Navigation.SelectedItem = Navigation.MenuItems[0];
 
         Trace.Write("load begin");
-        await _workspace.InitializeAsync().ConfigureAwait(true);
+        if (await _workspace.InitializeAsync().ConfigureAwait(true))
+            await _workspace.ReloadApplicationsAsync();
         Trace.Write("load end");
         RefreshCurrentPage();
         UpdateStatus();
@@ -122,7 +123,7 @@ public sealed partial class MainWindow : Window
 
     private void OnNavigationBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
     {
-        if (_currentTag == InputPage.FuzzyTag)
+        if (_currentTag is InputPage.FuzzyTag or ApplicationsPage.PageTag)
             Navigate("input");
         else if (_currentTag is "punctuation" or CustomPhrasesPage.PageTag or QuickPhrasesPage.PageTag)
             Navigate("phrases");
@@ -157,7 +158,7 @@ public sealed partial class MainWindow : Window
 
         _workspace.ClearDictionaryNotice();
         _currentTag = tag;
-        bool secondLevel = tag is InputPage.FuzzyTag or "punctuation" or CustomPhrasesPage.PageTag
+        bool secondLevel = tag is InputPage.FuzzyTag or ApplicationsPage.PageTag or "punctuation" or CustomPhrasesPage.PageTag
             or QuickPhrasesPage.PageTag;
         Navigation.IsBackEnabled = secondLevel;
         Navigation.IsBackButtonVisible = secondLevel ? NavigationViewBackButtonVisible.Visible :
@@ -165,8 +166,10 @@ public sealed partial class MainWindow : Window
 
         // Navigation never discards edits: the draft lives in the workspace, not in a page.
         // Deferred to the dispatcher so the page is built after the current layout pass.
-        DispatcherQueue.TryEnqueue(() =>
+        DispatcherQueue.TryEnqueue(async () =>
         {
+            if (tag == ApplicationsPage.PageTag && _currentTag == tag && !_workspace.HasChanges)
+                await _workspace.ReloadApplicationsAsync();
             if (_currentTag != tag)
             {
                 return;
@@ -180,6 +183,7 @@ public sealed partial class MainWindow : Window
                 "auxiliary" => new AuxiliaryFilterPage(),
                 "phrases" => new PhrasesPage(),
                 "keys" => new ShortcutsPage(),
+                ApplicationsPage.PageTag => new ApplicationsPage(),
                 InputPage.FuzzyTag => new FuzzyPage(),
                 "dictionaries" => new DictionariesPage(),
                 "punctuation" => new PunctuationPage(),
@@ -329,7 +333,8 @@ public sealed partial class MainWindow : Window
     {
         // Reconnect through the workspace, which preserves pending edits when drafts exist and
         // creates them when the first load never succeeded.
-        await _workspace.RetryAsync().ConfigureAwait(true);
+        if (await _workspace.RetryAsync().ConfigureAwait(true) && _workspace.Applications is null)
+            await _workspace.ReloadApplicationsAsync();
         UpdateStatus();
         RefreshCurrentPage();
     }

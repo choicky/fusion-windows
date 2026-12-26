@@ -45,7 +45,7 @@ internal static class ShortcutPresetTests
         var placement = PresentationMap.Find(shiftBinding.Option)!;
         Harness.CheckEqual(OptionDisplayForm.PresetCheckbox, placement.Form, "the primary is a preset checkbox");
         Harness.CheckEqual(PresentationMap.KeysLanguage, placement.Primary.Section, "the primary is in 中英文切换");
-        Harness.CheckEqual(PresentationMap.KeysCustom, placement.Secondary.Single().Section,
+        Harness.CheckEqual(PresentationMap.KeysCustom, placement.Secondary.Single(row => row.Page == PresentationMap.PageKeys).Section,
             "the same option is editable in 自定义按键");
 
         var existing = KeyBindingList.FromValue(TestSchema.KeyList("F8", "Shift_L", "Shift_R"));
