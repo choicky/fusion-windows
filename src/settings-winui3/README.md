@@ -29,6 +29,10 @@ These are the properties the presentation may rely on, each covered by a check:
   only the Shuangpin view describes, and adopting a reply from either view cannot replace the
   other's schema.
 - **Only changed options are submitted**, and a no-change save sends no request at all.
+  CJK Extension B waits for 保存. Catalog and imported dictionary switches apply immediately.
+  The page InfoBar and the bottom status line share dictionary results, leaving the pending
+  count and save confirmation intact. After a refused switch the page rereads the Host list
+  and falls back to the last reported state if the list is unavailable.
 - **A list is written as an indexed map, empty or not.** The Host reads an empty list back as the
   empty scalar but refuses one on write, so `StringListValue` and `KeyBindingList.ToValue` emit a
   map and an empty map for an empty list. An   empty scalar, an empty list and a list holding an

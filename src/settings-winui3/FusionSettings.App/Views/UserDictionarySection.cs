@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Fusion.Settings.App.Services;
 using Fusion.Settings.Model;
+using Fusion.Settings.Presentation;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Storage.Pickers;
@@ -21,7 +22,8 @@ internal sealed class UserDictionarySection : ContentControl
         this.session = session;
         import = DictionaryControls.Button("导入词库…", "导入本机拼音词库", ImportAsync);
         HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
-        Content = DictionaryControls.Section("自行导入的词库", import, rows);
+        Content = DictionaryControls.Section("自行导入的词库", import,
+            PageChrome.Note(PresentationMap.DictionarySwitchHint), rows);
         Loaded += (_, _) => { session.Changed += Render; Render(); };
         Unloaded += (_, _) => session.Changed -= Render;
         Render();

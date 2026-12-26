@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Fusion.Settings.App.Services;
 using Fusion.Settings.Model;
+using Fusion.Settings.Presentation;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -37,7 +38,12 @@ internal static class DictionaryControls
             await session.RunAsync(async () =>
             {
                 var result = await session.Client.SetDictionaryEnabledAsync(entry.Name, enabled, default);
-                session.Apply(result, label + (enabled ? "：已启用。" : "：已停用。"));
+                var feedback = PresentationMap.DictionarySwitchResult(label, enabled, result.Status, result.Error);
+                // A failed request can leave our previous list stale. Never replay the switch.
+                var current = result.IsOk ? result : await session.Client.ListDictionariesAsync(default);
+                if (current.IsOk)
+                    session.Apply(current);
+                session.Report(feedback.Message, feedback.Success ? InfoBarSeverity.Success : InfoBarSeverity.Error);
             });
         };
         return toggle;

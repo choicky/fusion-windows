@@ -53,7 +53,8 @@ internal sealed class CatalogDictionarySection : ContentControl
         Loaded += (_, _) => { session.Changed += Render; Render(); };
         Unloaded += (_, _) => session.Changed -= Render;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        Content = DictionaryControls.Section("第三方词库", contents);
+        Content = DictionaryControls.Section("第三方词库",
+            PageChrome.Note(PresentationMap.DictionarySwitchHint), contents);
         Render();
     }
 }

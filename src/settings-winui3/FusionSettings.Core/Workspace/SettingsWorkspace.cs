@@ -281,10 +281,11 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         private set => Set(ref _saveSummary, value);
     }
 
-    private bool _saveSummaryIsDetail;
+    private enum SummaryKind { Notice, Dictionary, SaveDetail }
+    private SummaryKind _summaryKind;
 
     /// <summary>General notices are visible in the bar. Save details remain in diagnostics.</summary>
-    public string StatusNotice => _saveSummaryIsDetail ? string.Empty : SaveSummary;
+    public string StatusNotice => _summaryKind == SummaryKind.SaveDetail ? string.Empty : SaveSummary;
 
     /// <summary>Whether the last save finished with no remaining changes.</summary>
     public bool SaveConfirmed { get; private set; }
@@ -442,6 +443,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
 
         try
         {
+            ClearDictionaryNotice();
             StatusText = preserveEdits ? "正在重新读取 Host 配置…" : "正在重新加载…";
             var loaded = await LoadAllAsync(recreateDrafts: !preserveEdits, cancellationToken)
                 .ConfigureAwait(true);
@@ -809,11 +811,21 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
     /// Puts a short message in the save bar without touching a draft. Used for outcomes that are
     /// not a save result, such as refusing to close while a request is in flight.
     /// </summary>
-    public void Report(string message)
+    public void Report(string message, bool dictionaryResult = false)
     {
-        _saveSummaryIsDetail = false;
-        SaveConfirmed = false;
+        _summaryKind = dictionaryResult ? SummaryKind.Dictionary : SummaryKind.Notice;
+        if (!dictionaryResult)
+            SaveConfirmed = false;
         SaveSummary = message;
+        Raise(nameof(StatusNotice));
+    }
+
+    public void ClearDictionaryNotice()
+    {
+        if (_summaryKind != SummaryKind.Dictionary)
+            return;
+        _summaryKind = SummaryKind.Notice;
+        SaveSummary = string.Empty;
         Raise(nameof(StatusNotice));
     }
 
@@ -857,7 +869,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
             return;
         }
 
-        _saveSummaryIsDetail = true;
+        _summaryKind = SummaryKind.SaveDetail;
         SaveConfirmed = false;
         Raise(nameof(StatusNotice));
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

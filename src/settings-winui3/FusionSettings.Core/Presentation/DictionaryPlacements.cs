@@ -1,9 +1,26 @@
+using System;
 using System.Collections.Generic;
+using Fusion.Settings.Model;
 
 namespace Fusion.Settings.Presentation;
 
 public static partial class PresentationMap
 {
+    public const string DictionarySwitchHint = "开关后立即生效，不用点“保存”。";
+
+    // Only the composition refusal identifies a live input. Other Busy replies can
+    // mean a concurrent request. A lost reply or a failed reload may follow a write.
+    public static (string Message, bool Success) DictionarySwitchResult(
+        string label, bool enabled, SettingsStatus status, string error) => status switch
+    {
+        SettingsStatus.Ok => (label + (enabled ? "：已启用，立即生效。" : "：已停用，立即生效。"), true),
+        SettingsStatus.Busy when error.StartsWith("A composition is in progress.", StringComparison.Ordinal)
+            => ("词库没有改变：正在输入中。请先完成或取消输入，再试一次。", false),
+        SettingsStatus.Busy => ("词库没有改变：输入法正忙。请稍后再试。", false),
+        SettingsStatus.Indeterminate => ("词库可能已改变。请重新加载，确认词库状态。", false),
+        _ => ("词库没有改变。请检查输入法后台和词库文件，再试一次。", false),
+    };
+
     public const string DictionaryPendingInstall = "已下载，等待安装";
     public const string DictionaryRetryInstall = "重试安装";
 
