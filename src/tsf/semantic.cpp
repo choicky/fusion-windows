@@ -270,6 +270,7 @@ void SemanticController::fence_previous_incarnation() {
   // A new Host starts from the profile, so the shell is back to knowing nothing about this
   // context until its first batch speaks for it.
   cached_mode_ = CachedMode{};
+  last_key_active_.reset();
   invalidate_mode_sample();
   // The previous incarnation's candidate page is not the new one's projection;
   // it must not be displayed or acted on after the link moved.
@@ -340,7 +341,7 @@ bool SemanticController::ensure_semantic_ready() {
 
 bool SemanticController::routes_key(const KeyAction &action) const {
   // Key-class eligibility only. Readiness is deliberately not part of it: it is
-  // re-established (reconnect + rebind) only on the K path, and an application
+  // re-established by the key-first entry gate or the K path. An application
   // that consults T skips K after a FALSE, so a readiness term here would leave a
   // non-ready context unrecoverable in such applications. K still requires
   // readiness before admission and fails open without it.
@@ -714,7 +715,7 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   // R53 rule 1's cached activity report before this batch. The fallback below compares
   // the report T used for this key with the new batch's report.
   const std::optional<bool> context_was_active_before =
-      cached_mode_is_current() ? cached_mode_.active : std::nullopt;
+      cached_mode_is_current() ? last_key_active_ : std::nullopt;
   decision.forward = engine_declined;
   decision.transport_generated = batch.transport_generated;
   decision.eaten = !decision.forward;
@@ -805,9 +806,11 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   // batch returned above and records nothing.
   if (is_key_stimulus(stimulus.type)) {
     const LinkStatus link = real_backend_->link_status();
-    if (link.state == LinkState::Established)
-      cached_mode_ = CachedMode{batch.admission.value_or(batch.context_was_active), link.host_incarnation,
-                                link.connection_generation};
+    if (link.state == LinkState::Established) {
+      last_key_active_ = batch.context_was_active;
+      cached_mode_ = CachedMode{batch.admission.value_or(batch.context_was_active),
+                                link.host_incarnation, link.connection_generation};
+    }
   }
   // R76: publish this dispatch's indicator mode sample only for the exact
   // matching session/binding/stimulus/Host/link identity; never from a rejected,

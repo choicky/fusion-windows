@@ -373,6 +373,9 @@ private:
   };
   ApplicationInput preceding_ = ApplicationInput::None;
   CachedMode cached_mode_;
+  // R53 fallback compares two key reports. Entry admission alone cannot
+  // turn a transport failure into an engine transition (D092 cleanup).
+  std::optional<bool> last_key_active_;
 
   // Whether `cached_mode_` was learned under the Host the link is talking to now. False when
   // nothing has been learned yet, when there is no real backend, and when the link has moved.

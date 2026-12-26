@@ -1235,7 +1235,8 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   }
   auto lifetime_guard = hold_entry(entry);
   handling_key_ = true;
-  const bool policy_allows = hard_policy_allows(*entry) && prepare_input(*entry, true);
+  const bool policy_allows = hard_policy_allows(*entry);
+  const bool entry_ready = policy_allows && prepare_input(*entry, true);
   if (!policy_allows)
     entry->semantic.blocked_input(entry->keyboard_closed);
   const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -1246,18 +1247,21 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   diag::diagf("CLASSIFY", "type=%d policy=%d ctrl=%d alt=%d win=%d", static_cast<int>(action.type),
         policy_allows ? 1 : 0, ctrl ? 1 : 0, alt ? 1 : 0, win ? 1 : 0);
 
-  dispatch_key_action(*entry, action, pfEaten, policy_allows, modifier_name(wparam, lparam));
+  dispatch_key_action(*entry, action, pfEaten, policy_allows, modifier_name(wparam, lparam),
+                      entry_ready);
   handling_key_ = false;
   return S_OK;
 }
 
 void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &action, BOOL *pfEaten,
-                                      bool policy_allows, const char *mod) {
+                                      bool policy_allows, const char *mod, bool entry_ready) {
   entry.semantic.retire_terminals();
   entry.recovery.settle_uncertain(entry.semantic, recovery_log);
   const bool was_waiting = entry.recovery.note_dispatch(entry.semantic, entry.cleanup.pending());
   SemanticDecision decision;
-  if (policy_allows) {
+  // A lost entry exchange is fail-open with the normal document barrier.
+  // It is neither a blocked field nor permission to try another RPC.
+  if (policy_allows && entry_ready) {
     bool routed = false;
     decision = entry.semantic.begin_key(action, true, [&] {
       if (!entry.composition)

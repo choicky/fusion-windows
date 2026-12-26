@@ -249,7 +249,7 @@ private:
   void request_cleanup_sync(ContextEntry &entry);
   // Existing key path, entered after the physical event has been classified.
   void dispatch_key_action(ContextEntry &entry, const KeyAction &action, BOOL *pfEaten,
-                           bool policy_allows, const char *mod);
+                           bool policy_allows, const char *mod, bool entry_ready = true);
   // Enqueue a forwarded physical character on the document FIFO.
   void write_forwarded_character(ContextEntry &entry, char32_t character);
   void handle_owned_state(ContextEntry &entry, const SemanticDecision &decision);
