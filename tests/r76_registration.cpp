@@ -282,6 +282,8 @@ struct Fixture {
   FakeProfiles profiles;
   FakeCategoryMgr categories;
   unsigned profile_creations = 0;
+  unsigned category_creations = 0;
+  HRESULT com_result = S_OK;
   std::wstring fake_module_path = L"C:\\FakeInstallDir\\FusionTsf.dll";
   std::wstring com_path_written;
   std::wstring com_label_written;
@@ -295,11 +297,11 @@ struct Fixture {
       ++write_com_calls;
       com_path_written = path;
       com_label_written = label != nullptr ? label : L"";
-      return S_OK;
+      return com_result;
     };
     deps.delete_com = [this]() {
       ++delete_com_calls;
-      return S_OK;
+      return com_result;
     };
     deps.create_profiles = [this](ITfInputProcessorProfiles **out) {
       ++profile_creations;
@@ -308,6 +310,7 @@ struct Fixture {
       return S_OK;
     };
     deps.create_categories = [this](ITfCategoryMgr **out) {
+      ++category_creations;
       *out = static_cast<ITfCategoryMgr *>(&categories);
       categories.AddRef();
       return S_OK;
@@ -338,6 +341,24 @@ void verify_identity_and_category_guids() {
                       make_guid(0x34745c63, 0xb2f0, 0x4784,
                                 {0x8b, 0x67, 0x5e, 0x12, 0xc8, 0x70, 0x1a, 0x31})),
           "TIP_KEYBOARD GUID exact");
+}
+
+void test_x86_class_only() {
+  verify_identity_and_category_guids();
+  Fixture f;
+  auto module = reinterpret_cast<HMODULE>(1);
+  require(RegisterServer(module) == S_OK && f.write_com_calls == 1 &&
+              f.com_path_written == f.fake_module_path && f.com_label_written == L"Fusion 输入法",
+          "x86 registers its own class and module path");
+  require(UnregisterServer() == S_OK && f.delete_com_calls == 1, "x86 removes its class");
+  f.com_result = E_ACCESSDENIED;
+  require(RegisterServer(module) == E_ACCESSDENIED && UnregisterServer() == E_ACCESSDENIED,
+          "x86 reports both COM failures");
+  require(RemoveLegacyProfiles(TRUE, L"remove-profiles:0409") == E_NOTIMPL,
+          "x86 cannot remove a shared profile via DllInstall");
+  require(f.write_com_calls == 2 && f.delete_com_calls == 2 && !f.profile_creations &&
+              !f.category_creations,
+          "x86 never creates either TSF manager");
 }
 
 void test_exact_labels_brand_and_categories() {
@@ -569,9 +590,13 @@ void test_brand_icon_index_zero_in_real_dll() {
 
 int main() {
   try {
-    test_exact_labels_brand_and_categories();
-    test_targeted_cleanup();
-    test_symmetric_category_removal();
+    if constexpr (sizeof(void *) == 4) {
+      test_x86_class_only();
+    } else {
+      test_exact_labels_brand_and_categories();
+      test_targeted_cleanup();
+      test_symmetric_category_removal();
+    }
     test_brand_icon_index_zero_in_real_dll();
     std::cout << "PASS r76_registration\n";
     return 0;

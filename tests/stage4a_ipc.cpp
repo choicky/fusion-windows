@@ -29,7 +29,7 @@
 // - hostdiag: the R30 opt-in Host diagnostic log — off by default, file and line
 //   format when enabled, privacy-marker redaction, the size cap and retention.
 // - integration: full FusionHost.exe + Fcitx backend over IPC (only in the
-//   FUSION_WITH_FCITX5 build). It types into the Host it connects to, so it
+//   FUSION_TIP_IPC build). It types into the Host it connects to, so it
 //   requires an explicit isolated endpoint in FUSION_STAGE4A_INTEGRATION_PIPE;
 //   with none set it prints SKIP and connects to nothing, and an endpoint equal to
 //   this user's production pipe is refused before the first request.
@@ -3406,10 +3406,10 @@ void test_host_diag() {
 } // namespace
 
 // ---------------------------------------------------------------------------
-// Layer 3: Full integration test (FUSION_WITH_FCITX5 build only)
+// Layer 3: Full integration test (FUSION_TIP_IPC build only)
 // ---------------------------------------------------------------------------
 
-#ifdef FUSION_WITH_FCITX5
+#ifdef FUSION_TIP_IPC
 void test_integration() {
   // Check if we should skip.
   if (std::getenv("FUSION_STAGE4A_SKIP_INTEGRATION")) {
@@ -3866,6 +3866,9 @@ void test_relocated() {
   controller.destroy();
   std::cout << "PASS relocated package language model ranking\n";
 }
+#endif // FUSION_TIP_IPC
+
+#ifdef FUSION_WITH_FCITX5
 // R59 round 2: the packaged Host per input method and Shuangpin profile.
 // The profile and the page size go through the settings protocol; the keys
 // for a word are derived from LibIME's profile (never hand-written tables).
@@ -4429,11 +4432,15 @@ int main(int argc, char *argv[]) {
   _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
   _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
 #endif
-#ifdef FUSION_WITH_FCITX5
+#ifdef FUSION_TIP_IPC
   const char *usage = "Usage: stage4a "
                       "<protocol|pipeendpoint|connectfailure|pipesecurity|loopback|hostserver|"
                       "wp3singleton|wp3shutdown|wp4stopevent|wp4sessionend|hostdiag|integration|"
-                      "relocated|relocated-profile>\n";
+                      "relocated"
+#ifdef FUSION_WITH_FCITX5
+                      "|relocated-profile"
+#endif
+                      ">\n";
 #else
   const char *usage = "Usage: stage4a "
                       "<protocol|pipeendpoint|connectfailure|pipesecurity|loopback|hostserver|"
@@ -4468,24 +4475,24 @@ int main(int argc, char *argv[]) {
     else if (mode == "hostdiag")
       test_host_diag();
     else if (mode == "integration") {
-#ifdef FUSION_WITH_FCITX5
+#ifdef FUSION_TIP_IPC
       test_integration();
 #else
-      std::fprintf(stderr, "integration mode requires the FUSION_WITH_FCITX5 build\n");
+      std::fprintf(stderr, "integration mode requires the FUSION_TIP_IPC build\n");
       return 1;
 #endif
     } else if (mode == "custom-phrase-typing") {
-#ifdef FUSION_WITH_FCITX5
+#ifdef FUSION_TIP_IPC
       test_custom_phrase_typing();
 #else
-      std::fprintf(stderr, "custom-phrase-typing requires the FUSION_WITH_FCITX5 build\n");
+      std::fprintf(stderr, "custom-phrase-typing requires the FUSION_TIP_IPC build\n");
       return 1;
 #endif
     } else if (mode == "relocated") {
-#ifdef FUSION_WITH_FCITX5
+#ifdef FUSION_TIP_IPC
       test_relocated();
 #else
-      std::fprintf(stderr, "relocated mode requires the FUSION_WITH_FCITX5 build\n");
+      std::fprintf(stderr, "relocated mode requires the FUSION_TIP_IPC build\n");
       return 1;
 #endif
     } else if (mode == "relocated-profile") {

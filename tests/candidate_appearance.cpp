@@ -38,7 +38,7 @@ BOOL WINAPI read_test_cursor(LPPOINT point) {
 
 RECT g_work = RECT{0, 0, 1920, 1080};
 int g_dpi = 96;
-bool WINAPI read_test_display(POINT, HWND, RECT &work_area, int &dpi) {
+bool read_test_display(POINT, HWND, RECT &work_area, int &dpi) {
   work_area = g_work;
   dpi = g_dpi;
   return true;

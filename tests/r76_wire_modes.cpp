@@ -104,6 +104,7 @@ BackendStimulus character_stimulus(Binding binding, std::uint64_t id, char ch) {
   return stimulus;
 }
 
+#ifndef FUSION_CLIENT_TESTS_ONLY
 BackendStimulus shift_stimulus(Binding binding, std::uint64_t id, bool release) {
   BackendStimulus stimulus;
   stimulus.binding = binding;
@@ -113,6 +114,7 @@ BackendStimulus shift_stimulus(Binding binding, std::uint64_t id, bool release) 
   stimulus.modifiers = 0;
   return stimulus;
 }
+#endif
 
 class ModeFakeBackend final : public Backend {
 public:
@@ -1079,6 +1081,7 @@ void test_reconnect_and_replacement_modes() {
 // 6. Real pinned engine: labels/states confirmed via R52 records, mode before suppression.
 // ---------------------------------------------------------------------------
 
+#ifndef FUSION_CLIENT_TESTS_ONLY
 std::uint8_t pinyin_or_shuangpin_code(const std::string &method) {
   return method == "shuangpin" ? static_cast<std::uint8_t>(InputModeCode::Shuangpin)
                                : static_cast<std::uint8_t>(InputModeCode::Pinyin);
@@ -1320,6 +1323,7 @@ void test_real_engine_over_wire() {
     host.stop_and_join();
   }
 }
+#endif
 
 } // namespace
 
@@ -1337,10 +1341,12 @@ int main() {
     std::cout << "PASS r76 malformed, late and foreign replies carry no sample\n";
     test_reconnect_and_replacement_modes();
     std::cout << "PASS r76 reconnect and Host replacement bind samples\n";
+#ifndef FUSION_CLIENT_TESTS_ONLY
     test_real_engine_direct();
     std::cout << "PASS r76 real engine direct per-context samples and Settings rules\n";
     test_real_engine_over_wire();
     std::cout << "PASS r76 real engine first-bind 2/3 and Shift over v12 wire\n";
+#endif
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "FAIL r76 wire modes: " << e.what() << "\n";

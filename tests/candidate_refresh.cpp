@@ -307,6 +307,7 @@ void run_two_changes() {
   CHECK(f.backend->last.window_rows == 2);
 }
 
+#ifndef FUSION_CLIENT_TESTS_ONLY
 void run_grouping() {
   FcitxBackendOptions options;
   options.fixture_candidate_layout = "AutoScroll";
@@ -345,6 +346,7 @@ void run_grouping() {
   CHECK(after && page_size > 0);
   CHECK(after && after->entries.size() == static_cast<std::size_t>(page_size) * 2);
 }
+#endif
 
 void ownership() {
   // Reposition delivery must follow the owner the latest probe resolved.
@@ -507,8 +509,10 @@ int main(int argc, char **argv) {
       fusion::test::run_posted();
     else if (mode == "two_changes")
       fusion::test::run_two_changes();
+#ifndef FUSION_CLIENT_TESTS_ONLY
     else if (mode == "grouping")
       fusion::test::run_grouping();
+#endif
     else
       return 2;
     if (fusion::tsf::CandidateView::production_tray_lookup_count() != 0) {
