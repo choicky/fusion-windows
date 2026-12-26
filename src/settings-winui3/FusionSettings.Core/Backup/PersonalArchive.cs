@@ -24,6 +24,7 @@ internal sealed class PersonalArchive
     internal const int CountLimit = 1024;
     private const int IndexLimit = 2 * 1024 * 1024;
     private const string Index = "fusion.json";
+    internal const string NewerMessage = "备份来自较新的 Fusion，请先更新输入法。";
     private static readonly JsonSerializerOptions Json = new()
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -78,7 +79,7 @@ internal sealed class PersonalArchive
             info.Dictionaries is not { Length: <= CountLimit })
             throw new InvalidDataException();
         if (Product(info.Fusion) > Product(current))
-            throw new NotSupportedException("备份来自较新的 Fusion，请先更新输入法。");
+            throw new NotSupportedException(NewerMessage);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in info.Dictionaries)
             if (item == null || !PersonalFiles.SafeName(item.Name) || !names.Add(item.Name) ||

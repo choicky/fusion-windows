@@ -14,7 +14,7 @@ public sealed class AboutPage : SettingsPageBase
 {
     protected override UIElement BuildContent()
     {
-        var page = PageChrome.Create("关于", "版本与诊断", out var body);
+        var page = PageChrome.Create("关于", "版本、备份与诊断", out var body);
         var assemblyVersion = typeof(AboutPage).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion ?? "未知";
         PageChrome.AddSection(body, "版本", null,
@@ -22,6 +22,8 @@ public sealed class AboutPage : SettingsPageBase
             new SettingsRow { Header = "版本", Description = BuildVersion.Read(AppContext.BaseDirectory, assemblyVersion) },
             new SettingsRow { Header = "输入法后台", Description = Workspace.IsConnected ? "已连接" : "未连接" },
         ]);
+
+        new BackupSection(Workspace, this).AddTo(body);
 
         var log = Workspace.Diagnostics;
         var diagnostics = new TextBox

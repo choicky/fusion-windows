@@ -109,6 +109,7 @@ public sealed partial class MainWindow : Window
         if (await _workspace.InitializeAsync().ConfigureAwait(true))
             await _workspace.ReloadApplicationsAsync();
         Trace.Write("load end");
+        await new BackupSection(_workspace, PageHost).CheckRecoveryAsync();
         RefreshCurrentPage();
         UpdateStatus();
     }
@@ -252,6 +253,7 @@ public sealed partial class MainWindow : Window
         // Editing is disabled while an operation owns the Host, so nothing can change under a
         // request that has already been captured.
         PageHost.IsEnabled = _workspace.CanEdit;
+        Navigation.IsEnabled = !_workspace.InBackup;
 
         // Retry is offered whenever the Host is not answering — before the first load and after
         // a connection lost mid-session. The workspace decides whether it creates or preserves
@@ -415,7 +417,7 @@ public sealed partial class MainWindow : Window
         return committed;
     }
 
-    private void RefreshCurrentPage()
+    internal void RefreshCurrentPage()
     {
         if (PageHost.Content is SettingsPageBase page)
         {

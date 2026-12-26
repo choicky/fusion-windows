@@ -38,8 +38,9 @@ internal sealed class DictionaryPageSession
             if (Catalog.Error != CatalogError.None)
                 return;
 
+            ReleaseTag = release.GetProperty("tag").GetString()!;
             Downloader = new DictionaryDownloader(Http, release.GetProperty("repository").GetString()!,
-                release.GetProperty("tag").GetString()!, cacheRoot);
+                ReleaseTag, cacheRoot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
             or InvalidOperationException or System.Collections.Generic.KeyNotFoundException or UriFormatException)
@@ -51,6 +52,7 @@ internal sealed class DictionaryPageSession
 
     public static string PackageRoot => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."));
     public SettingsClient Client { get; }
+    internal string? ReleaseTag { get; }
     public CatalogResult Catalog { get; }
     public DictionaryDownloader? Downloader { get; }
     public DictionaryList? Installed { get; private set; }

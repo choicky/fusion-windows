@@ -14,7 +14,9 @@ internal sealed class RestoreJournal(string root, string folder, string version,
     private const string Pending = "restore.pending";
     private const string Prefix = "Fusion-auto-";
     private string Record => PersonalFiles.CheckedPath(folder, Pending);
-    internal bool HasPending => PersonalFiles.Exists(Record);
+    internal bool HasPending => IsPending(folder);
+    internal static bool IsPending(string directory) =>
+        PersonalFiles.Exists(PersonalFiles.CheckedPath(directory, Pending));
 
     internal string Begin(PersonalArchive before, Groups groups)
     {
