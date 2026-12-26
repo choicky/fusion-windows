@@ -29,5 +29,7 @@ revision in package.json. ECM, MSVC, Windows SDK, vcpkg and the gettext
 utilities are build tools. The gettext libintl DLL is a shipped runtime
 dependency and is covered by its port notice.
 
-The product source and runtime components retain their respective licensing
-terms. This package selects no repository-wide license.
+The Fusion-owned product source at package.json.sourceCommit, including the
+settings client, is licensed under LGPL-2.1-or-later. The licence text is the
+same as licenses/runtime-distribution/licenses/runtime/LGPL-2.1-or-later-fcitx5.txt.
+Runtime components and data retain their respective licensing terms.

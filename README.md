@@ -84,7 +84,7 @@
 
 ## 许可证
 
-本仓库自有代码**尚未选定许可证**。Fcitx5、LibIME、fcitx5-chinese-addons、词表和其他第三方组件各自沿用原有许可证，见[组件声明](third_party/runtime-distribution/NOTICES.txt)。
+本仓库自有代码采用 **[LGPL-2.1 或更高版本](LICENSE)**（`LGPL-2.1-or-later`），与 Fcitx5 和 LibIME 一致。你可以使用、修改和再发布；发布修改过的版本时，须按同一许可证提供这部分源代码。Fcitx5、LibIME、fcitx5-chinese-addons、词表、Windows App SDK 和其他第三方组件各自沿用原有许可证，见[组件声明](third_party/runtime-distribution/NOTICES.txt)。
 
 ---
 
@@ -174,4 +174,4 @@ Open an [issue](https://github.com/choicky/fusion-windows/issues) with the Fusio
 
 ## Licence
 
-**No licence has been chosen yet** for the code owned by this repository. Fcitx5, LibIME, fcitx5-chinese-addons, the word lists and other third-party components keep their own licences. See the [component notices](third_party/runtime-distribution/NOTICES.txt).
+The code owned by this repository is licensed under the **[GNU LGPL, version 2.1 or later](LICENSE)** (`LGPL-2.1-or-later`), like Fcitx5 and LibIME. You may use, change and redistribute it. If you distribute a modified version, provide the source of this part under the same licence. Fcitx5, LibIME, fcitx5-chinese-addons, the word lists, the Windows App SDK and other third-party components keep their own licences. See the [component notices](third_party/runtime-distribution/NOTICES.txt).
