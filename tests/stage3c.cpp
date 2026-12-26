@@ -23,7 +23,11 @@ namespace {
 // rather than a shorter log: an earlier round of this file silently returned after five of
 // its sections and still exited 0, which made "88/88 and unchanged oracles" look like
 // coverage it did not have.
+#ifdef FUSION_CLIENT_TESTS_ONLY
+constexpr int kExpectedSections = 4; // fallback, two reset paths and forwarded modifiers
+#else
 constexpr int kExpectedSections = 35;
+#endif
 int sections_completed = 0;
 bool failure_reported = false;
 
@@ -425,6 +429,7 @@ void forwarded_modifier_keeps_composition() {
   section("PASS R56 a forwarded modifier or function key leaves the live composition alone");
 }
 
+#ifndef FUSION_CLIENT_TESTS_ONLY
 void r56_real_engine() {
   using fusion::tsf::KeyRecovery;
   // The owner's shape: Shift_R, then a, then the release, then Shift_L, then i — the two
@@ -512,6 +517,7 @@ void r56_real_engine() {
     section("PASS R56 a lone Shift after nihk commits the raw input and switches the method");
   }
 }
+#endif
 
 int main() {
   _set_error_mode(_OUT_TO_STDERR);
@@ -526,6 +532,7 @@ int main() {
     state_only_routing();
     reset_after_external_termination();
     forwarded_modifier_keeps_composition();
+#ifndef FUSION_CLIENT_TESTS_ONLY
     r56_real_engine();
     auto backend = make_fcitx_backend();
     SemanticController controller(901, 64, *backend);
@@ -2019,6 +2026,7 @@ int main() {
       c.destroy();
       section("PASS R53 Word burst: deferred commits are bound to their key and written in order");
     }
+#endif
     return 0;
   } catch (const std::exception &e) {
     failure_reported = true;

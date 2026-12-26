@@ -114,6 +114,9 @@ HRESULT RegisterServer(HMODULE module) {
     return E_FAIL;
   }
   HRESULT result = deps.write_com(module_path, kProfileDescription);
+  // WOW64 redirects the COM class. Only the x64 DLL owns shared TSF state.
+  if constexpr (sizeof(void *) == 4)
+    return result;
   if (FAILED(result)) {
     return result;
   }
@@ -182,6 +185,8 @@ HRESULT RegisterServer(HMODULE module) {
 
 HRESULT UnregisterServer() {
   const RegistrationDeps deps = effective_deps();
+  if constexpr (sizeof(void *) == 4)
+    return deps.delete_com();
   ITfInputProcessorProfiles *profiles_raw = nullptr;
   HRESULT result = deps.create_profiles(&profiles_raw);
   if (FAILED(result) || profiles_raw == nullptr) {
@@ -217,6 +222,8 @@ HRESULT UnregisterServer() {
 }
 
 HRESULT RemoveLegacyProfiles(BOOL install, const wchar_t *argument) {
+  if constexpr (sizeof(void *) == 4)
+    return E_NOTIMPL;
   constexpr std::wstring_view prefix = L"remove-profiles:";
   std::wstring_view rest(argument ? argument : L"");
   if (install != TRUE || !rest.starts_with(prefix))

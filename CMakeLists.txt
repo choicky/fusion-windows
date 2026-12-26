@@ -23,6 +23,10 @@ configure_file(cmake/build_identity.hpp.in
                "${FUSION_GENERATED_INCLUDE_DIR}/fusion/build_identity.hpp" @ONLY)
 
 option(FUSION_WITH_FCITX5 "Enable the Stage 4A out-of-process Fcitx Host (FusionHost.exe + IPC)" OFF)
+option(FUSION_TIP_IPC "Build the IPC TIP and client tests without a local engine" OFF)
+if(FUSION_WITH_FCITX5)
+  set(FUSION_TIP_IPC ON)
+endif()
 # The real-engine integration test types into the Host it connects to, so it runs
 # only against an endpoint named here. Leave it unset and the test skips: the
 # default endpoint is the installed product Host and the user's live data.
@@ -56,9 +60,9 @@ target_include_directories(MockBackend PUBLIC tests)
 if(WIN32 AND MSVC)
   add_executable(FusionTsfProfile tools/tsf/profile.cpp)
   target_link_libraries(FusionTsfProfile PRIVATE ole32)
-  # Stage 2.5 real TSF/COM development shell (x64; see docs/development.md for registration).
+  # Stage 2.5 real TSF/COM development shell (see docs/development.md for registration ownership).
   # Stage 4A: FusionTsf.dll no longer links Fcitx runtime directly.
-  # When FUSION_WITH_FCITX5 is ON, it uses the IPC backend to talk to FusionHost.exe.
+  # FUSION_TIP_IPC also selects this path for a standalone client build.
   add_library(FusionTsf SHARED
     src/tsf/guids.cpp
     src/tsf/key_map.cpp
@@ -83,7 +87,8 @@ if(WIN32 AND MSVC)
   target_compile_options(FusionTsf PRIVATE /W4 /WX /utf-8)
   target_compile_definitions(FusionTsf PRIVATE UNICODE _UNICODE)
   target_link_libraries(FusionTsf PRIVATE FusionCore MockBackend ole32 advapi32 user32 gdi32)
-  if(FUSION_WITH_FCITX5)
+  if(FUSION_TIP_IPC)
+    # The existing TIP source guard selects IPC, never an in-process engine.
     target_compile_definitions(FusionTsf PRIVATE FUSION_WITH_FCITX5)
     # Client side only: the TSF DLL never hosts a pipe server.
     target_sources(FusionTsf PRIVATE
@@ -148,16 +153,23 @@ if(BUILD_TESTING)
     target_compile_options(stage3b PRIVATE /W4 /WX /utf-8)
     target_link_libraries(stage3b PRIVATE FusionFcitxHost MockBackend)
     add_test(NAME stage3b_real_backend COMMAND stage3b)
+  endif()
 
+  if(WIN32 AND MSVC AND FUSION_TIP_IPC)
     add_executable(stage3c tests/stage3c.cpp src/tsf/key_map.cpp src/tsf/semantic.cpp)
     target_include_directories(stage3c PRIVATE src)
     target_compile_definitions(stage3c PRIVATE FUSION_WITH_FCITX5)
     target_compile_options(stage3c PRIVATE /W4 /WX /utf-8)
-    target_link_libraries(stage3c PRIVATE FusionFcitxHost MockBackend)
-    add_test(NAME stage3c_faithful_frontend COMMAND stage3c)
+    if(FUSION_WITH_FCITX5)
+      target_link_libraries(stage3c PRIVATE FusionFcitxHost MockBackend)
+      add_test(NAME stage3c_faithful_frontend COMMAND stage3c)
+    else()
+      target_compile_definitions(stage3c PRIVATE FUSION_CLIENT_TESTS_ONLY)
+      target_link_libraries(stage3c PRIVATE MockBackend)
+      add_test(NAME stage3c_client COMMAND stage3c)
+    endif()
 
-    # R76 protocol 11 wire and real-engine mode samples. Always runs (never skips) on its own
-    # private pipe names and in-process user_path=false Fcitx instances.
+    # R76 protocol 12 on private pipes. Only the full build also samples the engine.
     add_executable(r76_wire_modes
       tests/r76_wire_modes.cpp
       src/ipc/pipe_client.cpp
@@ -172,9 +184,17 @@ if(BUILD_TESTING)
     target_compile_definitions(r76_wire_modes PRIVATE FUSION_WITH_FCITX5 NOMINMAX WIN32_LEAN_AND_MEAN
       _CRT_SECURE_NO_WARNINGS)
     target_compile_options(r76_wire_modes PRIVATE /W4 /WX /utf-8)
-    target_link_libraries(r76_wire_modes PRIVATE FusionFcitxHost MockBackend userenv)
-    add_test(NAME r76_wire_modes COMMAND r76_wire_modes)
+    if(FUSION_WITH_FCITX5)
+      target_link_libraries(r76_wire_modes PRIVATE FusionFcitxHost MockBackend userenv)
+      add_test(NAME r76_wire_modes COMMAND r76_wire_modes)
+    else()
+      target_compile_definitions(r76_wire_modes PRIVATE FUSION_CLIENT_TESTS_ONLY)
+      target_link_libraries(r76_wire_modes PRIVATE MockBackend userenv)
+      add_test(NAME r76_client_wire COMMAND r76_wire_modes)
+    endif()
+  endif()
 
+  if(FUSION_WITH_FCITX5)
     # R53 measurement: a long-run soak of the real Host with Fcitx user data disabled. Not a
     # ctest entry — it runs for hours and measures rather than asserts.
     add_executable(soak
@@ -248,7 +268,9 @@ if(BUILD_TESTING)
     target_compile_options(candidate_auto_scroll PRIVATE /W4 /WX /utf-8)
     target_link_libraries(candidate_auto_scroll PRIVATE FusionFcitxHost)
     add_test(NAME candidate_auto_scroll COMMAND candidate_auto_scroll)
+  endif()
 
+  if(WIN32 AND MSVC AND FUSION_TIP_IPC)
     # R75: the candidate presentation transitions through the real TextService, CandidateView
     # and SemanticController, with test-owned windows and a scripted isolated backend.
     add_executable(candidate_refresh tests/candidate_refresh.cpp
@@ -263,12 +285,22 @@ if(BUILD_TESTING)
     target_compile_definitions(candidate_refresh PRIVATE FUSION_WITH_FCITX5 FUSION_R69_FIXTURE
       UNICODE _UNICODE)
     target_compile_options(candidate_refresh PRIVATE /W4 /WX /utf-8)
-    target_link_libraries(candidate_refresh PRIVATE MockBackend FusionFcitxHost ole32 advapi32
-      user32 gdi32)
+    if(FUSION_WITH_FCITX5)
+      target_link_libraries(candidate_refresh PRIVATE MockBackend FusionFcitxHost ole32 advapi32
+        user32 gdi32)
+    else()
+      target_compile_definitions(candidate_refresh PRIVATE FUSION_CLIENT_TESTS_ONLY)
+      target_link_libraries(candidate_refresh PRIVATE MockBackend ole32 advapi32 user32 gdi32)
+    endif()
     add_test(NAME candidate_refresh_ownership COMMAND candidate_refresh ownership)
-    foreach(mode dpi_key dpi_action reverse posted two_changes grouping)
+    foreach(mode dpi_key dpi_action reverse posted two_changes)
       add_test(NAME candidate_refresh_${mode} COMMAND candidate_refresh ${mode})
     endforeach()
+
+  endif()
+
+  if(FUSION_WITH_FCITX5)
+    add_test(NAME candidate_refresh_grouping COMMAND candidate_refresh grouping)
 
     # The enhanced Chinese runtime inside the Host: the packed English lexicon supplies a
     # candidate for a Latin word and commits it, a Chinese syllable still commits the
@@ -402,13 +434,15 @@ if(BUILD_TESTING)
     target_compile_options(fcitx_msvc_empty_range_guards PRIVATE /W4 /WX /utf-8)
     target_link_libraries(fcitx_msvc_empty_range_guards PRIVATE FusionFcitxHost)
     add_test(NAME fcitx_msvc_empty_range_guards COMMAND fcitx_msvc_empty_range_guards)
+  elseif(WIN32 AND MSVC AND FUSION_TIP_IPC)
+    include(cmake/R69Tests.cmake)
   endif()
 
   if(WIN32 AND MSVC)
     # Stage 4A IPC tests: the protocol, the IpcBackend client and the HostServer
     # transport are independent of Fcitx, so they compile and run in every
     # Windows/MSVC build (Mock-only included). Only the end-to-end
-    # FusionHost.exe + real Fcitx mode needs FUSION_WITH_FCITX5.
+    # FusionHost.exe + real Fcitx mode needs an external Host in client builds.
     add_executable(stage4a
       tests/stage4a_ipc.cpp
       src/tsf/key_pairing.cpp
@@ -461,6 +495,9 @@ if(BUILD_TESTING)
       # Fcitx modules already force-include.
       target_include_directories(stage4a PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/fcitx-native/compat)
       target_compile_options(stage4a PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/cmake/fcitx-native/compat/unistd.h")
+    endif()
+    if(FUSION_TIP_IPC)
+      target_compile_definitions(stage4a PRIVATE FUSION_TIP_IPC)
       add_test(NAME stage4a_ipc_integration COMMAND stage4a integration)
       # Without an explicit isolated endpoint the mode prints SKIP and connects to
       # nothing, so CTest has to report it as skipped rather than as a successful
@@ -513,12 +550,14 @@ if(BUILD_TESTING)
     foreach(mode link failover cycles fencing contexts semantic)
       add_test(NAME stage4b_${mode} COMMAND stage4b ${mode})
     endforeach()
-    if(FUSION_WITH_FCITX5)
+    if(FUSION_TIP_IPC)
       # Real FusionHost.exe process failover: needs the built Host executable and
       # the Fcitx runtime on PATH. FUSION_STAGE4B_SKIP_HOST_PROCESS skips them.
       target_sources(stage4b PRIVATE tests/stage4b_host_process.cpp)
       target_compile_definitions(stage4b PRIVATE FUSION_WITH_FCITX5)
-      target_link_libraries(stage4b PRIVATE FusionFcitxHost)
+      if(FUSION_WITH_FCITX5)
+        target_link_libraries(stage4b PRIVATE FusionFcitxHost)
+      endif()
       add_test(NAME stage4b_hostprocess COMMAND stage4b hostprocess)
       add_test(NAME stage4b_silentdeath COMMAND stage4b silentdeath)
       # Codex P2: a cached engine mode belongs to the Host that reported it. Two contexts on one

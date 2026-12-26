@@ -26,7 +26,7 @@ repository entry point only.
 - `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is defined there (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows; later revisions up to 10 added dictionary/settings fields; R76 added the mode observation in 11, and 12 adds application entry, key admission and the preceding application input category).
 - `include/fusion/tray_settings_request.hpp` — R75/D093 single naming authority for the private, versioned, asynchronous, payload-free candidate-window Settings request and availability notification. Its registered message names carry the installation version directory, user SID and session id; the TIP and `FusionTray` share only this header, including the tray window's readiness property (`FusionTraySettingsReady-v1`, set only while the tray can handle Settings and removed before a withdrawal broadcast) and the single token-to-SID helper.
 - `src/core.cpp` — FusionCore implementation.
-- `src/tsf/` — Stage 2.5 real TSF/COM development shell (`FusionTsf` DLL): service, edit sessions, key map, semantic adapter, diagnostics, registration; `lifecycle.hpp` (Stage 4C) holds the lifecycle obligation table and the teardown summary shared by the sinks and their tests; `candidate_view.{hpp,cpp}` (Stage 5, refreshed in R75) is the in-process candidate surface split by responsibility into `candidate_view.cpp` (lifetime, reflow, window messages, tray bridge and hit testing), `candidate_view_paint.cpp` (panel drawing) and `candidate_view_detail.cpp` (full-text box, shared wrapping and pointer crossing). Geometry, displayed runs and half-open hit targets live once in the portable `candidate_layout.hpp`; colours, contrast and High Contrast live once in `candidate_palette.{hpp,cpp}`, shared by the panel and the detail box. A pointer hit reports a non-key action, while the gear bypasses candidate dispatch and asks a compatible live tray for its existing Settings action (the surface uses GDI32/USER32 and lazy DirectWrite for emoji, never Fcitx/LibIME); `display_attribute.{hpp,cpp}` + `preedit_presentation.hpp` present the Fcitx preedit format as TSF display attributes and the engine cursor as the composition caret. `candidate_view_shapes.hpp` is the private R75 antialiasing rasteriser for the gear, chevrons and selection block: each shape is sampled 8×8 into a coverage mask and blended with the actual background into a 32-bit DIB with `SetDIBitsToDevice`, writing only non-zero-coverage pixels so background pixels of a mask never erase anything underneath. The selection rasterises one radius×radius corner tile keyed by radius, mirrors it to the four corners and fills the rest solid (the same pixels as the full rounded rectangle); the per-view cache stays bounded at 64 entries and is released with the view (no GDI object, GDI+/Direct2D or process-wide library state). The TSF DLL builds on WIN32+MSVC regardless of `FUSION_WITH_FCITX5`. When `FUSION_WITH_FCITX5` is ON, it additionally links the IPC backend to talk to FusionHost.exe. R76 part 1 adds the input-mode provider in its own files: `input_indicator_decision.hpp` (pure display table), `input_indicator.{hpp,cpp}` (`GUID_LBI_INPUTMODE` button, lifetime/notification controller and icon resources); `service.cpp` only projects the focused context's already-observed facts into it and holds no language-bar item implementation.
+- `src/tsf/` — Stage 2.5 real TSF/COM development shell (`FusionTsf` DLL): service, edit sessions, key map, semantic adapter, diagnostics, registration; `lifecycle.hpp` (Stage 4C) holds the lifecycle obligation table and the teardown summary shared by the sinks and their tests; `candidate_view.{hpp,cpp}` (Stage 5, refreshed in R75) is the in-process candidate surface split by responsibility into `candidate_view.cpp` (lifetime, reflow, window messages, tray bridge and hit testing), `candidate_view_paint.cpp` (panel drawing) and `candidate_view_detail.cpp` (full-text box, shared wrapping and pointer crossing). Geometry, displayed runs and half-open hit targets live once in the portable `candidate_layout.hpp`; colours, contrast and High Contrast live once in `candidate_palette.{hpp,cpp}`, shared by the panel and the detail box. A pointer hit reports a non-key action, while the gear bypasses candidate dispatch and asks a compatible live tray for its existing Settings action (the surface uses GDI32/USER32 and lazy DirectWrite for emoji, never Fcitx/LibIME); `display_attribute.{hpp,cpp}` + `preedit_presentation.hpp` present the Fcitx preedit format as TSF display attributes and the engine cursor as the composition caret. `candidate_view_shapes.hpp` is the private R75 antialiasing rasteriser for the gear, chevrons and selection block: each shape is sampled 8×8 into a coverage mask and blended with the actual background into a 32-bit DIB with `SetDIBitsToDevice`, writing only non-zero-coverage pixels so background pixels of a mask never erase anything underneath. The selection rasterises one radius×radius corner tile keyed by radius, mirrors it to the four corners and fills the rest solid (the same pixels as the full rounded rectangle); the per-view cache stays bounded at 64 entries and is released with the view (no GDI object, GDI+/Direct2D or process-wide library state). The TSF DLL builds on WIN32+MSVC regardless of `FUSION_WITH_FCITX5`. `FUSION_TIP_IPC=ON` (implied by `FUSION_WITH_FCITX5=ON`) links the IPC backend to talk to FusionHost.exe. R76 part 1 adds the input-mode provider in its own files: `input_indicator_decision.hpp` (pure display table), `input_indicator.{hpp,cpp}` (`GUID_LBI_INPUTMODE` button, lifetime/notification controller and icon resources); `service.cpp` only projects the focused context's already-observed facts into it and holds no language-bar item implementation.
 - `src/ipc/` — Stage 4A IPC transport: `pipe_client.{hpp,cpp}` (overlapped I/O client), `pipe_server.{hpp,cpp}` (per-connection multi-instance server, Host-side only), `pipe_security.{hpp,cpp}` (per-user pipe name, server identity verification, security descriptor), `ipc_backend.{hpp,cpp}` (Backend over IPC).
 - `src/host/` — Stage 4A FusionHost.exe: `main.cpp` (entry point), `host_server.{hpp,cpp}` (multi-client accept loop, per-connection threads, backend mutex, context remapping).
 - `src/fcitx/` — Host-side real Fcitx backend: `backend.cpp` (Fcitx thread, InputContext frontend, dispatch and candidate actions) and `candidate_projection.{hpp,cpp}` (the engine's candidate page flattened to the transport `CandidatePage`, observing `Instance::outputFilter` per display field like the mature classic-ui display path).
@@ -36,7 +36,7 @@ repository entry point only.
 - `tests/stage2.cpp` — Stage 2 end-to-end tests (stimulus → Mock Backend → Host → Core).
 - `tests/stage3b.cpp` — Stage 3B real Fcitx backend tests.
 - `tests/stage3c.cpp` — Stage 3C faithful frontend tests.
-- `tests/stage4a_ipc.cpp` — Stage 4A IPC tests: protocol serialization, loopback pipe, HostServer (multi-client, transport-failure separation, clean shutdown) and the FusionHost.exe integration mode. The first three modes run in the Mock-only build too; only the integration mode needs `FUSION_WITH_FCITX5=ON`.
+- `tests/stage4a_ipc.cpp` — Stage 4A IPC tests: protocol serialization, loopback pipe, HostServer (multi-client, transport-failure separation, clean shutdown) and the FusionHost.exe integration mode. The first three modes run in the Mock-only build too; integration uses the IPC TIP build and a private Host.
 - `tests/tsf_semantic.cpp` — Stage 2.5 deterministic tests for the key map and semantic adapter.
 - `tests/tsf_lifecycle.cpp` — Stage 4C lifecycle obligation and teardown-reconciliation tests (context identity, unresolved responsibility, external termination, cross-context isolation).
 - `tests/stage5_candidates.cpp` — Stage 5 candidate projection/action tests (platform-free): page STATE, placeholder index alignment, select-to-EFFECT ordering, paging highlight, stale-page and out-of-range refusal, truncated-page cursor normalization, focus-loss/presentation-failure invariants, and the closure modes (`utf16`, `preedit`, `panel`, `comment`). Runs in the Mock-only build; the Win32 painting itself is covered on the real product path by `candidate_window_layout`, `candidate_refresh`, `candidate_settings_gear` (isolated tray receiver and gear) and `candidate_appearance` (palette, contrast, control placement, capacity, rendered-pixel checks and live changes).
@@ -59,9 +59,43 @@ clang-format --dry-run --Werror include/fusion/core.hpp include/fusion/host.hpp 
 CMake 3.20+, a C++20 compiler, and CTest are sufficient. There are no external
 runtime/test dependencies and no CI workflow. The original formatting baseline uses clang-format 18; native Stage 2.5 validation used the available clang-format 22.1.3 with the repository configuration.
 The library alone builds with `-DBUILD_TESTING=OFF`. On Windows with MSVC the
-build additionally produces the `FusionTsf.dll` x64 development TSF shell
-(register it per "Stage 2.5" below; non-Windows and non-MSVC builds skip it).
+build additionally produces the `FusionTsf.dll` development TSF shell for the selected target
+(non-Windows and non-MSVC builds skip it).
 When `FUSION_WITH_FCITX5=ON`, the build also produces `FusionHost.exe`.
+
+**Standalone IPC TIP (R8).** Use separate fresh Native Tools PowerShell sessions
+targeting x86 and x64 on x64 Windows. Start in the repository root. Use the
+same checkout and absolute `$WorkRoot` as the x64 package build below. The TIP
+alone needs no engine SDK. For the tests, first build the normal x64 Release
+tree with tests and the matching x64 ZIP. Use Windows PowerShell with the x64
+.NET SDK for the runner.
+
+```powershell
+chcp 65001
+$client = "$WorkRoot/client-$env:VSCMD_ARG_TGT_ARCH"
+cmake -S . -B $client -G Ninja -DCMAKE_BUILD_TYPE=Release -DFUSION_TIP_IPC=ON "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$client/bin"
+cmake --build $client
+dumpbin /dependents "$client/bin/FusionTsf.dll"
+
+# Only the private Host fixtures and their dependencies come from the x64 tree.
+$native = "$WorkRoot/build-release"
+Copy-Item "$native/data","$native/lib" $client -Recurse
+Get-ChildItem "$native/bin" -File | Where-Object {
+    ($_.Extension -eq '.dll' -and $_.Name -ne 'FusionTsf.dll') -or
+    $_.Name -in 'FusionHost.exe','FusionFaultHost.exe'
+} | Copy-Item -Destination "$client/bin"
+$version = (Get-Content VERSION -Raw).Trim()
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test/run-all-isolated.ps1 -BuildDir $client -PackageZip "$WorkRoot/packages/fusion-windows-$version.zip" -SettingsPublishDir "$WorkRoot/publish" -RuntimeRoot "$WorkRoot/native/runtime-release" -VcpkgRoot "$WorkRoot/native/deps/vcpkg" -UpstreamRoot "$WorkRoot/native/upstream" -OutputRoot "$WorkRoot/client-tests" -DotnetExe "C:\Program Files\dotnet\dotnet.exe"
+```
+
+Compare the two CTest inventories. The runner supplies a private packaged Host
+for integration and relocation. Recovery tests launch their own sibling Hosts.
+The client builds run the frontend and wire sections of Stage 3C and R76 and
+the scripted refresh cases. In-process engine cases stay in the full build.
+Core and package suites still test the x64 package. Never package a client
+test tree. Registration tests inject fakes. The x86 DLL owns only its COM
+class in the 32-bit view. The x64 DLL also owns the shared profile, categories,
+enablement and legacy cleanup. The installer still ships only x64.
 
 **Windows/MSVC configure prerequisite (dependency tracking).** With a non-English MSVC
 (e.g. Chinese), CMake mis-detects the localized `/showIncludes` banner, so Ninja records no
@@ -168,7 +202,7 @@ Fcitx5/LibIME integration existed; the Mock Backend remains a test abstraction.
 
 ## Stage 2.5 — Real TSF + existing Host/Core + Mock Backend
 
-`src/tsf/` is a thin native TSF/COM development shell (`FusionTsf.dll`, x64,
+`src/tsf/` is a thin native TSF/COM development shell (`FusionTsf.dll`, x64 or x86,
 apartment-threaded) implementing the minimum real text-service surface needed to
 prove: real Windows application → real TSF callback → existing `fusion::Host` /
 FusionCore → existing Mock Backend → real TSF edit session. Its Windows-side responsibilities are: hard policy, key ownership, context
@@ -186,7 +220,7 @@ an out-of-process Host. No production backend is moved into this DLL; this fixtu
 must not grow into the Stage 3 production runtime. P0-A/P0-B/P0-D and final
 protocol/identifiers/topology remain OPEN. Stage 2.5 was implemented before
 Stage 4A moved the backend out-of-process; Mock-only builds still use the in-process Mock
-Backend, while with `FUSION_WITH_FCITX5=ON` the Fcitx backend runs in `FusionHost.exe`.
+Backend, while with `FUSION_TIP_IPC=ON` the Fcitx backend runs in `FusionHost.exe`.
 
 Boundary mapping (development-only Stage 2.5 policy; the production
 effect-capable key classification stays UNFROZEN per D072 §5):
@@ -210,9 +244,10 @@ impossible); external composition termination cancels queued work to explicit
 terminals. `tests/tsf_semantic.cpp` tests this routing deterministically
 (`ctest --test-dir build -R tsf`).
 
-**Development registration (reversible, elevated).** Persistent cross-process
+**x64 development registration (reversible, elevated).** Persistent cross-process
 TIP registration writes HKLM `CTF\TIP` and the HKLM COM CLSID key, which needs
-an elevated token (D072 §14). From a build directory:
+an elevated token (D072 §14). These commands apply only to the x64 DLL.
+From the repository root:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/tsf/register.ps1   <build>\FusionTsf.dll
@@ -295,7 +330,7 @@ failure (no bytes written → a client-marked `Forward` with no ops) from
 post-write failure (request on the wire, response lost → `Reject` + mark
 unhealthy). `healthy()` is local state only — no IPC probe.
 
-**TSF DLL fail-open.** When `FUSION_WITH_FCITX5` is ON, the TSF DLL creates its
+**TSF DLL fail-open.** When `FUSION_TIP_IPC` is ON, the TSF DLL creates its
 `IpcBackend` during `Activate` and makes one bounded connection attempt
 (200 ms). If the Host is unreachable, the DLL activates without a link and
 keys follow the fail-open ordering below. The client object survives, so a Host that
@@ -313,9 +348,9 @@ The Host computes the default pipe name from the user SID and session ID. The
 `--pipe-name <name>` override is for tests only. The Host enters an accept loop
 and serves IPC requests until terminated.
 
-**Tests.** `tests/stage4a_ipc.cpp` has four modes; `protocol`, `loopback` and `hostserver`
-are compiled and registered in every Windows/MSVC build (Mock-only included), and only
-`integration` requires `FUSION_WITH_FCITX5=ON`:
+**Tests.** `tests/stage4a_ipc.cpp` includes `protocol`, `loopback` and `hostserver`
+in every Windows/MSVC build (Mock-only included). `integration` and `relocated`
+require the IPC client. `relocated-profile` also requires LibIME.
 
 - `protocol`: serialization round-trip, bounds, trailing byte rejection, malformed input
 - `loopback`: real Named Pipe with a CallbackBackend server thread (no Fcitx)
@@ -325,9 +360,8 @@ are compiled and registered in every Windows/MSVC build (Mock-only included), an
   separation (definitely-not-written `Forward` vs uncertain-write `Reject` vs post-write
   `Reject`), `healthy()` performs no IPC (server-side received-frame count), completed
   connection reaping during normal operation, and `stop()`/join shutdown without hanging
-- `integration`: full FusionHost.exe + Fcitx backend over IPC (requires a running
-  FusionHost.exe and the Fcitx runtime; set `FUSION_STAGE4A_SKIP_INTEGRATION=1` to skip
-  instead of fail)
+- `integration`: full FusionHost.exe + Fcitx backend over IPC. Use the isolated runner
+  above. Without `FUSION_STAGE4A_INTEGRATION_PIPE` it skips.
 
 Run with `ctest --test-dir build -R stage4a`.
 
@@ -688,7 +722,7 @@ re-applies it or upgrades through the existing stop-then-install order.
 
 Both halves run those scripts through the **native 64-bit Windows PowerShell** (`$WINDIR\Sysnative\…`; an NSIS
 installer is a 32-bit process, so `$SYSDIR` is redirected to SysWOW64 and would give the 32-bit shell, hence
-`Program Files (x86)`, the WOW64 registry view and the 32-bit `regsvr32`). The product is x64 only, and the installer
+`Program Files (x86)`, the WOW64 registry view and the 32-bit `regsvr32`). The packaged product is x64 only, and the installer
 refuses a 32-bit Windows by name rather than failing inside `regsvr32`. After a successful uninstall the uninstaller
 deletes itself from the install root and then removes that root only if it is empty.
 
