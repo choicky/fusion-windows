@@ -250,7 +250,7 @@ function Get-FusionClass([string]$Classes, [string]$Arch) {
       if ($server) {
         try { $dll = $server.GetValue('') } finally { $server.Dispose() }
       }
-      return [pscustomobject]@{ Dll = $dll }
+      return [pscustomobject]@{ Dll = $dll; HasServer = [bool]$server }
     } finally { $key.Dispose() }
   } finally { $base.Dispose() }
 }
@@ -313,7 +313,8 @@ function Get-FusionRegistrationState {
     $dll = if ($class) { $class.Dll }
     $result += [pscustomobject]@{
       Hive      = $entry.Hive
-      ComKey    = [bool]$class
+      ClassKey  = [bool]$class
+      ComKey    = ($class -and $class.HasServer)
       Dll       = $dll
       DllExists = if ($dll) { Test-Path -LiteralPath $dll } else { $false }
       TipKey    = $store.TipKey
@@ -438,8 +439,11 @@ function Get-FusionRegisteredDll {
 function Get-FusionEffectiveDll {
   param([hashtable]$Roots)
   if (-not $Roots) { $Roots = Get-FusionRegistrationRoots }
+  return Resolve-FusionEffectiveDll @(Get-FusionRegistrationState -Roots $Roots)
+}
+
+function Resolve-FusionEffectiveDll($state) {
   $identity = Get-FusionTsfIdentity
-  $state = @(Get-FusionRegistrationState -Roots $Roots)
   $hklm = @($state | Where-Object { $_.Hive -eq 'HKLM' })
   $hkcu = @($state | Where-Object { $_.Hive -eq 'HKCU' })
   $hklmKey = ($hklm.Count -gt 0 -and $hklm[0].ComKey)
@@ -457,6 +461,20 @@ function Get-FusionEffectiveDll {
     EffectiveDll = $effective
     Source       = $source
   }
+}
+
+# Collect both views once so each resolution describes the same snapshot.
+function Get-FusionRegistrationSnapshot([string]$Base = '') {
+  $snapshot = [ordered]@{ Registration = [ordered]@{}; EffectiveDll = [ordered]@{}; DllSource = [ordered]@{} }
+  foreach ($arch in 'x64','x86') {
+    $roots = Get-FusionRegistrationRoots -Base $Base -Arch $arch
+    $entries = @(Get-FusionRegistrationState -Roots $roots)
+    $effective = Resolve-FusionEffectiveDll $entries
+    $snapshot.Registration[$arch] = $entries
+    $snapshot.EffectiveDll[$arch] = $effective.EffectiveDll
+    $snapshot.DllSource[$arch] = $effective.Source
+  }
+  return $snapshot
 }
 
 # A stale per-user COM override: our CLSID has a per-user class whose DLL is not

@@ -497,6 +497,60 @@ try {
     $owned = Remove-FusionTipClasses $dir $pairRoot
     Assert-True (!$owned -and !(Get-FusionRegisteredDll $views.x86) -and
       (Get-FusionRegisteredDll $views.x64) -eq "$dir-other\bin\FusionTsf.dll") 'partial uninstall preserves foreign registration'
+
+    foreach ($arch in 'x86','x64') {
+      Remove-ComRegistration $views[$arch].HkcuClasses
+      $null = New-Item -Path (Join-Path $views[$arch].HkcuClasses "CLSID\$($identity.Clsid)") -Force
+    }
+    Install-FusionTipClasses $dir $pairRoot
+    . (Join-Path $packageDir 'walkthrough-assertions.ps1')
+    Assert-True ((Test-RegistrationPointsTo $dir32 x86 $pairRoot).Ok -and
+      (Test-RegistrationPointsTo $dir64 x64 $pairRoot).Ok) 'walkthrough checks each view without a bare CLSID override'
+    $snapshot = Get-FusionRegistrationSnapshot $pairRoot | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+    foreach ($arch in 'x86','x64') {
+      $entry = $snapshot.Registration.$arch | Where-Object Hive -eq HKCU
+      Assert-True ($entry.ClassKey -and !$entry.ComKey -and $snapshot.DllSource.$arch -eq 'HKLM') "$arch bare user CLSID visible without shadowing"
+    }
+    Assert-True ($snapshot.EffectiveDll.x86 -eq $dir32 -and $snapshot.EffectiveDll.x64 -eq $dir64) 'named snapshot resolves each view'
+
+    # Inject at the final deletion, after ownership has been established.
+    # Both DLL files are absent, so the real fallback runs on each retry.
+    $script:deleteClass = (Get-Command Remove-FusionMachineClass).ScriptBlock
+    $script:deleteShared = (Get-Command Remove-FusionUninstallRegistrationKeys).ScriptBlock
+    function Remove-FusionMachineClass($Roots,$Arch,$Dll) {
+      if ($script:fault -eq $Arch) { throw 'injected' }
+      & $script:deleteClass $Roots $Arch $Dll
+    }
+    function Remove-FusionUninstallRegistrationKeys($Keys) {
+      if ($script:fault -eq 'shared TIP') { throw 'injected' }
+      & $script:deleteShared -Keys $Keys
+    }
+    $shared = Join-Path $views.x64.HklmTip $identity.Clsid
+    $personal = Join-Path $views.x64.HkcuTip $identity.Clsid
+    $script:sameUser = $true
+    foreach ($failure in 'x86','x64','shared TIP') {
+      Install-FusionTipClasses $dir $pairRoot
+      $null = New-Item -Path $shared,$personal -Force
+      $tips.Add($zh)
+      $script:fault = $failure
+      $warnings = @(Remove-FusionTipRegistration $dir $pairRoot 3>&1) -join ' '
+      Assert-True ($warnings.Contains("Incomplete removal ($failure)") -and
+        [bool](Get-FusionClass $views.x86.HklmClasses x86) -eq ($failure -eq 'x86') -and
+        [bool](Get-FusionClass $views.x64.HklmClasses x64) -eq ($failure -eq 'x64') -and
+        (Test-Path $shared) -eq ($failure -eq 'shared TIP') -and
+        !(Test-Path $personal) -and $tips -notcontains $zh) "$failure warning preserves independent cleanup"
+      $script:fault = ''
+      Remove-FusionTipRegistration $dir $pairRoot
+      Assert-True (!(Get-FusionClass $views.x86.HklmClasses x86) -and
+        !(Get-FusionClass $views.x64.HklmClasses x64) -and !(Test-Path $shared) -and
+        !(Test-Path $personal) -and $tips -notcontains $zh) "$failure repaired by second run"
+    }
+    $null = New-Item -Path $shared,$personal -Force
+    $tips.Add($zh)
+    Set-ComRegistration $views.x64.HklmClasses "$dir-other\bin\FusionTsf.dll"
+    Remove-FusionTipRegistration $dir $pairRoot
+    Assert-True ((Get-FusionRegisteredDll $views.x64) -eq "$dir-other\bin\FusionTsf.dll" -and
+      (Test-Path $shared) -and (Test-Path $personal) -and $tips -contains $zh) 'foreign x64 class and all shared and user state preserved'
   } finally {
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
   }

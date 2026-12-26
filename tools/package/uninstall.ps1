@@ -34,7 +34,6 @@ Set-StrictMode -Version 2.0
 
 $taskName = 'FusionHost'
 $trayTaskName = 'FusionTray'
-$clsid = (Get-FusionTsfIdentity).Clsid
 $installRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Fcitx5 Fusion'
 $currentStep = 'start'
 
@@ -101,16 +100,7 @@ try {
 
   $currentStep = 'unregister'
   Write-Step 'unregistering the TIP'
-  if (Remove-FusionTipClasses $installRoot) {
-    Remove-FusionUninstallRegistrationKeys -Keys @("HKLM:\SOFTWARE\Microsoft\CTF\TIP\$clsid")
-    if ((Test-FusionSessionUser) -eq $true) {
-      try {
-        $userInput = Remove-FusionUserInputState
-        Write-Host "  User TIP removed=$($userInput.TipKeyRemoved); 0804 list entry removed=$($userInput.LanguageTipRemoved)"
-        if ($userInput.Warning) { Write-Warning $userInput.Warning }
-      } catch { Write-Warning 'Incomplete user registration cleanup.' }
-    } else { Write-Warning 'Session user differs or is unknown. Personal cleanup skipped.' }
-  }
+  Remove-FusionTipRegistration $installRoot
   try {
     foreach ($message in Get-FusionUninstallWarnings) { Write-Warning $message }
   } catch { Write-Warning 'Incomplete registration readback.' }

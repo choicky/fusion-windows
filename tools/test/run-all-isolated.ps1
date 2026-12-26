@@ -517,7 +517,7 @@ try {
 
     $packageSuites = @(
         @{ Name = 'package-guard'; Count = 30; Arguments = @() }
-        @{ Name = 'registration-state'; Count = 116; Arguments = @() }
+        @{ Name = 'registration-state'; Count = 127; Arguments = @() }
         @{ Name = 'installer-shell'; Count = 2; Arguments = @() }
         @{ Name = 'package-resources'; Count = 12; Arguments = @() }
         @{ Name = 'relocated-package'; Count = 2; Arguments = @() }
