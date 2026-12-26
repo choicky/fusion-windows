@@ -119,10 +119,13 @@ if(WIN32 AND MSVC)
 
     # U7: the minimal per-user tray surface. Deliberately outside the Host (a
     # crashed Host cannot report itself) and outside the TSF DLL (one status
-    # authority per user, not one per application). It observes processes only;
-    # it never drives the Host, so it does not link the IPC or backend layers.
+    # authority per user, not one per application). Only the R81 application
+    # menu needs a Settings pipe client. No engine or Host linkage.
     add_executable(FusionTrayExe
       src/tray/main.cpp
+      src/tray/application_menu.cpp
+      src/ipc/pipe_client.cpp
+      src/ipc/pipe_security.cpp
       src/tray/host_watch.cpp
       src/tray/settings_window.cpp)
     target_include_directories(FusionTrayExe PRIVATE include src)
@@ -218,7 +221,8 @@ if(BUILD_TESTING)
     # U7: the tray's transition rules (no window, no desktop session needed).
     include(cmake/R69Tests.cmake)
     add_executable(tray_state tests/tray_state.cpp)
-    target_include_directories(tray_state PRIVATE src)
+    target_include_directories(tray_state PRIVATE include src)
+    target_compile_definitions(tray_state PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_features(tray_state PRIVATE cxx_std_20)
     target_compile_options(tray_state PRIVATE /W4 /WX /utf-8)
     add_test(NAME tray_state COMMAND tray_state)

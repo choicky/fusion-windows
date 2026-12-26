@@ -1,5 +1,6 @@
 // Watch detects exits. Only Recovery may request a cap balloon.
 
+#include "tray/application_menu.hpp"
 #include "tray/tray_state.hpp"
 #include "tray/tray_text.hpp"
 
@@ -19,6 +20,48 @@ void expect(bool condition, const char *what) {
     std::printf("FAIL %s\n", what);
     ++failures;
   }
+}
+
+void check_applications() {
+  using namespace fusion;
+  using namespace fusion::tray;
+  using Value = SettingsValue;
+  SettingsSnapshot config;
+  Value recent = Value::object();
+  auto &fields = config.values.entries;
+  fields["Enabled"] = Value::string("True");
+  fields["FirstOnly"] = Value::string("False");
+  auto &rows = fields["Rules"] = Value::object();
+  rows.entries["Other.exe"] = Value::string("English");
+  SettingsOptionDescription rules;
+  rules.name = "Rules";
+  auto &builtins = rules.properties.entries["BuiltIn"] = Value::object();
+  builtins.entries["Sample.exe"] = Value::string("Chinese");
+  config.types.push_back({"Applications", {rules}});
+  expect(!ApplicationMenu::read(1, config, recent).available(), "no recent name");
+  recent.entries["0"] = Value::string("sample.EXE");
+  expect(!ApplicationMenu::read(0, config, recent).available(), "no Host");
+  fields["Enabled"] = Value::string("False");
+  expect(!ApplicationMenu::read(1, config, recent).available(), "feature off");
+  fields["Enabled"] = Value::string("True");
+  auto menu = ApplicationMenu::read(1, config, recent);
+  expect(menu.available() && menu.builtin && menu.checked == Choice::Chinese, "default from Host");
+  auto update = menu.change(menu, Choice::Unlisted);
+  expect(update && update->entries.at("Expected") == config.values &&
+         update->entries.at("Next").entries.at("Rules").entries.at("sample.EXE").scalar == "Disabled",
+         "disable built-in with baseline");
+  expect(!menu.change(ApplicationMenu::read(2, config, recent), Choice::English), "replacement refused");
+  rows.entries["Editor.exe"] = Value::string("English");
+  expect(!menu.change(ApplicationMenu::read(1, config, recent), Choice::English), "stale rules");
+  recent.entries["0"] = Value::string("editor.exe");
+  auto user = ApplicationMenu::read(1, config, recent);
+  expect(!menu.change(user, Choice::English), "stale selection");
+  expect(!user.builtin && user.checked == Choice::English, "custom override");
+  auto removed = user.change(user, Choice::Unlisted);
+  expect(removed && removed->entries.at("Next").entries.at("Rules").entries.size() == 1 &&
+         removed->entries.at("Next").entries.at("Rules").entries.contains("Other.exe"),
+         "remove only this override");
+  expect(!user.change(user, Choice::English), "no duplicate write");
 }
 
 void check_text() {
@@ -131,6 +174,7 @@ int main(int argc, char **argv) {
     return failures;
   }
   check_text();
+  check_applications();
   check_main_source();
   using fusion::tray::HostState;
   using fusion::tray::Observation;
