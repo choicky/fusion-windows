@@ -89,13 +89,14 @@ internal static class ProtocolVersionTests
             MessageType.SettingsSaveQuickPhraseSetResponse, MessageType.SettingsRestoreQuickPhraseSetRequest,
             MessageType.SettingsRestoreQuickPhraseSetResponse,
             MessageType.SettingsSetQuickPhraseSetEnabledRequest,
-            MessageType.SettingsSetQuickPhraseSetEnabledResponse })
+            MessageType.SettingsSetQuickPhraseSetEnabledResponse, MessageType.EntryRequest,
+            MessageType.EntryResponse })
         {
             CheckLiteral(text, type.ToString(), (uint)type);
         }
 
-        Harness.Check(Regex.IsMatch(text, @"max_message_type\s*=\s*static_cast<std::uint8_t>\(MessageType::SettingsSetQuickPhraseSetEnabledResponse\)"),
-            "native frame ceiling includes the final quick phrase response");
+        Harness.Check(Regex.IsMatch(text, @"max_message_type\s*=\s*static_cast<std::uint8_t>\(MessageType::EntryResponse\)"),
+            "native frame ceiling includes the entry response");
         Harness.Check((uint)WireLimits.MaxQuickPhraseFramePayload > (uint)WireLimits.MaxQuickPhrasePayload,
             "the quick phrase payload bound fits inside its type-specific frame bound");
         var modelHeader = FindSource("include", "fusion", "settings.hpp");

@@ -48,6 +48,39 @@ internal static class IntegrationTests
         var client = new SettingsClient(endpoint, TimeSpan.FromSeconds(10));
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 
+        var apps = await client.GetConfigAsync(ApplicationCodec.PolicyUri, cancellation.Token)
+            .ConfigureAwait(false);
+        Harness.Check(apps.IsOk && ApplicationCodec.TryPolicy(apps.Value!.Values, out var initial)
+            && initial is { Enabled: true, FirstOnly: false }, "application policy defaults");
+        Harness.Check(apps.Value?.FindRootOption("Rules")?.Properties.TryGet("BuiltIn",
+                out var presets) == true && presets.TryGet("conhost.exe", out var terminal)
+                && terminal.Scalar == "English", "Host supplies built-in defaults outside user rows");
+        var recent = await client.GetConfigAsync(ApplicationCodec.RecentUri, cancellation.Token)
+            .ConfigureAwait(false);
+        Harness.Check(recent.IsOk && ApplicationCodec.TryRecent(recent.Value!.Values, out _),
+            "recent list uses the read-only API 6 snapshot");
+        var sample = ApplicationCodec.Encode(new(true, true, new Dictionary<string, ApplicationState>
+        {
+            ["conhost.exe"] = ApplicationState.Disabled,
+            ["Editor.exe"] = ApplicationState.Chinese
+        }));
+        var saved = await client.SetConfigAsync(ApplicationCodec.PolicyUri, sample, cancellation.Token)
+            .ConfigureAwait(false);
+        Harness.Check(saved.IsOk && saved.Value!.Values.Equals(sample), "application rules round trip");
+        var invalid = await client.SetConfigAsync(ApplicationCodec.RecentUri, sample, cancellation.Token)
+            .ConfigureAwait(false);
+        Harness.CheckEqual(SettingsStatus.Invalid, invalid.Status, "recent applications are read-only");
+        if (apps.IsOk)
+        {
+            var restoredApps = await client.SetConfigAsync(ApplicationCodec.PolicyUri, apps.Value!.Values,
+                cancellation.Token).ConfigureAwait(false);
+            Harness.Check(restoredApps.IsOk, "restore isolated policy");
+        }
+        Harness.Check(!ApplicationCodec.TryRecent(SettingsValue.Map(("1", SettingsValue.Text("a.exe"))),
+            out _), "a gap in the recent list is invalid");
+        Harness.Check(!ApplicationCodec.TryPolicy(SettingsValue.EmptyMap(), out _),
+            "an incomplete policy is invalid");
+
         var pinyinUri = "fcitx://config/inputmethod/pinyin";
         var first = await client.GetConfigAsync(pinyinUri, cancellation.Token).ConfigureAwait(false);
         Harness.CheckEqual(SettingsStatus.Ok, first.Status, "GetConfig succeeds");

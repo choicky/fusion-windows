@@ -134,6 +134,10 @@ public:
     return true;
   }
 
+  std::optional<EntryState> enter(Binding, EntryFacts facts) override {
+    return EntryState{facts.folder, static_cast<std::uint8_t>(facts.pending ? 1 : 3)};
+  }
+
   bool reset(Binding binding) override {
     std::lock_guard lock(mutex_);
     auto it = contexts_.find(binding.context);
@@ -341,6 +345,25 @@ void count_bind_refused(std::uint64_t) noexcept { ++g_bind_refused_calls; }
 // ---------------------------------------------------------------------------
 
 void test_protocol_codecs() {
+  std::vector<std::uint8_t> entry;
+  serialize_entry(entry, {1, 2, 3}, {true, true});
+  require(read_entry(entry).has_value(), "entry round trip");
+  entry.back() = 4;
+  require(!read_entry(entry), "reserved entry flag");
+  entry.back() = 0;
+  entry.push_back(0);
+  require(!read_entry(entry), "trailing entry byte");
+  for (bool active : {false, true}) {
+    BackendBatch sample;
+    sample.disposition = BackendBatch::Disposition::Forward;
+    sample.admission = active;
+    std::vector<std::uint8_t> bytes;
+    serialize(bytes, sample);
+    auto result = deserialize_batch(bytes.data(), bytes.size());
+    require(result && result->admission == active, "explicit admission survives Send");
+    bytes[40] |= 12;
+    require(!deserialize_batch(bytes.data(), bytes.size()), "invalid admission refused");
+  }
   require(protocol_version == 12, "protocol_version is 12");
   require(settings_api_version == 6 && settings_quick_phrase_api_version == 5 && settings_api_min_version == 1,
           "settings API version 6, QuickPhrase 5 with min 1");
@@ -460,6 +483,9 @@ void test_host_and_client_wire() {
     const Binding b1{41, 1, 1};
     require(client.bind_with_mode(b1, mode) && mode == 2,
             "first bind over wire returns shuangpin mode 2");
+    auto state = client.enter(b1, {true, true});
+    require(state && state->active && state->mode == 1, "entry admission independent of display");
+    require(!client.enter({41, 1, 2}, {}) && client.healthy(), "stale entry refused");
     fake->set_bind_mode(3);
     const Binding b2{42, 1, 1};
     require(client.bind(b2), "plain bind() still consumes 2-byte v12 BindResponse");
@@ -813,12 +839,42 @@ void test_version_refusals() {
               "settings request executed for matching handshake");
       raw.disconnect();
     }
-    require(fake->settings_get_selection_calls() == 2, "exactly two allowed settings reads ran");
+    require(fake->settings_get_selection_calls() == 3, "exactly three allowed settings reads ran");
     host.stop_and_join();
   }
 }
 
 void test_malformed_late_and_stale_replies() {
+  const auto endpoint = test_pipe_name("entry");
+  IpcBackend entering(endpoint);
+  require(!entering.enter({5, 1, 1}, {}), "absent Host has no entry result");
+  for (int variant = 0; variant < 4; ++variant) {
+    RawServerFixture server(endpoint);
+    server.start([variant](PipeServer &p) {
+      if (!p.wait_for_client(5000ms) || !p.recv_frame(5000ms))
+        return;
+      send_hello(p, kIncA, protocol_version, 800);
+      auto request = p.recv_frame(5000ms);
+      if (!request || request->type != MessageType::EntryRequest)
+        return;
+      if (variant != 0) {
+        auto body = entry_reply(EntryState{true, 2});
+        if (variant == 1)
+          body.push_back(0);
+        send_enveloped(p, MessageType::EntryResponse, variant == 2 ? kForeignInc : kIncA, body);
+      }
+      if (variant != 3)
+        require(!p.recv_frame(3000ms), "entry never retries on its own");
+      // The fixture closes the pipe after the client reads the final reply.
+    });
+    require(entering.connect(5000ms), "connect for entry");
+    auto answer = entering.enter({5, 1, 1}, {});
+    if (variant == 3) {
+      require(answer && answer->active, "new connection admits Chinese");
+    } else {
+      require(!answer && !entering.healthy(), "hung, malformed or replaced Host drops link");
+    }
+  }
   // Malformed BindResponse bodies (1 or 3 bytes) and wrong envelope -> false, mode 0, drop link.
   for (int variant = 0; variant < 3; ++variant) {
     const std::wstring pipe = test_pipe_name("bad-bind");

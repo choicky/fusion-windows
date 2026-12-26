@@ -48,6 +48,8 @@ public enum MessageType : byte
     SettingsRestoreQuickPhraseSetResponse = 0x2E,
     SettingsSetQuickPhraseSetEnabledRequest = 0x2F,
     SettingsSetQuickPhraseSetEnabledResponse = 0x30,
+    EntryRequest = 0x31,
+    EntryResponse = 0x32,
 }
 
 /// <summary>

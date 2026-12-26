@@ -151,6 +151,26 @@ bool IpcBackend::bind_with_mode(Binding binding, std::uint8_t &mode) {
   return accepted;
 }
 
+std::optional<EntryState> IpcBackend::enter(Binding binding, EntryFacts facts) {
+  std::vector<std::uint8_t> payload;
+  serialize_entry(payload, binding, facts);
+  auto response = rpc(MessageType::EntryRequest, payload, MessageType::EntryResponse);
+  if (!response)
+    return std::nullopt;
+  detail::Reader reader(response->payload.data() + response_envelope_size,
+                        response->payload.size() - response_envelope_size);
+  const auto admission = reader.read_u8();
+  const auto mode = reader.read_u8();
+  if (!admission || !mode || *admission > 2 || *mode > 127 ||
+      (!*admission && *mode) || !reader.at_end()) {
+    drop_link();
+    return std::nullopt;
+  }
+  if (!*admission)
+    return std::nullopt;
+  return EntryState{*admission == 2, *mode};
+}
+
 bool IpcBackend::reset(Binding binding) {
   std::vector<std::uint8_t> payload;
   serialize(payload, binding);

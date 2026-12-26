@@ -278,6 +278,11 @@ internal static class QuickPhraseTests
     private static async Task CheckOlderClientsAsync(string endpoint, CancellationToken token)
     {
         Harness.Section("quick phrase v6 Host preserves older Settings APIs");
+        foreach (var uri in new[] { ApplicationCodec.PolicyUri, ApplicationCodec.RecentUri })
+            Harness.CheckEqual<SettingsStatus?>(null, await ExchangeStatusAsync(endpoint,
+                WireLimits.QuickPhraseApiVersion, MessageType.SettingsGetConfigRequest,
+                MessageType.SettingsGetConfigResponse, SettingsCodec.EncodeGetConfig(uri), token)
+                .ConfigureAwait(false), "v5 cannot request v6 application data");
         Harness.CheckEqual<SettingsStatus?>(SettingsStatus.Ok, await ExchangeStatusAsync(endpoint,
             WireLimits.QuickPhraseApiVersion, MessageType.SettingsListQuickPhraseSetsRequest,
             MessageType.SettingsListQuickPhraseSetsResponse, [], token).ConfigureAwait(false),

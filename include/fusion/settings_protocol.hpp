@@ -23,6 +23,13 @@ namespace fusion::ipc {
 // serves the new ones only after a v5 handshake.
 // Version 6 adds application input policy and recent applications.
 inline constexpr std::uint32_t settings_api_version = 6;
+inline constexpr std::uint32_t application_api_version = 6;
+inline constexpr char application_uri[] = "fcitx://config/fusion/applications";
+inline constexpr char recent_uri[] = "fcitx://config/fusion/recent";
+
+inline bool application_request(const std::string &uri) {
+  return uri == application_uri || uri == recent_uri;
+}
 inline constexpr std::uint32_t settings_custom_phrases_api_version = 4;
 inline constexpr std::uint32_t settings_quick_phrase_api_version = 5;
 inline constexpr std::size_t max_custom_phrase_rows = 1024;
