@@ -206,11 +206,14 @@ SemanticController::SemanticController(std::uint64_t context_id, std::size_t cap
                                        Backend &backend, std::size_t recovery_reserve)
     : recovery_reserve_(recovery_reserve), id_(context_id), lifetime_(1),
       core_(Binding{context_id, 1, 1}, capacity), host_(core_), real_backend_(&backend) {
-  backend_ready_ = backend.bind(core_.binding());
+  std::uint8_t bind_mode = 0;
+  backend_ready_ = backend.bind_with_mode(core_.binding(), bind_mode);
+  indicator_refusal_observed_ = !backend_ready_;
   if (backend_ready_) {
     const LinkStatus link = backend.link_status();
     bound_incarnation_ = link.host_incarnation;
     bound_connection_ = link.connection_generation;
+    record_bind_mode_sample(bind_mode, link);
   }
 }
 
@@ -247,6 +250,7 @@ void SemanticController::fence_previous_incarnation() {
   // A new Host starts from the profile, so the shell is back to knowing nothing about this
   // context until its first batch speaks for it.
   cached_mode_ = CachedMode{};
+  invalidate_mode_sample();
   // The previous incarnation's candidate page is not the new one's projection;
   // it must not be displayed or acted on after the link moved.
   clear_displayed_page();
@@ -266,14 +270,20 @@ void SemanticController::clear_displayed_page() {
 bool SemanticController::ensure_semantic_ready() {
   // Bounded reconnect. Failure is fail-open before ownership, never a semantic
   // verdict and never a replay of earlier work.
-  if (!real_backend_->ensure_link(kLinkTimeout))
+  if (!real_backend_->ensure_link(kLinkTimeout)) {
+    indicator_refusal_observed_ = true;
     return false;
+  }
 
   const LinkStatus link = real_backend_->link_status();
-  if (link.state != LinkState::Established)
+  if (link.state != LinkState::Established) {
+    indicator_refusal_observed_ = true;
     return false;
-  if (!incarnation_tracked(link))
-    return backend_ready_; // in-process backend: no incarnation to fence
+  }
+  if (!incarnation_tracked(link)) {
+    indicator_refusal_observed_ = !backend_ready_; // in-process backend: no incarnation to fence
+    return backend_ready_;
+  }
 
   const bool moved = bound_incarnation_ != link.host_incarnation ||
                      bound_connection_ != link.connection_generation;
@@ -287,15 +297,24 @@ bool SemanticController::ensure_semantic_ready() {
   if (!backend_ready_) {
     // CONTEXT REBIND (D072 §13): readiness for this context requires an
     // established binding on the current incarnation/connection.
-    backend_ready_ = real_backend_->bind(core_.binding());
+    std::uint8_t rebind_mode = 0;
+    backend_ready_ = real_backend_->bind_with_mode(core_.binding(), rebind_mode);
     if (backend_ready_) {
+      const LinkStatus link_after = real_backend_->link_status();
       bound_incarnation_ = link.host_incarnation;
       bound_connection_ = link.connection_generation;
+      // Rebind replaces the sample only when the link did not move during bind.
+      if (link_after.state == LinkState::Established &&
+          link_after.host_incarnation == link.host_incarnation &&
+          link_after.connection_generation == link.connection_generation)
+        record_bind_mode_sample(rebind_mode, link);
     } else {
       bound_incarnation_ = 0;
       bound_connection_ = 0;
+      invalidate_mode_sample();
     }
   }
+  indicator_refusal_observed_ = !backend_ready_;
   return backend_ready_;
 }
 
@@ -615,6 +634,11 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
                                        SemanticDecision &decision, bool claimed_in_t) {
   auto *sample = KeySample::current;
   const auto start = sample ? sample->clock() : 0;
+  // R76 indicator identity fence: captured before send and rechecked after the
+  // reply (and after any re-entry during dispatch work) before publishing mode.
+  const LinkStatus indicator_link_before = real_backend_->link_status();
+  const std::uint64_t indicator_session_before = real_backend_->session_id();
+  const std::uint64_t indicator_epoch_before = mode_epoch_;
   const auto batch = real_backend_->send(stimulus);
   if (sample)
     sample->finish_send(start, batch.transport_generated);
@@ -650,6 +674,8 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
     decision.eaten = true;
     decision.intent = Intent::Reject;
     backend_ready_ = real_backend_->reset(core_.binding());
+    invalidate_mode_sample();
+    indicator_refusal_observed_ = !backend_ready_;
     buffer_.clear();
     state_dependency_ = 0;
     clear_displayed_page();
@@ -681,6 +707,8 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
         (void)host_.cancel(work.key);
       decision.frontend.clear();
       backend_ready_ = real_backend_->reset(core_.binding());
+      invalidate_mode_sample();
+      indicator_refusal_observed_ = !backend_ready_;
       clear_displayed_page();
       return;
     }
@@ -753,6 +781,11 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
       cached_mode_ = CachedMode{batch.context_was_active, link.host_incarnation,
                                 link.connection_generation};
   }
+  // R76: publish this dispatch's indicator mode sample only for the exact
+  // matching session/binding/stimulus/Host/link identity; never from a rejected,
+  // transport-generated or stale batch. Independent of `cached_mode_` above.
+  record_send_mode_sample(batch, stimulus, indicator_link_before, indicator_session_before,
+                          indicator_epoch_before);
   if (decision.frontend.empty()) {
     if (!decision.forward) {
       // Consumed without a document callback still receives an explicit terminal.
@@ -833,6 +866,97 @@ bool SemanticController::cached_mode_is_current() const {
   const LinkStatus link = real_backend_->link_status();
   return link.host_incarnation == cached_mode_.host_incarnation &&
          link.connection_generation == cached_mode_.connection_generation;
+}
+
+void SemanticController::invalidate_mode_sample() {
+  mode_sample_.reset();
+  ++mode_epoch_;
+}
+
+void SemanticController::record_bind_mode_sample(std::uint8_t mode, const LinkStatus &link) {
+  if (link.state != LinkState::Established)
+    return;
+  ModeSample sample;
+  sample.mode = mode;
+  sample.backend_session_id = real_backend_->session_id();
+  sample.binding = core_.binding();
+  sample.stimulus_id = 0;
+  sample.host_incarnation = link.host_incarnation;
+  sample.connection_generation = link.connection_generation;
+  mode_sample_ = sample;
+  ++mode_epoch_;
+  indicator_refusal_observed_ = false;
+}
+
+void SemanticController::record_send_mode_sample(const BackendBatch &batch,
+                                                 const BackendStimulus &stimulus,
+                                                 const LinkStatus &link_before,
+                                                 std::uint64_t session_before,
+                                                 std::uint64_t epoch_before) {
+  // Never from a refused/rejected batch or a pre-write synthetic transport forward.
+  if (batch.transport_generated || batch.disposition == BackendBatch::Disposition::Reject)
+    return;
+  // Re-entry fence: any reset, rebind, context replacement, teardown or link fence
+  // on this controller during send invalidates the in-flight reply's sample.
+  if (mode_epoch_ != epoch_before)
+    return;
+  if (batch.binding != stimulus.binding || batch.binding != core_.binding() ||
+      batch.stimulus_id != stimulus.stimulus_id || stimulus.stimulus_id == 0 ||
+      batch.backend_session_id != session_before)
+    return;
+  const LinkStatus link = real_backend_->link_status();
+  if (link.state != LinkState::Established || link_before.state != LinkState::Established)
+    return;
+  if (real_backend_->session_id() != batch.backend_session_id)
+    return;
+  if (incarnation_tracked(link) &&
+      (link.host_incarnation != link_before.host_incarnation ||
+       link.connection_generation != link_before.connection_generation ||
+       link.host_incarnation != bound_incarnation_ ||
+       link.connection_generation != bound_connection_))
+    return;
+  if (mode_sample_ && mode_sample_->binding == batch.binding &&
+      mode_sample_->stimulus_id > 0 && batch.stimulus_id < mode_sample_->stimulus_id)
+    return; // never let an older stimulus overwrite a newer observation
+  ModeSample sample;
+  sample.mode = static_cast<std::uint8_t>(batch.mode & input_mode_bits_mask);
+  sample.backend_session_id = batch.backend_session_id;
+  sample.binding = batch.binding;
+  sample.stimulus_id = batch.stimulus_id;
+  sample.host_incarnation = link.host_incarnation;
+  sample.connection_generation = link.connection_generation;
+  mode_sample_ = sample;
+  indicator_refusal_observed_ = false;
+}
+
+SemanticController::IndicatorModeView SemanticController::indicator_mode_view() {
+  if (!real_backend_)
+    return IndicatorModeView{true, std::nullopt};
+  // Pure local reads: link_status() and healthy() touch atomics only, session_id()
+  // reads the cached handshake value. Nothing here dials, binds or probes the Host.
+  const LinkStatus link = link_status();
+  if (link.state != LinkState::Established) {
+    // Observed link invalidation discards the sample; 英 stays until a new bind.
+    if (mode_sample_)
+      invalidate_mode_sample();
+    indicator_refusal_observed_ = true;
+  }
+  const bool established = link.state == LinkState::Established && backend_ready_ &&
+                           !indicator_refusal_observed_ && real_backend_->healthy();
+  std::optional<std::uint8_t> mode;
+  if (established && mode_sample_) {
+    const ModeSample &s = *mode_sample_;
+    const bool session_ok = s.backend_session_id == real_backend_->session_id();
+    const bool link_ok =
+        !incarnation_tracked(link) ||
+        (s.host_incarnation == link.host_incarnation &&
+         s.connection_generation == link.connection_generation &&
+         s.host_incarnation == bound_incarnation_ &&
+         s.connection_generation == bound_connection_);
+    if (s.binding == core_.binding() && session_ok && link_ok)
+      mode = s.mode;
+  }
+  return IndicatorModeView{established, mode};
 }
 
 bool SemanticController::engine_has_work_for(const KeyAction &action) const {
@@ -1105,6 +1229,9 @@ ResetFlush SemanticController::flush_backend_reset(ResetSource source) {
   // rebind creates a fresh input context), so a retry could only block the thread again.
   const bool ok = real_backend_->reset(core_.binding());
   backend_ready_ = ok;
+  // R76: a Host reset discards the observed engine mode until another sample.
+  invalidate_mode_sample();
+  indicator_refusal_observed_ = !ok;
   backend_reset_pending_ = false;
   return ResetFlush{true, ok};
 }
@@ -1143,13 +1270,18 @@ Result SemanticController::replace_context(std::uint64_t context_id) {
   if (result == Result::Accepted) {
     // Replacement fences readiness; a fresh binding must rebind explicitly.
     (void)core_.rebind();
+    invalidate_mode_sample();
     if (real_backend_) {
       real_backend_->unbind(previous);
-      backend_ready_ = real_backend_->bind(core_.binding());
+      std::uint8_t rebind_mode = 0;
+      backend_ready_ = real_backend_->bind_with_mode(core_.binding(), rebind_mode);
       // The new binding belongs to the current link identity.
       const LinkStatus link = real_backend_->link_status();
       bound_incarnation_ = backend_ready_ ? link.host_incarnation : 0;
       bound_connection_ = backend_ready_ ? link.connection_generation : 0;
+      if (backend_ready_)
+        record_bind_mode_sample(rebind_mode, link);
+      indicator_refusal_observed_ = !backend_ready_;
     }
     lifetime_ = next_lifetime;
     id_ = context_id;
@@ -1162,6 +1294,8 @@ Result SemanticController::replace_context(std::uint64_t context_id) {
 }
 
 void SemanticController::destroy() {
+  invalidate_mode_sample();
+  indicator_refusal_observed_ = true;
   if (real_backend_) {
     real_backend_->unbind(core_.binding());
     backend_ready_ = false;

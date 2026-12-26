@@ -107,6 +107,14 @@ STDAPI DllCanUnloadNow() {
   return S_FALSE;
 }
 
-STDAPI DllRegisterServer() { return RegisterServer(g_module); }
+STDAPI DllRegisterServer() try {
+  return RegisterServer(g_module);
+} catch (...) {
+  return E_FAIL;
+}
 
-STDAPI DllUnregisterServer() { return UnregisterServer(); }
+STDAPI DllUnregisterServer() try {
+  return UnregisterServer();
+} catch (...) {
+  return E_FAIL;
+}

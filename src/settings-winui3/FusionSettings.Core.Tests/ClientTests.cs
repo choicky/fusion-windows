@@ -269,6 +269,23 @@ internal static class ClientTests
                 "a different IPC protocol version is refused");
         }
 
+        // R76: explicit v10 <-> v11 refusal in both directions, plus no downgrade or request
+        // attempted by a v11 client against either an older (10) or newer (12) transport reply.
+        Harness.CheckEqual(11u, WireLimits.ProtocolVersion, "Settings transport literal is 11");
+        foreach (var refusedProtocol in new uint[] { 10u, WireLimits.ProtocolVersion + 1 })
+        {
+            await using var host = FakeHost.Start(FakeHost.UniqueName(), FakeBehaviour.ReplyOk,
+                                                  protocol: refusedProtocol);
+            var client = new SettingsClient(host.Name, TimeSpan.FromSeconds(5));
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var result = await client.GetConfigAsync("fcitx://config/inputmethod/pinyin", cts.Token)
+                .ConfigureAwait(false);
+            Harness.CheckEqual(SettingsStatus.VersionMismatch, result.Status,
+                $"protocol {refusedProtocol} reply is refused by a protocol {WireLimits.ProtocolVersion} Settings client");
+            Harness.CheckEqual(0, host.RequestFrames,
+                $"no request frame is sent after refusing protocol {refusedProtocol}");
+        }
+
         Harness.Section("handshake: an explicit Host refusal is propagated");
         await using (var host = FakeHost.Start(FakeHost.UniqueName(), FakeBehaviour.ReplyOk,
                                                helloStatus: SettingsStatus.VersionMismatch))

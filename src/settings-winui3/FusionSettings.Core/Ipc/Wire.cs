@@ -59,7 +59,7 @@ public static class WireLimits
     // Must match `fusion::ipc::protocol_version`. Both ends check it exactly and refuse a
     // mismatch with a version error, so this is a compatibility constant, not a hint: a
     // client that guessed would be served nothing at all.
-    public const uint ProtocolVersion = 10;
+    public const uint ProtocolVersion = 11;
 
     // Version 3 added dictionary management. Version 4 adds structured custom phrases.
     // Version 5 adds QuickPhrase set management.

@@ -467,6 +467,8 @@ void test_protocol() {
     batch.binding = {10, 1, 1};
     batch.stimulus_id = 5;
     batch.disposition = BackendBatch::Disposition::Consumed;
+    batch.context_was_active = true;
+    batch.mode = static_cast<std::uint8_t>(InputModeCode::Pinyin);
     batch.operations.push_back({BackendOperation::Type::CommitText, "hello", {}, false});
     batch.operations.push_back({BackendOperation::Type::SetPreedit, "pre", {}, false});
     batch.operations.push_back({BackendOperation::Type::ForwardKey, "Tab", {}, true});
@@ -475,7 +477,9 @@ void test_protocol() {
     auto decoded = deserialize_batch(buf.data(), buf.size());
     require(decoded && decoded->backend_session_id == batch.backend_session_id &&
                 decoded->binding == batch.binding && decoded->stimulus_id == batch.stimulus_id &&
-                decoded->disposition == batch.disposition && decoded->operations.size() == 3 &&
+                decoded->disposition == batch.disposition &&
+                decoded->context_was_active == batch.context_was_active &&
+                decoded->mode == batch.mode && decoded->operations.size() == 3 &&
                 decoded->operations[0].type == BackendOperation::Type::CommitText &&
                 decoded->operations[0].text == "hello" &&
                 decoded->operations[1].type == BackendOperation::Type::SetPreedit &&
@@ -539,30 +543,37 @@ void test_protocol() {
 
   // Malformed candidate page: cursor beyond the entry count is fail-closed.
   {
-    std::vector<std::uint8_t> buf;
-    detail::write_u64(buf, 1); // session
-    detail::write_binding(buf, Binding{1, 1, 1});
-    detail::write_u64(buf, 1); // stimulus
-    detail::write_u8(buf, static_cast<std::uint8_t>(BackendBatch::Disposition::Consumed));
-    detail::write_u32(buf, 1); // one operation
-    detail::write_u8(buf, static_cast<std::uint8_t>(BackendOperation::Type::CandidateSnapshot));
-    detail::write_string(buf, std::string()); // op text
-    detail::write_u32(buf, 1);                // page entry count
-    detail::write_string(buf, "1");           // label
-    detail::write_string(buf, "x");           // text
-    detail::write_string(buf, "");            // comment
-    detail::write_u8(buf, 0);                 // placeholder
-    detail::write_u32(buf, 5);                // cursor_index 5 with 1 entry -> invalid
-    detail::write_u8(buf, 0);                 // layout
-    detail::write_u8(buf, 0);                 // has_prev
-    detail::write_u8(buf, 0);                 // has_next
-    detail::write_u8(buf, 0);                 // truncated
-    detail::write_string(buf, "");            // aux_up
-    detail::write_string(buf, "");            // panel_preedit
-    detail::write_string(buf, "");            // aux_down
-    detail::write_u8(buf, 0);                 // original_key
-    auto decoded = deserialize_batch(buf.data(), buf.size());
+    auto build_with_cursor = [](std::int32_t cursor) {
+      CandidatePage page;
+      CandidateEntry entry;
+      entry.label = "1";
+      entry.text = "x";
+      page.entries = {entry};
+      page.cursor_index = cursor;
+      BackendOperation op;
+      op.type = BackendOperation::Type::CandidateSnapshot;
+      op.page = page;
+      BackendBatch batch;
+      batch.backend_session_id = 1;
+      batch.binding = {1, 1, 1};
+      batch.stimulus_id = 1;
+      batch.disposition = BackendBatch::Disposition::Consumed;
+      batch.context_was_active = false;
+      batch.mode = 0; // current v11 activity/mode byte supplied by serialize()
+      batch.operations.push_back(op);
+      std::vector<std::uint8_t> buf;
+      serialize(buf, batch);
+      return buf;
+    };
+    const auto bad = build_with_cursor(5);
+    auto decoded = deserialize_batch(bad.data(), bad.size());
     require(!decoded, "candidate page cursor-out-of-range fail-closed");
+    const auto control = build_with_cursor(0);
+    auto control_decoded = deserialize_batch(control.data(), control.size());
+    require(control_decoded && control_decoded->operations.size() == 1 &&
+                control_decoded->operations[0].page &&
+                control_decoded->operations[0].page->cursor_index == 0,
+            "passing control: identical page with valid cursor decodes");
   }
 
   // Stage 5 closure: the displayed preedit's fcitx::Text contract and the panel
@@ -1197,7 +1208,9 @@ void run_loopback_server(PipeServer &server, CallbackBackend &backend, std::atom
     case MessageType::BindRequest: {
       auto binding = deserialize_binding(frame->payload.data(), frame->payload.size());
       response.type = MessageType::BindResponse;
-      serialize(response.payload, binding ? backend.bind(*binding) : false);
+      std::uint8_t mode = 0;
+      const bool accepted = binding && backend.bind_with_mode(*binding, mode);
+      serialize(response.payload, BindReply{accepted, mode});
       break;
     }
     case MessageType::ResetRequest: {
@@ -2756,15 +2769,15 @@ void test_settings_host() {
     return std::move(*reply);
   };
 
-  // The settings extension remains protocol v4-compatible with a TIP client that
+  // The settings extension coexists with a same-version TIP client that
   // sends only the original Hello/Bind/Send messages.
   auto old_tip = connect_client(pipe_name);
-  require(old_tip != nullptr, "existing v4 TIP client connects alongside settings");
+  require(old_tip != nullptr, "same-version TIP client connects alongside settings");
   const Binding binding{73, 1, 1};
-  require(old_tip->bind(binding), "existing v4 TIP Bind still succeeds");
+  require(old_tip->bind(binding), "same-version TIP Bind still succeeds");
   auto batch = old_tip->send(character_stimulus(binding, 1, 'a'));
   require(batch.disposition == BackendBatch::Disposition::Consumed,
-          "existing v4 TIP Send still succeeds after the settings extension");
+          "same-version TIP Send still succeeds after the settings extension");
 
   // The settings handshake reports protocol/API incompatibility distinctly.
   {

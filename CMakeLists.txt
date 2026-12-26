@@ -71,9 +71,11 @@ if(WIN32 AND MSVC)
     src/tsf/candidate_palette.cpp
     src/tsf/display_attribute.cpp
     src/tsf/service.cpp
+    src/tsf/input_indicator.cpp
     src/tsf/context_registry.cpp
     src/tsf/register.cpp
     src/tsf/dll.cpp
+    src/tsf/FusionTsf.rc
     src/tsf/fusiontsf.def)
   target_include_directories(FusionTsf PRIVATE include src tests "${FUSION_GENERATED_INCLUDE_DIR}")
   target_compile_features(FusionTsf PRIVATE cxx_std_20)
@@ -151,6 +153,25 @@ if(BUILD_TESTING)
     target_link_libraries(stage3c PRIVATE FusionFcitxHost MockBackend)
     add_test(NAME stage3c_faithful_frontend COMMAND stage3c)
 
+    # R76 protocol 11 wire and real-engine mode samples. Always runs (never skips) on its own
+    # private pipe names and in-process user_path=false Fcitx instances.
+    add_executable(r76_wire_modes
+      tests/r76_wire_modes.cpp
+      src/ipc/pipe_client.cpp
+      src/ipc/pipe_server.cpp
+      src/ipc/pipe_security.cpp
+      src/ipc/pipe_security_server.cpp
+      src/ipc/ipc_backend.cpp
+      src/host/host_server.cpp
+      src/host/host_diag.cpp)
+    target_include_directories(r76_wire_modes PRIVATE src)
+    target_compile_features(r76_wire_modes PRIVATE cxx_std_20)
+    target_compile_definitions(r76_wire_modes PRIVATE FUSION_WITH_FCITX5 NOMINMAX WIN32_LEAN_AND_MEAN
+      _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(r76_wire_modes PRIVATE /W4 /WX /utf-8)
+    target_link_libraries(r76_wire_modes PRIVATE FusionFcitxHost MockBackend userenv)
+    add_test(NAME r76_wire_modes COMMAND r76_wire_modes)
+
     # R53 measurement: a long-run soak of the real Host with Fcitx user data disabled. Not a
     # ctest entry — it runs for hours and measures rather than asserts.
     add_executable(soak
@@ -227,7 +248,7 @@ if(BUILD_TESTING)
     # R75: the candidate presentation transitions through the real TextService, CandidateView
     # and SemanticController, with test-owned windows and a scripted isolated backend.
     add_executable(candidate_refresh tests/candidate_refresh.cpp
-      src/tsf/key_map.cpp src/tsf/semantic.cpp src/tsf/service.cpp
+      src/tsf/key_map.cpp src/tsf/semantic.cpp src/tsf/service.cpp src/tsf/input_indicator.cpp
       src/tsf/context_registry.cpp src/tsf/candidate_view.cpp src/tsf/candidate_view_paint.cpp
       src/tsf/candidate_view_detail.cpp src/tsf/candidate_palette.cpp
       src/tsf/display_attribute.cpp src/tsf/key_pairing.cpp src/tsf/diag.cpp src/tsf/guids.cpp
@@ -573,7 +594,8 @@ if(BUILD_TESTING)
   endforeach()
   if(WIN32 AND MSVC)
     target_sources(tsf_orchestration PRIVATE tests/tsf_edit_fixture.cpp
-      src/tsf/service.cpp src/tsf/context_registry.cpp src/tsf/candidate_view.cpp
+      src/tsf/service.cpp src/tsf/input_indicator.cpp
+      src/tsf/context_registry.cpp src/tsf/candidate_view.cpp
       src/tsf/candidate_view_paint.cpp src/tsf/candidate_view_detail.cpp src/tsf/candidate_palette.cpp
       src/tsf/display_attribute.cpp src/tsf/key_pairing.cpp src/tsf/diag.cpp src/tsf/guids.cpp)
     target_include_directories(tsf_orchestration PRIVATE "${FUSION_GENERATED_INCLUDE_DIR}")
@@ -599,6 +621,46 @@ if(BUILD_TESTING)
                identity_across_focus context_isolation open_declaration deferred_reset)
     add_test(NAME tsf_lifecycle_${test} COMMAND tsf_lifecycle ${test})
   endforeach()
+  # R76 Display: per-binding mode sample and pure indicator decision. Always runs
+  # (never skips), no TSF manager, registry or installed Host.
+  add_executable(r76_indicator_display tests/r76_indicator_display.cpp src/tsf/key_map.cpp
+    src/tsf/semantic.cpp)
+  target_link_libraries(r76_indicator_display PRIVATE MockBackend FusionMock)
+  target_include_directories(r76_indicator_display PRIVATE src)
+  target_compile_features(r76_indicator_display PRIVATE cxx_std_20)
+  if(MSVC)
+    target_compile_options(r76_indicator_display PRIVATE /W4 /WX /utf-8)
+  else()
+    target_compile_options(r76_indicator_display PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME r76_indicator_display COMMAND r76_indicator_display)
+  # R76 language-bar item and lifetime. Always runs (never skips) with injected
+  # langbar manager/sink and icon seams, plus read-only loads from FusionTsf.dll
+  # resources (never registers or advises any real TSF manager).
+  if(WIN32 AND MSVC)
+    add_executable(r76_input_indicator tests/r76_input_indicator.cpp
+      src/tsf/input_indicator.cpp src/tsf/diag.cpp src/tsf/guids.cpp)
+    target_include_directories(r76_input_indicator PRIVATE include src)
+    target_compile_features(r76_input_indicator PRIVATE cxx_std_20)
+    target_compile_definitions(r76_input_indicator PRIVATE UNICODE _UNICODE
+      FUSION_TSF_DLL_PATH="$<TARGET_FILE:FusionTsf>")
+    target_compile_options(r76_input_indicator PRIVATE /W4 /WX /utf-8)
+    target_link_libraries(r76_input_indicator PRIVATE ole32 oleaut32 user32 gdi32 advapi32)
+    add_dependencies(r76_input_indicator FusionTsf)
+    add_test(NAME r76_input_indicator COMMAND r76_input_indicator)
+    # R76 part 1 additive registration: all TSF managers and registry operations
+    # injected as fakes (never real TSF or registry); brand lookup is read-only.
+    add_executable(r76_registration tests/r76_registration.cpp
+      src/tsf/register.cpp src/tsf/diag.cpp src/tsf/guids.cpp)
+    target_include_directories(r76_registration PRIVATE include src)
+    target_compile_features(r76_registration PRIVATE cxx_std_20)
+    target_compile_definitions(r76_registration PRIVATE UNICODE _UNICODE
+      FUSION_TSF_DLL_PATH="$<TARGET_FILE:FusionTsf>")
+    target_compile_options(r76_registration PRIVATE /W4 /WX /utf-8)
+    target_link_libraries(r76_registration PRIVATE ole32 oleaut32 user32 gdi32 advapi32 uuid)
+    add_dependencies(r76_registration FusionTsf)
+    add_test(NAME r76_registration COMMAND r76_registration)
+  endif()
   # Stage 6 WP3 input-method selection is a platform-free decision (no Fcitx
   # instance), so it is tested without the engine.
   add_executable(wp3_input_methods tests/wp3_input_methods.cpp)

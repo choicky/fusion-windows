@@ -1069,6 +1069,7 @@ void HostServer::Connection::handle_bind(const std::vector<std::uint8_t> &payloa
 
   auto host_binding = remap_binding(*client_binding);
   bool result = false;
+  std::uint8_t mode = 0;
   {
     std::lock_guard lock(backend_mutex);
     // R51: the pipe knows which process asked for this context. The Host passes that to the
@@ -1076,10 +1077,14 @@ void HostServer::Connection::handle_bind(const std::vector<std::uint8_t> &payloa
     // connection — the settings window's own — which cannot see this one. Recorded first, so
     // a context is never live without the process that owns it. 0 when the pipe would not say.
     backend.note_context_owner(host_binding.context, client_binding->context, pipe->client_pid());
-    result = backend.bind(host_binding);
+    result = backend.bind_with_mode(host_binding, mode);
+    if (!result)
+      mode = 0;
     health.observe(backend);
   }
-  send_bool_response(MessageType::BindResponse, result);
+  std::vector<std::uint8_t> body;
+  serialize(body, BindReply{result, mode});
+  send_response(MessageType::BindResponse, body);
   log_engine_state_changes();
 }
 

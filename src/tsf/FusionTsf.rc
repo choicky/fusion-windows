@@ -1,0 +1,11 @@
+// Embedded frames: 16, 20, 24, 28, 32, 40 and 48 px. High Contrast uses white glyph alpha.
+#include "icon_resources.hpp"
+
+IDI_FUSION_BRAND ICON "icons/brand.ico"
+IDI_FUSION_SHUANGPIN ICON "icons/shuangpin.ico"
+IDI_FUSION_PINYIN ICON "icons/pinyin.ico"
+IDI_FUSION_ENGLISH ICON "icons/english.ico"
+
+IDI_FUSION_DARK_SHUANGPIN ICON "icons/dark_shuangpin.ico"
+IDI_FUSION_DARK_PINYIN ICON "icons/dark_pinyin.ico"
+IDI_FUSION_DARK_ENGLISH ICON "icons/dark_english.ico"
