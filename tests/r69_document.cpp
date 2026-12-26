@@ -93,12 +93,140 @@ struct PrivateHost {
   }
 };
 
+struct OpenFlag final : TestCom<ITfCompartment> {
+  bool open = true;
+  STDMETHODIMP SetValue(TfClientId, const VARIANT *) override { return E_NOTIMPL; }
+  STDMETHODIMP GetValue(VARIANT *value) override {
+    VariantInit(value);
+    value->vt = VT_I4;
+    value->lVal = open;
+    return S_OK;
+  }
+};
+
+struct FocusManager final : ThreadManager, ITfCompartmentMgr {
+  OpenFlag flag;
+  STDMETHODIMP QueryInterface(REFIID iid, void **out) override {
+    if (iid != __uuidof(ITfCompartmentMgr))
+      return ThreadManager::QueryInterface(iid, out);
+    return get<ITfCompartmentMgr>(this, reinterpret_cast<ITfCompartmentMgr **>(out));
+  }
+  STDMETHODIMP_(ULONG) AddRef() override { return ThreadManager::AddRef(); }
+  STDMETHODIMP_(ULONG) Release() override { return ThreadManager::Release(); }
+  STDMETHODIMP GetCompartment(REFGUID key, ITfCompartment **out) override {
+    return get<ITfCompartment>(key == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE ? &flag : nullptr, out);
+  }
+  STDMETHODIMP ClearCompartment(TfClientId, REFGUID) override { return E_NOTIMPL; }
+  STDMETHODIMP EnumCompartments(IEnumGUID **) override { return E_NOTIMPL; }
+};
+
+// Model a listed application. Both bindings see the same live Host state,
+// but each TIP context keeps its own admission sample.
+void pop_admission() {
+  struct Listed final : Backend {
+    bool chinese = false;
+    bool bind(Binding) override { return true; }
+    bool reset(Binding) override { return true; }
+    void unbind(Binding) override {}
+    bool healthy() const override { return true; }
+    std::uint64_t session_id() const override { return 1; }
+    BackendBatch send(const BackendStimulus &) override { throw std::logic_error("T sent a key"); }
+    std::optional<EntryState> enter(Binding, EntryFacts) override {
+      return EntryState{chinese, 0};
+    }
+  };
+  Document document;
+  EditingContext lower{document}, upper{document};
+  FocusManager manager;
+  manager.focused = &document;
+  document.member = &lower;
+  TextService service;
+  auto backend = std::make_unique<Listed>();
+  auto &application = *backend;
+  service.fixture_backend(std::move(backend));
+  service.fixture_focus(&manager);
+  auto claimed = [&] {
+    BOOL eaten = FALSE;
+    service.OnTestKeyDown(document.member, 'A', 0, &eaten);
+    return eaten != FALSE;
+  };
+  require(!claimed() && service.find_entry(&lower), "original binding in English");
+  document.below = &lower;
+  document.member = &upper;
+  service.OnPushContext(&upper);
+  application.chinese = true;
+  require(claimed(), "pushed context in Chinese");
+  document.member = &lower;
+  document.below = nullptr;
+  require(service.find_entry(&lower) != nullptr, "lower binding survived push");
+  service.OnPopContext(&upper);
+  const bool refreshed = claimed();
+  service.Deactivate();
+  require(refreshed, "pop must refresh exposed English admission before first letter");
+}
+
+void lazy_focus(PrivateHost &host) {
+  pop_admission();
+  struct Window {
+    Document document;
+    EditingContext context{document};
+  };
+  struct Client {
+    Window windows[8];
+    FocusManager manager;
+    TextService service;
+    ~Client() { service.Deactivate(); }
+  };
+  auto clients = std::make_unique<Client[]>(10);
+  int bindings = 0;
+  unsigned sessions = 0;
+  for (int i = 0; i < 10; ++i) {
+    auto &client = clients[i];
+    auto ipc = std::make_unique<ipc::IpcBackend>(host.pipe);
+    require(ipc->connect(2s), "connect idle client");
+    client.service.fixture_backend(std::move(ipc));
+    for (auto &window : client.windows) {
+      client.manager.focused = &window.document;
+      client.service.fixture_focus(&client.manager);
+      bindings += client.service.find_entry(&window.context) != nullptr;
+      sessions += window.context.session_requests;
+    }
+  }
+  std::printf("80 visits, bindings=%d sessions=%u\n", bindings, sessions);
+  require(bindings == 0 && sessions == 0, "focus must be lazy and request no edit session");
+  ipc::IpcBackend typing(host.pipe);
+  require(typing.connect(2s), "new client after focus churn");
+  for (unsigned id = 1; id <= 64; ++id)
+    require(typing.bind({id, 1, 1}), "all 64 engine contexts still available");
+  BackendStimulus key{{1, 1, 1}, 1, BackendStimulus::Type::Character, 'n'};
+  key.keysym = 'n';
+  require(typing.send(key).disposition == BackendBatch::Disposition::Consumed, "new client types");
+  for (unsigned id = 1; id <= 64; ++id)
+    typing.unbind({id, 1, 1});
+  auto &c = clients[0];
+  auto &target = c.windows[7].context;
+  BOOL eaten = FALSE;
+  c.manager.flag.open = false;
+  for (int i = 0; i < 5; ++i)
+    c.service.OnTestKeyDown(&target, 'A', 0, &eaten);
+  require(!eaten && target.session_requests == 0, "closed keys never probe");
+  c.manager.flag.open = true;
+  c.service.fixture_focus(&c.manager);
+  for (auto vk : {UINT('3'), UINT(VK_LEFT), UINT(VK_RETURN)})
+    c.service.OnTestKeyDown(&target, vk, 0, &eaten);
+  require(!eaten && target.session_requests == 0, "focus and idle keys never probe");
+  c.service.OnTestKeyDown(&target, 'A', 0, &eaten);
+  require(eaten && target.session_requests == 1, "claimed key still probes");
+}
+
 void run(std::string_view test) {
   PrivateHost host;
   auto backend = std::make_unique<ipc::IpcBackend>(host.pipe);
   auto &client = *backend;
   const bool stall = test == "stall";
   host.start(client, stall);
+  if (test == "lazy_focus")
+    return lazy_focus(host);
   const auto old = client.incarnation();
   EditFixture f(std::move(backend));
   auto press = [&](unsigned vk) {

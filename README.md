@@ -32,7 +32,7 @@
 
 ## 接下来
 
-- **按应用设置默认状态**：例如终端默认英文、Word 默认中文，并把相关的中英文设置归到一处。需求和设置结构已确定，尚未开始开发。
+- **按应用设置默认状态**：例如终端默认英文、Word 默认中文，并把相关的中英文设置归到一处。开发分支已实现状态切换和数字后的标点处理，按应用设置界面尚待接入。
 
 顺序和最新进度以[路线图](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next)为准。
 
@@ -122,7 +122,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 
 ## Next
 
-- **Default state per application.** For example, English in a terminal and Chinese in Word, with the related Chinese/English options grouped together. The requirement and settings structure are agreed. Development has not started.
+- **Default state per application.** For example, English in a terminal and Chinese in Word, with the related Chinese/English options grouped together. The development branch implements application state and punctuation after numbers. The Settings page is pending.
 
 The [roadmap](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next) has the order and latest status.
 

@@ -48,6 +48,8 @@ public enum MessageType : byte
     SettingsRestoreQuickPhraseSetResponse = 0x2E,
     SettingsSetQuickPhraseSetEnabledRequest = 0x2F,
     SettingsSetQuickPhraseSetEnabledResponse = 0x30,
+    EntryRequest = 0x31,
+    EntryResponse = 0x32,
 }
 
 /// <summary>
@@ -59,11 +61,13 @@ public static class WireLimits
     // Must match `fusion::ipc::protocol_version`. Both ends check it exactly and refuse a
     // mismatch with a version error, so this is a compatibility constant, not a hint: a
     // client that guessed would be served nothing at all.
-    public const uint ProtocolVersion = 11;
+    public const uint ProtocolVersion = 12;
 
     // Version 3 added dictionary management. Version 4 adds structured custom phrases.
     // Version 5 adds QuickPhrase set management.
-    public const uint SettingsApiVersion = 5;
+    // Version 6 adds application input policy and recent applications.
+    public const uint SettingsApiVersion = 6;
+    public const uint QuickPhraseApiVersion = 5;
     public const uint SettingsApiMinVersion = 1;
 
     public const int HeaderSize = 5;

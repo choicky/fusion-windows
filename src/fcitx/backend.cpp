@@ -51,6 +51,8 @@
 // Windows headers define as a macro, and including Windows first breaks that enum
 // (measured: pinyinencoder.h(142) error C2143).
 #include "busy_holder.hpp"
+#include "application_visits.hpp"
+#include "temporary_switch.hpp"
 
 namespace fcitx {
 extern FCITXUTILS_EXPORT HINSTANCE mainInstanceHandle;
@@ -513,11 +515,39 @@ public:
     setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
     created();
   }
+  entry::Client client;
+  entry::TemporarySwitch temporary;
+  void prepare_switch() {
+    lifecycle = true;
+    preparing_ = true;
+    temporary.enable(*instance_, *this);
+    preparing_ = false;
+    lifecycle = false;
+  }
+  bool active() {
+    const auto &items = instance_->inputMethodManager().currentGroup().inputMethodList();
+    return !items.empty() && instance_->inputMethod(this) != items.front().name();
+  }
+  bool unfinished() {
+    return !inputPanel().empty() || hasPendingEventsStrictOrder();
+  }
+  void apply_active(bool target) {
+    if (target == active())
+      return;
+    const auto &group = instance_->inputMethodManager().currentGroup();
+    if (group.inputMethodList().empty())
+      return;
+    lifecycle = true;
+    instance_->setCurrentInputMethod(this, target ? group.defaultInputMethod()
+                                                : group.inputMethodList().front().name(), true);
+    inputPanel().setOverlayMessage({});
+    lifecycle = false;
+  }
   ~InputContext() override { destroy(); }
   const char *frontend() const override { return "fusion-stage3b"; }
   // Fcitx hands "an inactive context forwards keys to the application" to the keyboard
   // input method, and this runtime compiles none. The frontend half of that rule lives
-  // here: once the engine has been active for this context and reports it inactive again,
+  // here: whenever the context is inactive, including on the first dispatch,
   // a key that carries a character is the application's and must not reach an input method
   // (which would start composing again).
   //
@@ -528,12 +558,10 @@ public:
   // dispatched and the engine decides: a bound key consumes them, anything else comes back
   // as Forward with nothing composed. No second matcher, no hard-coded key.
 
-  // Whether this context has ever been active. A key that arrives before that is the one
-  // that activates it, and it is the application's whatever the engine answers: the engine is
-  // asked only so that the key reaches it (see `ever_active_` below).
+  // Historical activity remains distinct from current admission.
   bool was_active() const { return ever_active_; }
   bool inactive_passthrough(const BackendStimulus &stimulus) {
-    if (!instance_ || !ever_active_)
+    if (!instance_)
       return false;
     // Fcitx keeps the on/off state per input context (InputState is an IC property; the
     // AltTriggerKeys binding calls Instance::toggle(ic) for the event's own context, and
@@ -598,12 +626,17 @@ public:
         identity_.client_context, identity_.owner_pid, active, state_method_, trigger});
     return mode;
   }
+  bool preparing_ = false;
   void commitStringImpl(const std::string &text) override {
+    if (preparing_)
+      invalid = true;
     observe({BackendOperation::Type::CommitText, text, {}});
   }
   // The displayed client preedit: engine outputFilter, segments/format flags and
   // the engine byte cursor (project_client_preedit), never a bare toString().
   void updatePreeditImpl() override {
+    if (preparing_ && !inputPanel().clientPreedit().empty())
+      invalid = true;
     if (lifecycle)
       return; // fenced bind/reset/close: observe() would drop it anyway
     auto projected = project_client_preedit(*instance_, this, payload_bound, preedit_segment_bound);
@@ -799,9 +832,7 @@ public:
   // The rows the presentation said it can show with this dispatch (BackendStimulus::
   // window_rows); 0 = it did not say, and the projection uses the maximum.
   std::int32_t window_rows = 0;
-  // Set once the engine has been seen active for this context (see
-  // inactive_passthrough): a brand-new context's first key must reach the engine, because
-  // reaching it is what activates the context.
+  // Set once the engine has been seen active for this context.
   bool ever_active_ = false;
   // R52: the engine-state pair last reported from here, so `note_engine_state` emits on a move
   // rather than on every sample. `state_observed_` keeps the first sample of a new context from
@@ -858,6 +889,8 @@ public:
       const EngineIdentity identity{client_context_of(binding.context), owner_of(binding.context)};
       auto context = std::make_unique<InputContext>(*instance_, binding, candidate_preference_,
                                                     candidate_font_, identity, engine_states_);
+      context->client.identify(identity.owner_pid);
+      context->temporary.observe(*instance_, *context);
       context->focusIn();
       // The profile decides the input method (U1): the bound context starts in the
       // group's current input method (Items/0) as Fcitx resolves it, never in a
@@ -866,19 +899,13 @@ public:
       const auto names = method_names(group);
       const auto method = selection::binding_input_method(
           names.empty() ? std::string() : names.front(), group.defaultInputMethod());
-      if (!method.empty())
+      if (!method.empty() && instance_->globalConfig().activeByDefault())
         instance_->setCurrentInputMethod(context.get(), method, true);
-      // Fusion's "Chinese is on" is Fcitx's own active state, and a context that was never
-      // activated has none of the modifier-only bindings available (Hotkey/AltTriggerKeys
-      // toggles from active to inactive and back; it does not start from nothing). Declare
-      // it through the frontend entry point — the same one fcitx5-remote uses — instead of
-      // keeping an active flag of our own. The context was just focused above, so the
-      // no-argument form addresses this one.
-      instance_->activate();
-      // `activate()` above is what makes the context active; record that fact now, because a
-      // key that arrives before the first dispatch would otherwise be reported as "this
-      // context was never active" and the character the engine declines for it would not be
-      // delivered (the engine is already active — the first letter composes).
+      // Fcitx initializes InputState from the migrated global default. Entry
+      // can subsequently override this for the focused application.
+      context->prepare_switch();
+      if (context->invalid)
+        return false;
       *observed = context->note_engine_state("focus");
       context->lifecycle = false;
       contexts_.emplace(binding.context, std::move(context));
@@ -888,6 +915,44 @@ public:
       mode = *observed;
     return ok;
   }
+  std::optional<EntryState> preview(std::uint32_t pid, EntryFacts facts) override {
+    auto result = std::make_shared<EntryState>();
+    if (!invoke("visit", [this, pid, facts, result] {
+          entry::Client client;
+          client.identify(pid);
+          const auto &group = instance_->inputMethodManager().currentGroup();
+          if (group.inputMethodList().empty())
+            return false;
+          const auto &off = group.inputMethodList().front().name();
+          const bool active = visits_.preview(client, contexts_, instance_->globalConfig(), facts);
+          result->active = active;
+          result->mode = classify_input_mode(true, active,
+              active ? group.defaultInputMethod() : off, off);
+          return true;
+        }))
+      return {};
+    return *result;
+  }
+
+  std::optional<EntryState> enter(Binding binding, EntryFacts facts) override {
+    auto result = std::make_shared<EntryState>();
+    if (!invoke("entry", [this, binding, facts, result] {
+          auto *context = find(binding);
+          if (!context || context->invalid)
+            return false;
+          visits_.enter(*context, contexts_, instance_->globalConfig(), facts);
+          if (!facts.pending)
+            context->prepare_switch();
+          if (context->invalid)
+            return false;
+          result->active = context->active();
+          result->mode = context->note_engine_state("focus");
+          return true;
+        }))
+      return {};
+    return *result;
+  }
+
   bool reset(Binding binding) override {
     return invoke("reset", [this, binding] {
       auto *context = find(binding);
@@ -961,6 +1026,14 @@ public:
                       ? fcitx::Key(static_cast<fcitx::KeySym>(stimulus.keysym),
                                    fcitx::KeyStates(stimulus.modifiers))
                       : fcitx::Key(key_name(stimulus));
+              // Notify watchers only. InputContext::forwardKey would also call the
+              // frontend, duplicating text already handled by the application.
+              if (stimulus.preceding != ApplicationInput::None) {
+                const auto symbol = stimulus.preceding == ApplicationInput::Digit
+                                        ? FcitxKey_0 : FcitxKey_Return;
+                instance_->postEvent(fcitx::ForwardKeyEvent(context, fcitx::Key(symbol)));
+              }
+              const bool before = context->active();
               const bool was_active = context->was_active();
               if (!context->inactive_passthrough(stimulus)) {
                 context->dispatched_key = key;
@@ -975,6 +1048,13 @@ public:
                 // application's: nothing was composed, nothing is forwarded twice.
                 output->disposition = BackendBatch::Disposition::Forward;
               }
+              if (context->temporary.supplied())
+                output->admission = context->active();
+              if (context->active() != before)
+                visits_.publish(*context, contexts_, entry::sharing(instance_->globalConfig()));
+              if (context->client.participating && stimulus_carries_character(stimulus) &&
+                  stimulus.type != BackendStimulus::Type::KeyRelease)
+                visits_.policy.remember(context->client.name, context->client.key);
             }
             context->observe_candidate_page();
             output->mode = context->note_engine_state(engine_state_trigger(stimulus.type));
@@ -992,6 +1072,8 @@ public:
 
   SettingsStatus settings_get_config(const std::string &uri, SettingsSnapshot &snapshot,
                                      std::string &error) override {
+    if (ipc::application_request(uri))
+      return application_config(uri, nullptr, snapshot, error);
     if (is_global_config_uri(uri)) {
       auto result = std::make_shared<SettingsSnapshot>();
       const auto status =
@@ -1048,6 +1130,8 @@ public:
 
   SettingsStatus settings_set_config(const std::string &uri, const SettingsValue &submitted,
                                      SettingsSnapshot &snapshot, std::string &error) override {
+    if (ipc::application_request(uri))
+      return application_config(uri, &submitted, snapshot, error);
     if (!submitted.is_map) {
       error = "The settings request is invalid.";
       return SettingsStatus::Invalid;
@@ -2011,12 +2095,41 @@ private:
     return owner == owners_.end() ? 0 : owner->second.client_context;
   }
 
+  SettingsStatus application_config(const std::string &uri, const SettingsValue *submitted,
+                                    SettingsSnapshot &snapshot, std::string &error) {
+    const bool recent = uri == ipc::recent_uri;
+    auto next = submitted ? entry::Rules::parse(*submitted) : std::optional<entry::Rules>{};
+    if (submitted && (!next || recent))
+      return SettingsStatus::Invalid;
+    auto values = std::make_shared<SettingsSnapshot>();
+    auto status = invoke_settings([this, recent, next, values](std::string &) {
+      auto &policy = visits_.policy;
+      if (next) {
+        if (!policy.migrate(instance_->globalConfig()) || !policy.save(*next))
+          return SettingsStatus::Error;
+        visits_.change_rules(*next, contexts_);
+      }
+      if (recent)
+        values->values = policy.applications();
+      else
+        *values = policy.snapshot();
+      return SettingsStatus::Ok;
+    }, error, submitted ? SettingsStatus::Indeterminate : SettingsStatus::Timeout);
+    if (status == SettingsStatus::Ok)
+      snapshot = std::move(*values);
+    return status;
+  }
+
   SettingsStatus read_global_settings_on_loop(SettingsSnapshot &snapshot, std::string &error) {
     const auto &global = instance_->globalConfig();
     fcitx::RawConfig values;
     global.save(values);
     snapshot.values = raw_config_to_settings_value(values);
     snapshot.types = dump_settings_description(global.config());
+    for (auto &type : snapshot.types)
+      for (auto &option : type.options)
+        if (option.name == "ActiveByDefault")
+          option.default_value = SettingsValue::string(entry::windows_default);
     (void)error;
     return SettingsStatus::Ok;
   }
@@ -2076,7 +2189,7 @@ private:
     }
     fcitx::GlobalConfig candidate;
     candidate.load(raw, /*partial=*/true);
-    if (!candidate.safeSave()) {
+    if (!visits_.policy.migrate(instance_->globalConfig()) || !candidate.safeSave()) {
       error = "Fcitx could not save the global configuration; nothing was changed, so the "
               "same change can be retried.";
       return SettingsStatus::Error;
@@ -2085,8 +2198,12 @@ private:
     // derive everything that depends on it, so the file, what GetConfig reports and what the
     // hotkeys and preedit default actually do cannot disagree — including when the write
     // failed, where none of the three moves.
+    const auto previous_sharing = entry::sharing(instance_->globalConfig());
     instance_->globalConfig().load(raw, /*partial=*/true);
     instance_->reloadConfig();
+    entry::Policy::isolate(*instance_);
+    if (previous_sharing != entry::sharing(instance_->globalConfig()))
+      visits_.changed_sharing();
     return read_global_settings_on_loop(snapshot, error);
   }
 
@@ -2721,6 +2838,7 @@ private:
           // reads as the schema default (vertical), which is exactly the presentation this
           // product shipped before the option existed, so an upgrade changes nothing for a
           // user who never opens the setting.
+          visits_.policy.start(instance);
           fcitx::readAsIni(presentation_config_, candidate_presentation_config_path);
           candidate_preference_.store(fixture_preference(options_.fixture_candidate_layout,
                                                           presentation_config_.layout.value()));
@@ -2872,6 +2990,7 @@ private:
   // only through the settings path below. candidate_preference_ mirrors its layout value
   // for the projection, so no code reads the file or the schema on a keystroke.
   CandidatePresentationConfig presentation_config_;
+  entry::Visits visits_;
   // The stored preference itself, not a derived layout: AutoScroll and Horizontal both
   // resolve to a horizontal row, and the difference between them is the arrangement, so
   // keeping the preference is what stops the two from being confused after a load.

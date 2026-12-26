@@ -156,6 +156,21 @@ inline const char *identity_failure_name(IdentityFailure why) {
 // selection means (commit, partial selection, list rebuild) is decided only by
 // the Fcitx candidate's own select(), and the resulting callbacks come back in
 // the same ordered batch as a key dispatch's would.
+// Application-owned input since the previous dispatch, without key identity.
+enum class ApplicationInput : std::uint8_t { None, Digit, Other };
+
+// Process identity comes from the connection. Only the TIP can classify the
+// focused window or know about unfinished document work.
+struct EntryFacts {
+  bool folder = false;
+  bool pending = false;
+};
+
+struct EntryState {
+  bool active = false; // admission, independent of the display observation
+  std::uint8_t mode = 0;
+};
+
 struct BackendStimulus {
   enum class Type {
     Character,
@@ -206,6 +221,7 @@ struct BackendStimulus {
   // screen that shows three rows therefore turns pages of three, instead of turning pages of
   // five and hiding two of them.
   std::int32_t window_rows = 0;
+  ApplicationInput preceding = ApplicationInput::None;
 };
 
 // Mirror of the Fcitx page contract (fcitx::CandidateLayoutHint, candidatelist.h)
@@ -420,6 +436,9 @@ struct BackendBatch {
   // Client-local only, never serialized. True only for a synthetic Forward
   // when no request bytes were written. Ambiguous delivery remains Reject.
   bool transport_generated = false;
+  // A context given English by Fusion needs current (not historical)
+  // admission across later switches, including a T with no matching K.
+  std::optional<bool> admission;
 };
 // R52: one observed move of a context's engine state — which input method the engine resolves
 // for it, and whether that answer is an active one rather than the group's off slot. The Host
@@ -453,6 +472,8 @@ public:
     mode = 0;
     return bind(binding);
   }
+  virtual std::optional<EntryState> preview(std::uint32_t, EntryFacts) { return std::nullopt; }
+  virtual std::optional<EntryState> enter(Binding, EntryFacts) { return std::nullopt; }
   virtual bool reset(Binding binding) = 0;
   virtual void unbind(Binding binding) = 0;
   virtual bool healthy() const = 0;

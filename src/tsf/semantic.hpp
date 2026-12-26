@@ -108,6 +108,11 @@ public:
   bool real_frontend() const { return real_backend_ != nullptr; }
   // T routing eligibility; real Fcitx consumption is determined only by send().
   bool routes_key(const KeyAction &action) const;
+  void application_handled(const KeyAction &action);
+  void document_changed() { preceding_ = ApplicationInput::Other; }
+  void blocked_input(bool keyboard_closed = false) {
+    preceding_ = keyboard_closed ? ApplicationInput::Other : ApplicationInput::None;
+  }
 
   // Key-callback entry point: classification -> hard policy -> ownership
   // admission -> Mock Backend response -> routing. See SemanticDecision.
@@ -252,6 +257,7 @@ public:
   // protocol incarnation AND a context binding established for that same
   // incarnation and connection.
   bool semantic_ready() const;
+  bool prepare_entry(EntryFacts facts, bool from_key);
   // Current link identity, for observability and tests.
   LinkStatus link_status() const;
 
@@ -365,7 +371,11 @@ private:
     std::uint64_t host_incarnation = 0;
     std::uint64_t connection_generation = 0;
   };
+  ApplicationInput preceding_ = ApplicationInput::None;
   CachedMode cached_mode_;
+  // R53 fallback compares two key reports. Entry admission alone cannot
+  // turn a transport failure into an engine transition (D092 cleanup).
+  std::optional<bool> last_key_active_;
 
   // Whether `cached_mode_` was learned under the Host the link is talking to now. False when
   // nothing has been learned yet, when there is no real backend, and when the link has moved.

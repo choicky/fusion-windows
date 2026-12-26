@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tsf/entry_work.hpp"
+
 // Stage 2.5 real TSF text service (development proof slice).
 //
 // Thin native TSF/COM shell per D072 §1-§3: Windows hard policy, key ownership,
@@ -132,7 +134,7 @@ public:
   ContextEntry *find_entry(ITfContext *pic);
   std::shared_ptr<ContextEntry> hold_entry(ContextEntry *entry);
   ContextEntry *find_entry_alive(void *entry, std::uint64_t generation);
-  bool hard_policy_allows(ContextEntry &entry);
+  bool hard_policy_allows(ContextEntry &entry, bool probe_scope = true);
 
   // The one answer both key-up callbacks use: may this release be relayed at all, and does
   // this context have the resources to settle it. T claims a key-up only when this is true,
@@ -178,6 +180,12 @@ public:
   }
 
 #ifdef FUSION_R69_FIXTURE
+  void fixture_focus(ITfThreadMgr *manager) {
+    thread_mgr_ = ComRef<ITfThreadMgr>(manager);
+    client_id_ = 1;
+    request_entry();
+    drain_entry();
+  }
   void fixture_backend(std::unique_ptr<Backend> backend) { backend_ = std::move(backend); }
   bool fixture_key(ContextEntry &entry, const KeyAction &action) {
     BOOL eaten = FALSE;
@@ -220,6 +228,14 @@ private:
   bool post_deferred_reset_wakeup();
   void close_deferred_reset_window();
   void drain_deferred_resets();
+  void request_entry();
+  void drain_entry();
+  bool prepare_input(ContextEntry &entry, bool from_key);
+  EntryWork entry_work_;
+  bool keyboard_closed() const;
+  std::optional<std::uint8_t> preview_mode_;
+  std::uint64_t preview_connection_ = 0;
+  bool foreground_ = true;
   static constexpr UINT deferred_reset_message = WM_APP + 2;
   static LRESULT CALLBACK deferred_reset_proc(HWND, UINT, WPARAM, LPARAM);
   static bool register_deferred_reset_class();
@@ -242,7 +258,7 @@ private:
   void request_cleanup_sync(ContextEntry &entry);
   // Existing key path, entered after the physical event has been classified.
   void dispatch_key_action(ContextEntry &entry, const KeyAction &action, BOOL *pfEaten,
-                           bool policy_allows, const char *mod);
+                           bool policy_allows, const char *mod, bool entry_ready = true);
   // Enqueue a forwarded physical character on the document FIFO.
   void write_forwarded_character(ContextEntry &entry, char32_t character);
   void handle_owned_state(ContextEntry &entry, const SemanticDecision &decision);

@@ -21,9 +21,17 @@ namespace fusion::ipc {
 // Version 5 adds QuickPhrase set management. A v5 client requires a v5 Host (the handshake
 // refuses a v4 Host with VersionMismatch); a v5 Host keeps serving v1-v4 messages and
 // serves the new ones only after a v5 handshake.
-inline constexpr std::uint32_t settings_api_version = 5;
+// Version 6 adds application input policy and recent applications.
+inline constexpr std::uint32_t settings_api_version = 6;
+inline constexpr std::uint32_t application_api_version = 6;
+inline constexpr char application_uri[] = "fcitx://config/fusion/applications";
+inline constexpr char recent_uri[] = "fcitx://config/fusion/recent";
+
+inline bool application_request(const std::string &uri) {
+  return uri == application_uri || uri == recent_uri;
+}
 inline constexpr std::uint32_t settings_custom_phrases_api_version = 4;
-inline constexpr std::uint32_t settings_quick_phrase_api_version = settings_api_version;
+inline constexpr std::uint32_t settings_quick_phrase_api_version = 5;
 inline constexpr std::size_t max_custom_phrase_rows = 1024;
 inline constexpr std::size_t custom_phrase_revision_length = 65;
 // QuickPhrase bounds, set from the largest shipped set (emoji-eac.mb: 1,957 records,

@@ -48,6 +48,39 @@ internal static class IntegrationTests
         var client = new SettingsClient(endpoint, TimeSpan.FromSeconds(10));
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 
+        var apps = await client.GetConfigAsync(ApplicationCodec.PolicyUri, cancellation.Token)
+            .ConfigureAwait(false);
+        Harness.Check(apps.IsOk && ApplicationCodec.TryPolicy(apps.Value!.Values, out var initial)
+            && initial is { Enabled: true, FirstOnly: false }, "application policy defaults");
+        Harness.Check(apps.Value?.FindRootOption("Rules")?.Properties.TryGet("BuiltIn",
+                out var presets) == true && presets.TryGet("conhost.exe", out var terminal)
+                && terminal.Scalar == "English", "Host supplies built-in defaults outside user rows");
+        var recent = await client.GetConfigAsync(ApplicationCodec.RecentUri, cancellation.Token)
+            .ConfigureAwait(false);
+        Harness.Check(recent.IsOk && ApplicationCodec.TryRecent(recent.Value!.Values, out _),
+            "recent list uses the read-only API 6 snapshot");
+        var sample = ApplicationCodec.Encode(new(true, true, new Dictionary<string, ApplicationState>
+        {
+            ["conhost.exe"] = ApplicationState.Disabled,
+            ["Editor.exe"] = ApplicationState.Chinese
+        }));
+        var saved = await client.SetConfigAsync(ApplicationCodec.PolicyUri, sample, cancellation.Token)
+            .ConfigureAwait(false);
+        Harness.Check(saved.IsOk && saved.Value!.Values.Equals(sample), "application rules round trip");
+        var invalid = await client.SetConfigAsync(ApplicationCodec.RecentUri, sample, cancellation.Token)
+            .ConfigureAwait(false);
+        Harness.CheckEqual(SettingsStatus.Invalid, invalid.Status, "recent applications are read-only");
+        if (apps.IsOk)
+        {
+            var restoredApps = await client.SetConfigAsync(ApplicationCodec.PolicyUri, apps.Value!.Values,
+                cancellation.Token).ConfigureAwait(false);
+            Harness.Check(restoredApps.IsOk, "restore isolated policy");
+        }
+        Harness.Check(!ApplicationCodec.TryRecent(SettingsValue.Map(("1", SettingsValue.Text("a.exe"))),
+            out _), "a gap in the recent list is invalid");
+        Harness.Check(!ApplicationCodec.TryPolicy(SettingsValue.EmptyMap(), out _),
+            "an incomplete policy is invalid");
+
         var pinyinUri = "fcitx://config/inputmethod/pinyin";
         var first = await client.GetConfigAsync(pinyinUri, cancellation.Token).ConfigureAwait(false);
         Harness.CheckEqual(SettingsStatus.Ok, first.Status, "GetConfig succeeds");
@@ -189,13 +222,13 @@ internal static class IntegrationTests
             "the Host reports an invalid or unsupported URI");
         Harness.Check(unknown.Error.Length > 0, "with an explanation");
 
-        Harness.Section("integration: raw cross-language transport 10/12 refusal and 11 success");
+        Harness.Section("integration: raw cross-language transport 10/11/13 refusal and 12 success");
         await VerifyTransportVersionsAsync(endpoint, cancellation.Token).ConfigureAwait(false);
     }
 
     private static async Task VerifyTransportVersionsAsync(string endpoint, CancellationToken token)
     {
-        foreach (var offered in new uint[] { 10u, WireLimits.ProtocolVersion + 1 })
+        foreach (var offered in new uint[] { 10u, 11u, WireLimits.ProtocolVersion + 1 })
         {
             using var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
                                                        PipeOptions.None);
@@ -209,8 +242,8 @@ internal static class IntegrationTests
                 $"raw SettingsHello({offered}) to the C++ Host returns version field 0");
             Harness.Check(BinaryPrimitives.ReadUInt64LittleEndian(payload.AsSpan(12, 8)) == 0UL,
                 $"raw SettingsHello({offered}) to the C++ Host returns session 0");
-            Harness.CheckEqual(5u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
-                $"raw SettingsHello({offered}) still reports settings API 5");
+            Harness.CheckEqual(6u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
+                $"raw SettingsHello({offered}) still reports settings API 6");
             Harness.CheckEqual((byte)SettingsStatus.VersionMismatch, payload[24],
                 $"raw SettingsHello({offered}) status is VersionMismatch");
         }
@@ -225,16 +258,16 @@ internal static class IntegrationTests
             var (type, payload) = await ReadFrameAsync(pipe, token).ConfigureAwait(false);
             Harness.Check(type == (byte)MessageType.SettingsHelloResponse &&
                 BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(8, 4)) == WireLimits.ProtocolVersion,
-                "raw C# SettingsHello(11, 5) succeeds against the C++ v11 Host");
-            Harness.CheckEqual(5u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
-                "matching raw handshake reports settings API 5");
+                "raw C# SettingsHello(12, 6) succeeds against the C++ v12 Host");
+            Harness.CheckEqual(6u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
+                "matching raw handshake reports settings API 6");
             Harness.CheckEqual((byte)SettingsStatus.Ok, payload[24], "matching raw handshake status Ok");
         }
 
         var after = await new SettingsClient(endpoint, TimeSpan.FromSeconds(10))
             .GetSelectionAsync(token).ConfigureAwait(false);
         Harness.CheckEqual(SettingsStatus.Ok, after.Status,
-            "refused raw cross-language clients leave the C++ Host serving matching v11 clients");
+            "refused raw cross-language clients leave the C++ Host serving matching v12 clients");
     }
 
     private static byte[] EncodeSettingsHello(uint protocol, uint api)

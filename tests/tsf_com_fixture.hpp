@@ -40,10 +40,11 @@ template <typename Interface> HRESULT get(Interface *value, Interface **out) {
 class ContextEnumeration final : public TestCom<IEnumTfContexts> {
 public:
   ITfContext *next = nullptr;
+  ITfContext *below = nullptr;
   STDMETHODIMP Next(ULONG count, ITfContext **out, ULONG *fetched) override {
     require(count == 1, "fixture enumerates one stack member at a time");
     *fetched = next ? 1 : 0;
-    return get(std::exchange(next, nullptr), out);
+    return get(std::exchange(next, std::exchange(below, nullptr)), out);
   }
   STDMETHODIMP Clone(IEnumTfContexts **) override { return E_NOTIMPL; }
   STDMETHODIMP Reset() override { return E_NOTIMPL; }
@@ -53,10 +54,12 @@ public:
 class Document final : public TestCom<ITfDocumentMgr> {
 public:
   ITfContext *member = nullptr;
+  ITfContext *below = nullptr;
   STDMETHODIMP GetTop(ITfContext **out) override { return get(member, out); }
-  STDMETHODIMP GetBase(ITfContext **out) override { return get(member, out); }
+  STDMETHODIMP GetBase(ITfContext **out) override { return get(below ? below : member, out); }
   STDMETHODIMP EnumContexts(IEnumTfContexts **out) override {
     enumeration_.next = member;
+    enumeration_.below = below;
     return get<IEnumTfContexts>(&enumeration_, out);
   }
   STDMETHODIMP CreateContext(TfClientId, DWORD, IUnknown *, ITfContext **,
@@ -102,7 +105,7 @@ private:
   Document *document_;
 };
 
-class ThreadManager final : public TestCom<ITfThreadMgr> {
+class ThreadManager : public TestCom<ITfThreadMgr> {
 public:
   ITfDocumentMgr *focused = nullptr;
   STDMETHODIMP GetFocus(ITfDocumentMgr **out) override { return get(focused, out); }

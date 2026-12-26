@@ -442,6 +442,17 @@ void test_protocol() {
                 decoded->type == s.type && decoded->character == s.character &&
                 decoded->keysym == s.keysym && decoded->modifiers == s.modifiers,
             "stimulus round-trip");
+    for (auto fact : {ApplicationInput::None, ApplicationInput::Digit, ApplicationInput::Other}) {
+      s.preceding = fact;
+      buf.clear();
+      serialize(buf, s);
+      auto parsed = deserialize_stimulus(buf.data(), buf.size());
+      require(parsed && parsed->preceding == fact, "application input round-trip");
+      buf.back() = 3;
+      require(!deserialize_stimulus(buf.data(), buf.size()), "unknown application input");
+      buf.pop_back();
+      require(!deserialize_stimulus(buf.data(), buf.size()), "missing application input");
+    }
   }
 
   // Stimulus trailing byte rejection

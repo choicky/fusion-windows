@@ -1,5 +1,6 @@
 #include "fusion/backend.hpp"
 #include "tsf/key_recovery.hpp"
+#include "tsf/entry_work.hpp"
 #include "tsf/semantic.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -223,6 +224,13 @@ void fallback() {
 class CountingBackend final : public Backend {
 public:
   int reset_calls = 0;
+  int entries = 0;
+  bool active = false;
+  std::optional<EntryState> enter(Binding, EntryFacts) override {
+    ++entries;
+    require(reset_calls == 1, "entry overtook the terminated composition reset");
+    return EntryState{active, 0};
+  }
   Binding last_reset{};
   bool bind(Binding) override { return true; }
   bool reset(Binding binding) override {
@@ -250,6 +258,41 @@ public:
 // first boundary outside the session runs it. Both orders are checked, because the shell has
 // no way to know which one a real application will produce.
 void reset_after_external_termination() {
+  for (bool delivered : {false, true}) {
+    for (int calls = 1; calls <= 3; ++calls) {
+      CountingBackend server;
+      SemanticController c(1200, 64, server);
+      EntryWork work;
+      int posted = 0;
+      auto post = [&] { ++posted; return delivered; };
+      c.note_composition_terminated();
+      work.request(post);
+      work.request(post);
+      require(server.reset_calls == 0 && server.entries == 0 && posted == (delivered ? 1 : 2),
+              "focus does not synchronously dispatch");
+      auto prepare = [&] {
+        if (work.due()) {
+          require(c.prepare_entry({}, true), "key-first entry");
+          work.consume(work.generation());
+        }
+      };
+      const auto letter = physical('n');
+      if (calls & 1) {
+        prepare();
+        require(!c.engine_has_work_for(letter), "English T must leave the first character alone");
+      }
+      if (calls & 2)
+        prepare();
+      require(server.entries == 1 && !work.wake() && server.reset_calls == 1,
+              "one reset then one exchange including failed post fallback");
+      server.active = true;
+      work.request(post);
+      require(work.wake() && c.prepare_entry({}, false) && c.engine_has_work_for(letter),
+              "entry into Chinese replaces a stale inactive report before T");
+      require(c.begin_key(letter, true).eaten, "first letter composes in Chinese");
+      c.destroy();
+    }
+  }
   {
     // The order the owner hit: focus left the document and this context never received another
     // key. Nothing but a boundary can reset it, and only one boundary may.
@@ -1259,6 +1302,81 @@ int main() {
         require(d.eaten && symbol_doc.committed == row.expected,
                 "the engine no longer converts punctuation the way it did");
         symbols.destroy();
+      }
+      {
+        auto closed = make_fcitx_backend();
+        SemanticController c(976, 64, *closed);
+        Document closedDoc;
+        // The engine has already seen a digit. Native typing while closed
+        // must invalidate it even though no Send occurs until reopening.
+        require(!c.begin_key(physical('3'), true).eaten && c.finish_pass(), "native digit");
+        c.blocked_input(true);
+        closedDoc.apply(c, c.begin_key(physical('.'), true));
+        require(closedDoc.committed == "。", "Ctrl+Space closed typing clears engine digit");
+        c.destroy();
+      }
+      for (int delivery = 1; delivery <= 3; ++delivery) {
+        auto runtime = make_fcitx_backend();
+        SemanticController c(976, 64, *runtime);
+        Document returnDoc;
+        auto toggle = [&] {
+          auto key = translate_key(kVkLShift, false, false, false);
+          c.begin_key(key, true);
+          key.release = true;
+          require(c.routes_release(key), "English toggle release");
+          c.release_key(key);
+        };
+        toggle();
+        auto digit = physical('3');
+        if (delivery & 1) {
+          require(!c.engine_has_work_for(digit), "English native digit in T");
+          c.application_handled(digit);
+        }
+        if (delivery & 2)
+          require(!c.begin_key(digit, true).eaten && c.finish_pass(), "English native digit in K");
+        toggle();
+        returnDoc.apply(c, c.begin_key(symbol_key('.'), true));
+        require(returnDoc.committed == ".", "digit in English survives return to Chinese");
+        c.destroy();
+      }
+      // R88: the preceding application key may arrive in T alone, K alone or both.
+      for (const auto &row : punctuated) {
+        if (row.key != '.' && row.key != ',' && row.key != ':')
+          continue;
+        auto runtime = make_fcitx_backend();
+        for (auto vk : {std::uint32_t('3'), kVkNumpad0 + 3}) {
+          for (int delivery = 1; delivery <= 3; ++delivery) {
+            for (int clear = 0; clear <= 4; ++clear) {
+              SemanticController c(977, 64, *runtime);
+              Document punctDoc;
+              auto pass = [&](KeyAction key) {
+                if (delivery & 1) {
+                  require(!c.routes_key(key) || !c.engine_has_work_for(key), "R88 idle T");
+                  c.application_handled(key);
+                  c.application_handled(key);
+                }
+                if (delivery & 2) {
+                  auto result = c.begin_key(key, true);
+                  require(!result.eaten && result.frontend.empty(), "R88 idle K");
+                  require(c.finish_pass(), "R88 application barrier");
+                }
+              };
+              pass(translate_key(vk, false, false, false, '3'));
+              if (clear == 1 || clear == 2)
+                pass(translate_key(clear == 1 ? kVkReturn : kVkBack, false, false, false));
+              if (clear == 3)
+                c.document_changed();
+              if (clear == 4)
+                pass(translate_key(vk, true, false, false));
+              if (row.key == ':')
+                c.application_handled(translate_key(kVkLShift, false, false, false));
+              punctDoc.apply(c, c.begin_key(symbol_key(row.key), true));
+              require(punctDoc.committed == (clear ? std::string(row.expected) : std::string(1, row.key)),
+                      "R88 real-engine punctuation after application input");
+              c.destroy();
+            }
+          }
+        }
       }
       // (e) Composing: a declined symbol commits the candidate first and then delivers
       // itself, in that order — the engine's own commit is not disturbed.

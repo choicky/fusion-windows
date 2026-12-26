@@ -76,7 +76,8 @@ namespace fusion::ipc {
 // 10: dictionary import carries a required initial enabled state.
 // 11: BindResponse appends a mode byte after acceptance; SendResponse uses bits 1-7 of
 //     the existing activity byte for the independent input-mode code.
-inline constexpr std::uint32_t protocol_version = 11;
+// 12: entry, admission and preceding application-key state.
+inline constexpr std::uint32_t protocol_version = 12;
 
 // Size of the Stage 4B response envelope (one host_incarnation field).
 inline constexpr std::size_t response_envelope_size = 8;
@@ -167,13 +168,15 @@ enum class MessageType : std::uint8_t {
   SettingsRestoreQuickPhraseSetResponse = 0x2E,
   SettingsSetQuickPhraseSetEnabledRequest = 0x2F,
   SettingsSetQuickPhraseSetEnabledResponse = 0x30,
+  EntryRequest = 0x31,
+  EntryResponse = 0x32,
 };
 
 // The transport admits frames up to the last message type it defines. Adding a type
 // without raising this bound makes the frame unreadable ("invalid data") rather than
 // unknown, which is why the two move together.
 inline constexpr std::uint8_t max_message_type =
-    static_cast<std::uint8_t>(MessageType::SettingsSetQuickPhraseSetEnabledResponse);
+    static_cast<std::uint8_t>(MessageType::EntryResponse);
 
 // The frame bound for the QuickPhrase messages that carry a whole set: the read reply,
 // the save request, and the save/restore replies, each of which carries the full
@@ -301,6 +304,7 @@ inline void serialize(std::vector<std::uint8_t> &buf, const BackendStimulus &s) 
   detail::write_u32(buf, s.modifiers);
   detail::write_u32(buf, static_cast<std::uint32_t>(s.candidate_index));
   detail::write_u32(buf, static_cast<std::uint32_t>(s.window_rows));
+  detail::write_u8(buf, static_cast<std::uint8_t>(s.preceding));
 }
 
 inline std::optional<BackendStimulus> deserialize_stimulus(const std::uint8_t *data,
@@ -314,6 +318,9 @@ inline std::optional<BackendStimulus> deserialize_stimulus(const std::uint8_t *d
   auto modifiers = r.read_u32();
   auto index_bits = r.read_u32();
   auto window_rows = r.read_u32();
+  auto preceding = r.read_u8();
+  if (!preceding || *preceding > static_cast<std::uint8_t>(ApplicationInput::Other))
+    return std::nullopt;
   if (!binding || !stimulus_id || !type_byte || !character || !keysym || !modifiers ||
       !index_bits || !window_rows || !r.at_end())
     return std::nullopt;
@@ -350,6 +357,9 @@ inline std::optional<BackendStimulus> deserialize_stimulus(const std::uint8_t *d
   s.modifiers = *modifiers;
   s.candidate_index = index;
   s.window_rows = static_cast<std::int32_t>(*window_rows);
+  s.preceding = static_cast<ApplicationInput>(*preceding);
+  if (s.preceding != ApplicationInput::None && s.type > BackendStimulus::Type::Return)
+    return std::nullopt;
   return s;
 }
 
@@ -598,7 +608,11 @@ inline void serialize(std::vector<std::uint8_t> &buf, const BackendBatch &batch)
   detail::write_u64(buf, batch.backend_session_id);
   serialize(buf, batch.binding);
   detail::write_u64(buf, batch.stimulus_id);
-  detail::write_u8(buf, static_cast<std::uint8_t>(batch.disposition));
+  // The low two bits retain the disposition. Bits 2-3 carry optional
+  // admission (absent, English, Chinese); no growth of a full-size batch.
+  const auto state = batch.admission ? (*batch.admission ? 2u : 1u) : 0u;
+  detail::write_u8(buf, static_cast<std::uint8_t>(static_cast<unsigned>(batch.disposition) |
+                                                  (state << 2)));
   detail::write_u8(buf, static_cast<std::uint8_t>(
                             (batch.context_was_active ? 1u : 0u) |
                             ((static_cast<std::uint8_t>(batch.mode) & input_mode_bits_mask) << 1)));
@@ -618,7 +632,10 @@ inline std::optional<BackendBatch> deserialize_batch(const std::uint8_t *data, s
   if (!session_id || !binding || !stimulus_id || !disp_byte || !was_active_byte || !op_count ||
       *op_count > max_vector_length)
     return std::nullopt;
-  if (*disp_byte > static_cast<std::uint8_t>(BackendBatch::Disposition::Reject))
+  const auto disposition = *disp_byte & 3u;
+  const auto admission = *disp_byte >> 2;
+  if (admission > 2 || disposition > static_cast<unsigned>(BackendBatch::Disposition::Reject) ||
+      (admission && disposition == static_cast<unsigned>(BackendBatch::Disposition::Reject)))
     return std::nullopt;
   std::vector<BackendOperation> operations;
   operations.reserve(*op_count);
@@ -634,11 +651,34 @@ inline std::optional<BackendBatch> deserialize_batch(const std::uint8_t *data, s
   batch.backend_session_id = *session_id;
   batch.binding = *binding;
   batch.stimulus_id = *stimulus_id;
-  batch.disposition = static_cast<BackendBatch::Disposition>(*disp_byte);
+  batch.disposition = static_cast<BackendBatch::Disposition>(disposition);
+  if (admission)
+    batch.admission = admission == 2;
   batch.context_was_active = (*was_active_byte & 1u) != 0;
   batch.mode = static_cast<std::uint8_t>((*was_active_byte >> 1) & input_mode_bits_mask);
   batch.operations = std::move(operations);
   return batch;
+}
+
+inline void serialize_entry(std::vector<std::uint8_t> &out, Binding binding, EntryFacts facts) {
+  serialize(out, binding);
+  detail::write_u8(out, (facts.folder ? 1 : 0) | (facts.pending ? 2 : 0));
+}
+
+inline std::optional<std::pair<Binding, EntryFacts>>
+read_entry(const std::vector<std::uint8_t> &payload) {
+  detail::Reader r(payload.data(), payload.size());
+  auto binding = r.read_binding();
+  auto flags = r.read_u8();
+  if (!binding || !flags || *flags > 3 || !r.at_end())
+    return std::nullopt;
+  return std::pair{*binding, EntryFacts{(*flags & 1) != 0, (*flags & 2) != 0}};
+}
+
+inline std::vector<std::uint8_t> entry_reply(std::optional<EntryState> state) {
+  if (!state)
+    return {0, 0};
+  return {static_cast<std::uint8_t>(state->active ? 2 : 1), state->mode};
 }
 
 // R76 v11 BindResponse body (after the 8-byte Host incarnation envelope): the acceptance

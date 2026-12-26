@@ -421,6 +421,30 @@ void HostServer::Connection::run() {
       break;
     }
     switch (frame->type) {
+    case MessageType::EntryRequest: {
+      const auto entry = read_entry(frame->payload);
+      if (settings_capable || !entry) {
+        pipe->disconnect_client();
+        break;
+      }
+      std::optional<EntryState> state;
+      auto it = context_map.find(entry->first.context);
+      if (entry->first == Binding{} && !entry->second.pending) {
+        std::lock_guard lock(backend_mutex);
+        state = backend.preview(pipe->client_pid(), entry->second);
+        health.observe(backend);
+      } else if (it != context_map.end()) {
+        auto binding = entry->first;
+        binding.context = it->second.context;
+        if (binding == it->second) {
+          std::lock_guard lock(backend_mutex);
+          state = backend.enter(binding, entry->second);
+          health.observe(backend);
+        }
+      }
+      send_response(MessageType::EntryResponse, entry_reply(state));
+      break;
+    }
     case MessageType::BindRequest:
       if (settings_capable) {
         pipe->disconnect_client();
@@ -663,7 +687,7 @@ void HostServer::Connection::handle_settings_get_config(
     return;
   }
   const auto uri = deserialize_settings_get_request(payload.data(), payload.size());
-  if (!uri) {
+  if (!uri || (application_request(*uri) && settings_client_api < application_api_version)) {
     pipe->disconnect_client();
     return;
   }
@@ -688,7 +712,8 @@ void HostServer::Connection::handle_settings_set_config(
   }
   std::string uri;
   SettingsValue values;
-  if (!deserialize_settings_set_request(payload.data(), payload.size(), uri, values)) {
+  if (!deserialize_settings_set_request(payload.data(), payload.size(), uri, values) ||
+      (application_request(uri) && settings_client_api < application_api_version)) {
     pipe->disconnect_client();
     return;
   }

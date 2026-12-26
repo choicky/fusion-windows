@@ -26,6 +26,8 @@
 // and refuses to run when APPDATA is not inside the root.
 
 #include "fusion/backend.hpp"
+#include "fusion/settings_protocol.hpp"
+#include "tsf/semantic.hpp"
 
 #include <crtdbg.h>
 #include <windows.h>
@@ -510,7 +512,286 @@ std::filesystem::path global_config_file(const std::filesystem::path &root) {
   return {};
 }
 
-void run() {
+// Every dispatch carries the panel snapshot, even an idle Forward. It must
+// be the sole operation and hide the panel, with no document work.
+bool idle_forward(const BackendBatch &batch) {
+  return batch.disposition == BackendBatch::Disposition::Forward && batch.operations.size() == 1 &&
+         batch.operations.front().type == BackendOperation::Type::CandidateSnapshot &&
+         batch.operations.front().page && batch.operations.front().page->panel_empty();
+}
+
+// Only called after the original guarded sections have created both files
+// inside the named fixture. No process uses either file between starts.
+void check_application_state() {
+  std::string error;
+  SettingsSnapshot snapshot;
+  const char *global = "fcitx://config/global";
+  {
+    Driver d{FcitxBackendOptions{true}};
+    auto &host = *d.backend;
+    require(host.settings_get_config(global, snapshot, error) == SettingsStatus::Ok &&
+                stored_scalar(snapshot, "ActiveByDefault") == "True", "migration starts Chinese");
+    bool found = false;
+    for (const auto &type : snapshot.types)
+      for (const auto &option : type.options)
+        if (option.name == "ActiveByDefault")
+          found = option.default_value.scalar == "True";
+    require(found, "Restore default is Chinese");
+    auto policy = SettingsValue::object();
+    policy.entries["Enabled"] = SettingsValue::string("True");
+    policy.entries["FirstOnly"] = SettingsValue::string("False");
+    policy.entries["Rules"] = value_tree("Settings_Save_While_Composing.EXE", "English");
+    require(host.settings_set_config(ipc::application_uri, policy, snapshot, error) ==
+                SettingsStatus::Ok, "save a listed application");
+    require(host.settings_set_config(global, nested_value_tree("Behavior", "ShareInputState", "All"),
+                                     snapshot, error) == SettingsStatus::Ok, "reload sharing");
+    const auto preview = host.preview(GetCurrentProcessId(), {});
+    require(preview && !preview->active &&
+                preview->mode == static_cast<std::uint8_t>(InputModeCode::Inactive),
+            "listed visit before first bind supplies English for display");
+    require(host.settings_get_config(ipc::recent_uri, snapshot, error) == SettingsStatus::Ok &&
+                snapshot.values.entries.empty(), "visiting alone never records input");
+    const Binding unknown = d.binding;
+    d.binding.context++;
+    host.note_context_owner(d.binding.context, d.binding.context, GetCurrentProcessId());
+    require(host.bind(d.binding), "listed window bind");
+    auto mode = [&](Binding b) {
+      auto state = host.enter(b, {});
+      require(state.has_value(), "real entry");
+      return state->active;
+    };
+    BackendStimulus quote{d.binding, 0, BackendStimulus::Type::Character, '"'};
+    quote.keysym = '"';
+    require(Driver::committed(d.send(quote)) == "“", "open quotation before entry");
+    host.take_engine_state_changes();
+    require(!mode(d.binding), "case-insensitive English entry");
+    const auto changes = host.take_engine_state_changes();
+    require(changes.size() == 1 && !changes.front().active,
+            "R52 sees only the real transition to English");
+    require(mode(unknown), "listed application cannot spread English to another window");
+    BackendStimulus letter{d.binding, 0, BackendStimulus::Type::Character, 'n'};
+    letter.keysym = 'n';
+    auto pass = d.send(letter);
+    require(idle_forward(pass),
+            "first English K must neither compose nor commit");
+    require(host.settings_get_config(ipc::recent_uri, snapshot, error) == SettingsStatus::Ok &&
+                snapshot.values.entries.size() == 1, "recent application recorded once");
+    BackendStimulus shift{d.binding, 0, BackendStimulus::Type::Return};
+    shift.keysym = 0xffe1;
+    d.send(shift);
+    shift.type = BackendStimulus::Type::KeyRelease;
+    auto released = d.send(shift);
+    require(released.context_was_active && mode(d.binding),
+            "manual Shift remains active across repeat focus events");
+    require(Driver::committed(d.send(quote)) == "”", "quotation closes across English entry");
+    auto save_rules = [&] {
+      require(host.settings_set_config(ipc::application_uri, policy, snapshot, error) ==
+                  SettingsStatus::Ok, "change rules");
+    };
+    save_rules();
+    policy.entries["Rules"].entries["other.exe"] = SettingsValue::string("English");
+    save_rules();
+    require(mode(d.binding), "unchanged and unrelated rules preserve manual switch");
+    const Binding dialog{8303, 1, 1};
+    host.note_context_owner(dialog.context, dialog.context, GetCurrentProcessId());
+    require(host.bind(dialog) && mode(dialog), "dialog inherits listed state");
+    require(d.send(letter).disposition == BackendBatch::Disposition::Consumed,
+            "first Chinese key composes");
+    policy.entries["Rules"] = value_tree("settings_save_while_composing.exe", "Chinese");
+    save_rules();
+    policy.entries["Rules"] = value_tree("settings_save_while_composing.exe", "English");
+    save_rules();
+    auto check_idle = [&] {
+      auto key = letter;
+      key.binding = dialog;
+      key.stimulus_id = d.next++;
+      require(idle_forward(host.send(key)), "idle dialog switched without a new entry");
+    };
+    check_idle();
+    const auto pending = host.enter(d.binding, {false, true});
+    require(pending && pending->active, "rule change leaves unfinished input in Chinese");
+    policy.entries["Enabled"] = SettingsValue::string("False");
+    save_rules();
+    check_idle();
+    policy.entries["Rules"] = SettingsValue::object();
+    save_rules();
+    check_idle();
+    require(host.reset(d.binding), "clear fixture");
+    require(host.settings_set_config(global, nested_value_tree("Behavior", "ActiveByDefault", "False"),
+                                     snapshot, error) == SettingsStatus::Ok, "explicit English default");
+  }
+  {
+    Driver next{FcitxBackendOptions{true}};
+    require(next.backend->settings_get_config(global, snapshot, error) == SettingsStatus::Ok &&
+                stored_scalar(snapshot, "ActiveByDefault") == "False", "migration never repeats");
+    require(next.backend->settings_get_config(ipc::recent_uri, snapshot, error) == SettingsStatus::Ok &&
+                snapshot.values.entries.empty(), "recent applications are session-only");
+    BackendStimulus first{next.binding, 0, BackendStimulus::Type::Character, 'n'};
+    first.keysym = 'n';
+    const auto reply = next.send(first);
+    require(idle_forward(reply),
+            "never-active English context passes first character");
+  }
+}
+
+// Run in the guarded writable fixture. Every row starts a new engine so
+// the application visit and AltTrigger history cannot leak across rows.
+void temporary_switch_matrix() {
+  using namespace fusion::tsf;
+  enum class Origin { Entry, Default, Shared };
+  int cases = 0;
+  for (auto origin : {Origin::Entry, Origin::Default, Origin::Shared}) {
+    for (int binding = 0; binding < 3; ++binding) {
+      for (int delivery = 1; delivery <= 3; ++delivery) {
+        ++cases;
+        auto host = make_fcitx_backend(FcitxBackendOptions{true});
+        SettingsSnapshot snapshot;
+        std::string error;
+        auto save = [&](const char *uri, const SettingsValue &values) {
+          require(host->settings_set_config(uri, values, snapshot, error) == SettingsStatus::Ok,
+                  "switch fixture configuration");
+        };
+        auto global = nested_value_tree("Behavior", "ActiveByDefault",
+                                        origin == Origin::Default ? "False" : "True");
+        global.entries["Behavior"].entries["ShareInputState"] = SettingsValue::string("All");
+        global.entries["Hotkey"] = SettingsValue::object();
+        global.entries["Hotkey"].entries["AltTriggerKeys"] = binding == 2
+            ? SettingsValue::object() : value_tree("0", binding ? "Shift_R" : "Shift_L");
+        save("fcitx://config/global", global);
+        auto policy = value_tree("Enabled", origin == Origin::Entry ? "True" : "False");
+        policy.entries["FirstOnly"] = SettingsValue::string("False");
+        policy.entries["Rules"] = value_tree("settings_save_while_composing.exe", "English");
+        save(ipc::application_uri, policy);
+        auto tap = [&](SemanticController &c, bool right) {
+          auto key = translate_key(right ? kVkRShift : kVkLShift, false, false, false);
+          require(c.engine_has_work_for(key), "modifier admission");
+          auto press = c.begin_key(key, true);
+          require(press.frontend.empty(), "no text from press");
+          key.release = true;
+          require(c.routes_release(key), "modifier release routed");
+          auto release = c.release_key(key);
+          require(release.frontend.empty() && (!release.page || release.page->panel_empty()),
+                  "no text or panel from idle toggle");
+        };
+        const auto letter = translate_key('N', false, false, false, 'n');
+        auto check_letter = [&](SemanticController &c, bool chinese) {
+          if (delivery & 1) {
+            const bool claim = c.routes_key(letter) && c.engine_has_work_for(letter);
+            require(claim == chinese, "first T after temporary switch");
+            if (!claim)
+              c.application_handled(letter);
+          }
+          if (delivery & 2) {
+            auto answer = c.begin_key(letter, true);
+            if (chinese) {
+              require(answer.eaten && !answer.forward && !answer.frontend.empty(),
+                      "first Chinese K composes");
+              for (const auto &work : answer.frontend)
+                require(work.operation.type == BackendOperation::Type::SetPreedit &&
+                            c.settle_state(work.key, EditResult::AppliedReadback) == Result::Accepted,
+                        "only preedit after first Chinese K");
+              c.note_composition_terminated();
+              require(c.flush_backend_reset(ResetSource::Terminated).ok, "finish fixture preedit");
+            } else {
+              require(!answer.eaten && answer.forward && answer.frontend.empty() && c.finish_pass(),
+                      "first English K stays native");
+            }
+          }
+        };
+        host->note_context_owner(51, 51, GetCurrentProcessId());
+        SemanticController c(51, 64, *host);
+        if (origin == Origin::Shared) {
+          require(c.prepare_entry({}, false), "recipient starts active");
+          host->note_context_owner(52, 52, GetCurrentProcessId());
+          SemanticController source(52, 64, *host);
+          require(source.prepare_entry({}, false), "sharing source");
+          // Even with no temporary key configured, establish a real shared
+          // English state, then remove the temporary key before the visit.
+          if (binding == 2) {
+            auto with_key = global;
+            with_key.entries["Hotkey"].entries["AltTriggerKeys"] = value_tree("0", "Shift_L");
+            save("fcitx://config/global", with_key);
+          }
+          tap(source, binding == 1);
+          if (binding == 2)
+            save("fcitx://config/global", global);
+          source.destroy();
+        }
+        require(c.prepare_entry({}, delivery != 1), "English entry before first key");
+        host->take_engine_state_changes();
+        require(c.prepare_entry({}, false) && host->take_engine_state_changes().empty(),
+                "no false R52 transition on repeated entry");
+        check_letter(c, false);
+        for (int step = 0; step < 3; ++step) {
+          tap(c, binding == 1 || (binding == 2 && step == 1));
+          check_letter(c, binding != 2 && step != 1);
+        }
+        c.destroy();
+      }
+    }
+  }
+  require(cases == 27, "all switch cases executed");
+  std::printf("PASS temporary switch: %d cases\n", cases);
+}
+
+void application_sections(const std::filesystem::path &root) {
+  const auto global = global_config_file(root);
+  require(!global.empty(), "isolated global file");
+  const auto marker = global.parent_path() / "conf" / "fusion-application-state.conf";
+  auto read = [](const auto &path) {
+    std::ifstream in(path, std::ios::binary);
+    require(in.good(), "isolated file exists");
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  auto write = [](const auto &path, const std::string &content) {
+    std::ofstream out(path, std::ios::binary);
+    out << content;
+    out.close();
+    require(out.good(), "write isolated fixture");
+  };
+  const auto original = read(global), original_policy = read(marker);
+  check_application_state();
+  temporary_switch_matrix();
+  auto start = [&] {
+    Driver d{FcitxBackendOptions{true}};
+    SettingsSnapshot view;
+    std::string error;
+    require(d.backend->settings_get_config("fcitx://config/global", view, error) ==
+                SettingsStatus::Ok && stored_scalar(view, "ActiveByDefault") == "True",
+            "migration always starts Chinese");
+    require(d.backend->settings_get_config(ipc::application_uri, view, error) == SettingsStatus::Ok &&
+                view.values.entries.at("Rules").entries.size() == 1 &&
+                view.values.entries.at("Rules").entries.contains("ok.exe"),
+            "ignore only the malformed rule");
+  };
+  for (int i = 0; i < 5; ++i) {
+    write(global, i == 0 ? "[Behavior]\n" : i == 1 ? "[Behavior]\nActiveByDefault=True\n"
+                                                    : "[Behavior]\nActiveByDefault=False\n");
+    write(marker, "[Rules/0]\nName=bad.exe\nState=invalid\n[Rules/1]\nName=ok.exe\nState=English\n");
+    if (i >= 3) {
+      const auto &target = i == 3 ? global : marker;
+      HANDLE lock = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+      require(lock != INVALID_HANDLE_VALUE, "hold migration target");
+      try {
+        start();
+      } catch (...) {
+        CloseHandle(lock);
+        throw;
+      }
+      CloseHandle(lock);
+      require(read(marker).find("Migrated=True") == std::string::npos, "no premature marker");
+    }
+    start();
+    require(read(global).find("ActiveByDefault=True") != std::string::npos &&
+                read(marker).find("Migrated=True") != std::string::npos, "migration durable");
+  }
+  write(global, original);
+  write(marker, original_policy);
+  std::puts("PASS migration: 5 cases");
+}
+
+std::filesystem::path run() {
   Driver driver{FcitxBackendOptions{/*user_path=*/true}};
   const auto root = std::filesystem::weakly_canonical(env_value("FUSION_TEST_SETTINGS_PROFILE"));
 
@@ -543,6 +824,7 @@ void run() {
 
   require(sections == expected_sections,
           "every section of this check ran; a skipped one would leave its promise unmeasured");
+  return root;
 }
 
 // The profile this writes into must be the throwaway one. Two independent facts are checked:
@@ -583,7 +865,7 @@ int main() {
   }
 
   try {
-    run();
+    application_sections(run());
     std::printf("settings_save_while_composing: all sections passed\n");
     return 0;
   } catch (const std::exception &exception) {

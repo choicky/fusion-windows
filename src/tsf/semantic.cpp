@@ -235,6 +235,26 @@ bool SemanticController::semantic_ready() const {
          bound_connection_ == link.connection_generation;
 }
 
+bool SemanticController::prepare_entry(EntryFacts facts, bool from_key) {
+  if (!real_backend_)
+    return true;
+  // Only a key can initiate recovery. A failed exchange cannot fall through
+  // into a second synchronous attempt in begin_real_key.
+  if (!semantic_ready() && (!from_key || !ensure_semantic_ready()))
+    return false;
+  if (const auto reset = flush_backend_reset(ResetSource::FocusOut); reset.issued && !reset.ok)
+    return false;
+  const auto link = link_status();
+  const auto epoch = mode_epoch_;
+  facts.pending |= !pending_.empty() || engine_has_composition_work();
+  const auto state = real_backend_->enter(core_.binding(), facts);
+  if (!state || epoch != mode_epoch_ || !semantic_ready())
+    return false;
+  cached_mode_ = CachedMode{state->active, link.host_incarnation, link.connection_generation};
+  record_bind_mode_sample(state->mode, link);
+  return true;
+}
+
 void SemanticController::fence_previous_incarnation() {
   stale_projection_ = true;
   // Host-provided semantic projection from the previous incarnation must never
@@ -250,6 +270,7 @@ void SemanticController::fence_previous_incarnation() {
   // A new Host starts from the profile, so the shell is back to knowing nothing about this
   // context until its first batch speaks for it.
   cached_mode_ = CachedMode{};
+  last_key_active_.reset();
   invalidate_mode_sample();
   // The previous incarnation's candidate page is not the new one's projection;
   // it must not be displayed or acted on after the link moved.
@@ -320,7 +341,7 @@ bool SemanticController::ensure_semantic_ready() {
 
 bool SemanticController::routes_key(const KeyAction &action) const {
   // Key-class eligibility only. Readiness is deliberately not part of it: it is
-  // re-established (reconnect + rebind) only on the K path, and an application
+  // re-established by the key-first entry gate or the K path. An application
   // that consults T skips K after a FALSE, so a readiness term here would leave a
   // non-ready context unrecoverable in such applications. K still requires
   // readiness before admission and fails open without it.
@@ -363,6 +384,7 @@ SemanticDecision SemanticController::begin_real_key(const KeyAction &action, boo
   }
   retire_terminals();
   if (!routes_key(action)) {
+    application_handled(action);
     decision.route = SemanticDecision::Route::FailOpen;
     return decision;
   }
@@ -407,7 +429,14 @@ SemanticDecision SemanticController::begin_real_key(const KeyAction &action, boo
     return decision;
   }
   decision.symbolic = "fcitx:" + std::to_string(stimulus.keysym);
+  // A bare modifier is transparent even if the corresponding release toggles the engine.
+  if (!modifier_identity(action.virtual_key, 0, false)) {
+    stimulus.preceding = preceding_;
+    preceding_ = ApplicationInput::None;
+  }
   dispatch_real(stimulus, decision, engine_has_work_for(action));
+  if (decision.forward)
+    application_handled(action);
   if ((action.keysym == kKeysymShiftL || action.keysym == kKeysymShiftR) &&
       decision.route != SemanticDecision::Route::CancelledRecovery &&
       decision.backend_session_id != 0) {
@@ -686,7 +715,7 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   // R53 rule 1's cached activity report before this batch. The fallback below compares
   // the report T used for this key with the new batch's report.
   const std::optional<bool> context_was_active_before =
-      cached_mode_is_current() ? cached_mode_.active : std::nullopt;
+      cached_mode_is_current() ? last_key_active_ : std::nullopt;
   decision.forward = engine_declined;
   decision.transport_generated = batch.transport_generated;
   decision.eaten = !decision.forward;
@@ -777,9 +806,11 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   // batch returned above and records nothing.
   if (is_key_stimulus(stimulus.type)) {
     const LinkStatus link = real_backend_->link_status();
-    if (link.state == LinkState::Established)
-      cached_mode_ = CachedMode{batch.context_was_active, link.host_incarnation,
-                                link.connection_generation};
+    if (link.state == LinkState::Established) {
+      last_key_active_ = batch.context_was_active;
+      cached_mode_ = CachedMode{batch.admission.value_or(batch.context_was_active),
+                                link.host_incarnation, link.connection_generation};
+    }
   }
   // R76: publish this dispatch's indicator mode sample only for the exact
   // matching session/binding/stimulus/Host/link identity; never from a rejected,
@@ -1011,6 +1042,14 @@ bool SemanticController::engine_has_work_for(const KeyAction &action) const {
   if (!editing_key_needs_composition(action))
     return true;
   return engine_has_composition_work();
+}
+
+// Overwrite, never accumulate. A repeated T, or K forwarding the same
+// application-owned press, yields exactly the same fact.
+void SemanticController::application_handled(const KeyAction &action) {
+  if (!action.release && !modifier_identity(action.virtual_key, 0, false))
+    preceding_ = !action.modified && is_candidate_digit(action) ? ApplicationInput::Digit
+                                                               : ApplicationInput::Other;
 }
 
 bool SemanticController::is_candidate_digit(const KeyAction &action) {

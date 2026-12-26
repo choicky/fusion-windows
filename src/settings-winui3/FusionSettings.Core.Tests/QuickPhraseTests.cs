@@ -271,13 +271,22 @@ internal static class QuickPhraseTests
         var client = new SettingsClient(endpoint, TimeSpan.FromSeconds(10));
         var list = await client.ListQuickPhraseSetsAsync(token).ConfigureAwait(false);
         Harness.CheckEqual(SettingsStatus.VersionMismatch, list.Status,
-            "the v5 client is refused before it sends a request");
+            "the v6 client is refused before it sends a request");
         Harness.Check(list.Value is null, "no quick phrase data is accepted from a v4 Host");
     }
 
     private static async Task CheckOlderClientsAsync(string endpoint, CancellationToken token)
     {
-        Harness.Section("quick phrase v5 Host preserves older Settings APIs");
+        Harness.Section("quick phrase v6 Host preserves older Settings APIs");
+        foreach (var uri in new[] { ApplicationCodec.PolicyUri, ApplicationCodec.RecentUri })
+            Harness.CheckEqual<SettingsStatus?>(null, await ExchangeStatusAsync(endpoint,
+                WireLimits.QuickPhraseApiVersion, MessageType.SettingsGetConfigRequest,
+                MessageType.SettingsGetConfigResponse, SettingsCodec.EncodeGetConfig(uri), token)
+                .ConfigureAwait(false), "v5 cannot request v6 application data");
+        Harness.CheckEqual<SettingsStatus?>(SettingsStatus.Ok, await ExchangeStatusAsync(endpoint,
+            WireLimits.QuickPhraseApiVersion, MessageType.SettingsListQuickPhraseSetsRequest,
+            MessageType.SettingsListQuickPhraseSetsResponse, [], token).ConfigureAwait(false),
+            "v5 can still list quick phrase sets");
         for (uint api = 1; api <= 4; ++api)
         {
             Harness.CheckEqual(SettingsStatus.Ok, await ExchangeStatusAsync(endpoint, api,
