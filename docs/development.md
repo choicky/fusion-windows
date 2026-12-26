@@ -23,7 +23,7 @@ repository entry point only.
 - `include/fusion/core.hpp` — portable FusionCore public model (Key/Kind/Result/Ticket, …).
 - `include/fusion/host.hpp` — Stage 2 `fusion::Host` Host-side boundary (backend `Intent` → Core operations).
 - `include/fusion/backend.hpp` — Stage 3B/4A/5 `fusion::Backend` interface and `BackendStimulus`/`BackendBatch`/`BackendOperation` types, plus the Stage 5 `CandidatePage`/`CandidateEntry`/`CandidateLayout` page projection and the non-key candidate action stimulus types. R76 part 1 defines the input-mode enum once at this lowest shared layer (`InputModeCode` unknown=0, inactive=1, shuangpin=2, pinyin=3, other active=4, `input_mode_bits_mask=0x7F`, `classify_input_mode`) plus `Backend::bind_with_mode` and `BackendBatch::mode` for display-only mode transport (legacy `context_was_active` unchanged).
-- `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is defined there (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows; later revisions up to 10 added dictionary/settings fields; R76 part 1 raises it 10→11 for the per-context input-mode code in `BindResponse` and `SendResponse`, while `settings_api_version` stays 5).
+- `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is defined there (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows; later revisions up to 10 added dictionary/settings fields; R76 added the mode observation in 11, and 12 adds application entry, key admission and the preceding application input category).
 - `include/fusion/tray_settings_request.hpp` — R75/D093 single naming authority for the private, versioned, asynchronous, payload-free candidate-window Settings request and availability notification. Its registered message names carry the installation version directory, user SID and session id; the TIP and `FusionTray` share only this header, including the tray window's readiness property (`FusionTraySettingsReady-v1`, set only while the tray can handle Settings and removed before a withdrawal broadcast) and the single token-to-SID helper.
 - `src/core.cpp` — FusionCore implementation.
 - `src/tsf/` — Stage 2.5 real TSF/COM development shell (`FusionTsf` DLL): service, edit sessions, key map, semantic adapter, diagnostics, registration; `lifecycle.hpp` (Stage 4C) holds the lifecycle obligation table and the teardown summary shared by the sinks and their tests; `candidate_view.{hpp,cpp}` (Stage 5, refreshed in R75) is the in-process candidate surface split by responsibility into `candidate_view.cpp` (lifetime, reflow, window messages, tray bridge and hit testing), `candidate_view_paint.cpp` (panel drawing) and `candidate_view_detail.cpp` (full-text box, shared wrapping and pointer crossing). Geometry, displayed runs and half-open hit targets live once in the portable `candidate_layout.hpp`; colours, contrast and High Contrast live once in `candidate_palette.{hpp,cpp}`, shared by the panel and the detail box. A pointer hit reports a non-key action, while the gear bypasses candidate dispatch and asks a compatible live tray for its existing Settings action (the surface uses GDI32/USER32 and lazy DirectWrite for emoji, never Fcitx/LibIME); `display_attribute.{hpp,cpp}` + `preedit_presentation.hpp` present the Fcitx preedit format as TSF display attributes and the engine cursor as the composition caret. `candidate_view_shapes.hpp` is the private R75 antialiasing rasteriser for the gear, chevrons and selection block: each shape is sampled 8×8 into a coverage mask and blended with the actual background into a 32-bit DIB with `SetDIBitsToDevice`, writing only non-zero-coverage pixels so background pixels of a mask never erase anything underneath. The selection rasterises one radius×radius corner tile keyed by radius, mirrors it to the four corners and fills the rest solid (the same pixels as the full rounded rectangle); the per-view cache stays bounded at 64 entries and is released with the view (no GDI object, GDI+/Direct2D or process-wide library state). The TSF DLL builds on WIN32+MSVC regardless of `FUSION_WITH_FCITX5`. When `FUSION_WITH_FCITX5` is ON, it additionally links the IPC backend to talk to FusionHost.exe. R76 part 1 adds the input-mode provider in its own files: `input_indicator_decision.hpp` (pure display table), `input_indicator.{hpp,cpp}` (`GUID_LBI_INPUTMODE` button, lifetime/notification controller and icon resources); `service.cpp` only projects the focused context's already-observed facts into it and holds no language-bar item implementation.
@@ -346,7 +346,7 @@ existing `FusionCore` ledger.
 **Identity.** `HostServer` owns one incarnation identity per Host process/instance
 (a PoC engineering value from process id + monotonic clock + a process-local sequence; 0 is
 reserved for "no incarnation"). The Hello response publishes it and every Host response
-payload is prefixed with it (`[8 bytes: host_incarnation]`, `protocol_version` raised to 2 in Stage 4B, 3 in Stage 5, 4 at the Stage 5 closure, and later to 10 and to 11 in R76 part 1). The
+payload is prefixed with it (`[8 bytes: host_incarnation]`, `protocol_version` raised to 2 in Stage 4B, 3 in Stage 5, 4 at the Stage 5 closure, and subsequently through 12). The
 client refuses a response whose incarnation is not the one its connection established, and
 `LinkStatus` exposes `{state, host_incarnation, connection_generation}` — the two causal
 distinctions D072 §11 already named.
@@ -424,10 +424,10 @@ shell to do with a Fusion context, and the sinks in `src/tsf/service.cpp` apply 
 
 **Obligation table (evidence-bounded).** Only *teardown* events end a Fusion context — `Deactivate`,
 `OnPopContext`, `OnUninitDocumentMgr`. An external `OnCompositionTerminated` reconciles the projection
-and settles queued/pending work but keeps the context identity and Host binding. Focus
-(`ITfThreadMgrEventSink::OnSetFocus`), thread foreground (`ITfKeyEventSink::OnSetFocus`), `OnPushContext`
-and `OnInitDocumentMgr` are recorded and change nothing semantic: D072 §9 fixes that focus is not a semantic
-incarnation and that focus loss alone is neither an epoch advance nor a composition termination, so push
+and settles queued/pending work but keeps the context identity and Host binding. Document focus,
+thread foreground and a context push coalesce entry work on the reset window. A pending reset
+runs before the entry exchange. A key arriving first takes that work in T or K even if posting failed.
+Neither focus nor entry ends composition or advances an epoch. Focus loss hides
 and focus must not silently become discontinuity policy. Since Stage 5 a focus-loss event additionally hides
 a displayed candidate *presentation* — that is presentation only: no Host unbind, no incarnation advance, no
 projection or semantic-state discard, and a later admitted dispatch may re-present. Whether push/pop and
@@ -666,7 +666,7 @@ and both accept `-TranscriptPath <file>` so the whole run — including the part
 log. A version directory that a process still holds is kept and reported, never force-deleted; a `.ps1` call is checked
 with `$?`/`try`/`catch`, never with `$LASTEXITCODE` (a script call does not set it unless the callee calls `exit`).
 
-Settings and the Host check the exact IPC protocol version during Hello. Windows `0.1.0` added the required dictionary-import state field in protocol 10, and R76 part 1 raises `protocol_version` from 10 to 11 for the input-mode bytes while `settings_api_version` stays 5 (compatible range 1..5 unchanged). If a newer Settings window meets an older running Host during an upgrade, the handshake refuses the connection before any dictionary request is sent; an old v10 TIP cannot talk to a v11 Host either (mixed DLLs show no mode item rather than misparsing). Relaunch components from the same build after upgrading.
+Settings and the Host check the exact IPC protocol version during Hello. Protocol 12 supports Settings API 1 through 6. Quick phrases require 5. API 6 adds configuration trees for application overrides and the session-only recent list. The Host migrates ActiveByDefault to Chinese before recording the one-time marker in conf/fusion-application-state.conf. Relaunch components from the same build after upgrading.
 
 **Windows release versions.** [`VERSION`](../VERSION) starts at `0.1.0`. Versions in the `0.x` series are for pre-1.0 testing. Increment the patch for each owner-test release and the minor version for a notable feature set. The first public release is `1.0.0`. Tag an owner-test release `v<version>`, mark it as a GitHub pre-release, and title it `Fusion for Windows <version>（测试版）`. Publish only `fusion-windows-<version>-setup.exe` and keep `fusion-windows-<version>.zip` locally as evidence. The package manifest, versioned install directory, installer display version and Settings diagnostics use `<version>+<short commit>` as the build identity. Earlier `owner-test-0.0.0-winui3+…` tags retain their original names.
 
@@ -782,7 +782,11 @@ unsigned — signing and the distribution channel are still undecided (U4), and 
 Authority: `fusion-controller` `docs/windows-input-indicator.md` (D094, D072, D084 U6,
 D089, D092). The display has no click action. Registration and guarded legacy cleanup are described above.
 
-**Wire v11 (`protocol_version` 10→11 in C++ and C# together, `settings_api_version` 5).**
+**Wire v12 (C++ and C#).** Entry returns separate admission and display bytes. The Host
+uses the connection process and window facts to decide the visit. It applies changes through
+Fcitx without sending a key. The TIP passes a category (digit, other or none) with the next
+non-modifier key. The punctuation module decides its effect. Idle digits remain application-owned.
+SendResponse byte 40 carries disposition in bits 0–1 and optional admission in bits 2–3.
 `BindResponse` is 2 bytes (`[acceptance byte][mode byte]`, refusal mode = 0). `SendResponse`
 (`BackendBatch` fixed header byte 41) packs legacy `context_was_active` in bit 0 and an
 unsigned 7-bit mode code in bits 1–7 (`input_mode_bits_mask = 0x7F`). Mode codes are
@@ -799,9 +803,7 @@ and on every accepted dispatch (key including forward/modifier release, and cand
 action), and returned with that call's result. Indicator mode never consumes the
 `ENGINE_STATE` queue, never changes `context_was_active` or `CachedMode` (R44/R53/R71) and
 never changes R52 log sampling/suppression/history or Reset/Unbind replies. There is no
-background probe, no method string on the wire and no extra RPC. Wire assertions updated
-for v11 are only the design-listed ones in `stage4a_ipc.cpp`, `stage4b_reconnect.cpp` and
-`ProtocolVersionTests.cs`.
+background probe or method string on the wire. Entry supplies a new sample without a display RPC.
 
 **Per-binding samples (`SemanticController`).** `semantic.cpp/.hpp` stores a `ModeSample`
 (mode, backend session id, `Binding`, stimulus id (0 for bind), Host incarnation,
@@ -819,7 +821,7 @@ cached session id, `healthy()` local flag) and never dials, binds or probes the 
 output is read *only* by Display: key admission, T/K answers, routing, modifier admission,
 composition, recovery and `engine_has_work_for` never read it, and `context_was_active` is
 independent of the displayed glyph (an active non-pinyin/shuangpin method or an inactive
-off-slot can diverge). Focus change alone queries nothing.
+off-slot can diverge). The display itself initiates no queries.
 
 **Pure display decision (`src/tsf/input_indicator_decision.hpp`).**
 `decide_indicator_glyph(const IndicatorDisplayInput&)` is a pure function applying the
@@ -903,7 +905,7 @@ Notifications and icon resources:
   `add-item-failed`, `icon-load-failed`, `notify-failed`, `remove-item-failed`), with no key,
   candidate, document, conversion or method text.
 
-**Tests.** `r76_wire_modes` (wire v11 round-trip, bounds, codes and legacy bit semantics),
+**Tests.** `r76_wire_modes` (wire v12 round-trip, bounds, codes and legacy bit semantics),
 `r76_indicator_display` (all mode codes 0..127 table mapping and priority, sample identity,
 rebind/reset/link invalidation, dropped release, `context_was_active` independence and
 zero engine queries across focus churn), `r76_input_indicator` (item contract, accessible
