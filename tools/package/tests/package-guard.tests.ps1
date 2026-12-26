@@ -128,6 +128,16 @@ try {
   Assert-True (($canonical.ForbiddenRoots -join '|') -ceq ($mixed.ForbiddenRoots -join '|')) 'mixed separators produce identical forbidden roots'
   Assert-True (($canonical.AllowedHits | ConvertTo-Json) -ceq ($mixed.AllowedHits | ConvertTo-Json)) 'mixed separators produce identical allowances'
 
+  # A sibling with a common path prefix is not inside the native work root.
+  $external = Get-FusionPackageBuildPathPolicy -ProfileRoot 'C:\Users\builder' `
+    -BuildDir 'C:\Users\builder\task\release' -UpstreamRoot 'C:\Users\builder\task\native\upstream' `
+    -VcpkgRoot 'C:\Users\builder\task\native-cache\deps\vcpkg'
+  Assert-True ($canonical.AllowedHits.Count -eq 66 -and $external.AllowedHits.Count -eq 52) 'only the 14 dependency work-prefix allowances drop'
+  Assert-True ($external.ForbiddenRoots.Count -eq 5 -and $external.ForbiddenRoots -contains 'C:\Users\builder\task\native' -and
+    $external.ForbiddenRoots -contains 'C:\Users\builder\task\native-cache\deps\vcpkg') 'both independent roots remain forbidden'
+  $intl = @($external.AllowedHits | Where-Object { $_.File -eq 'bin/intl-8.dll' })
+  Assert-True ($intl.Count -eq 4 -and @($intl | Where-Object { $_.Path -eq 'C:/Users/builder/task/native-cache/deps/vcpkg' -and $_.Count -eq 2 }).Count -eq 1) 'external gettext paths still have exact allowances'
+
   # --- C2: an allowed non-ASCII root selects the utf-8 encoding -----------
   $nonAsciiStage = Join-Path $root 'non-ascii-allowed'
   New-Item -ItemType Directory -Force (Join-Path $nonAsciiStage 'bin') | Out-Null
