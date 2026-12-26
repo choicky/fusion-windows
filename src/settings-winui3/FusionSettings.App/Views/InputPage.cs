@@ -46,7 +46,34 @@ public sealed class InputPage : SettingsPageBase
             rows);
         AddGroup(body, Entry, PresentationMap.InputCandidates);
         body.Children.Add(Link("模糊拼音", PresentationMap.FuzzyPageHelp, "设置…", FuzzyTag));
-        AddGroup(body, Entry, PresentationMap.InputState);
+        var stateRows = new List<FrameworkElement>();
+        foreach (var item in Placements(Entry, PresentationMap.InputState))
+        {
+            if (item.Key.Name == "Behavior/ActiveByDefault" &&
+                WorkspaceOption.Bind(Workspace, item.Key) is { } binding)
+            {
+                stateRows.Add(BoundOptionRow.Create(Workspace, item, binding, (value, apply) =>
+                {
+                    var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    var labels = item.Placement.EnumLabels!;
+                    var choice = ApplicationsPage.Choice([labels["True"], labels["False"]],
+                        value.Scalar == "True" ? 0 : 1, i => apply(Fusion.Settings.Model.SettingsValue.Text((i == 0).ToString())));
+                    panel.Children.Add(choice);
+                    var restore = new Button { Content = "恢复默认" };
+                    restore.Click += (_, _) => choice.SelectedIndex = binding.Description.DefaultValue.Scalar == "True" ? 0 : 1;
+                    panel.Children.Add(restore);
+                    return panel;
+                }));
+            }
+            else if (Setting(item) is { } control)
+                stateRows.Add(control);
+        }
+        var applications = Link(PresentationMap.Applications, Workspace.Applications is { } draft
+            ? PresentationMap.ApplicationCount(draft.Count) : Workspace.ApplicationNotice,
+            "设置…", ApplicationsPage.PageTag);
+        applications.SetAttention(Workspace.Applications?.HasChanges == true ? "未保存" : "");
+        stateRows.Insert(Math.Min(2, stateRows.Count), applications);
+        PageChrome.AddSection(body, PresentationMap.InputState, null, stateRows);
         AddGroup(body, Entry, PresentationMap.InputPreedit);
         AddAdvanced(body, Entry, Expandable("输入法列表与顺序", methodList));
 

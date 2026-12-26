@@ -105,7 +105,15 @@ struct Rules {
     return result;
   }
 
-  static std::optional<Rules> parse(const SettingsValue &value) {
+  bool equivalent(const Rules &other) const {
+    return enabled == other.enabled && first_only == other.first_only &&
+           std::equal(overrides.begin(), overrides.end(), other.overrides.begin(),
+                      other.overrides.end(), [](const auto &a, const auto &b) {
+                        return a.first == b.first && a.second.state == b.second.state;
+                      });
+  }
+
+  static std::optional<Rules> parse(const SettingsValue &value, std::string *error = nullptr) {
     if (!value.is_map || value.entries.size() != 3 || !value.entries.contains("Rules") ||
         !value.entries.at("Rules").is_map)
       return {};
@@ -119,9 +127,14 @@ struct Rules {
     };
     if (!flag("Enabled", rules.enabled) || !flag("FirstOnly", rules.first_only))
       return {};
-    for (const auto &[name, state] : value.entries.at("Rules").entries)
-      if (state.is_map || !rules.insert(name, state.scalar))
+    for (const auto &[name, state] : value.entries.at("Rules").entries) {
+      if (state.is_map || !rules.insert(name, state.scalar)) {
+        // Report the row in UTF-8 map order, never the submitted name.
+        if (error)
+          *error = std::to_string(rules.overrides.size());
         return {};
+      }
+    }
     return rules;
   }
 };

@@ -2098,13 +2098,23 @@ private:
   SettingsStatus application_config(const std::string &uri, const SettingsValue *submitted,
                                     SettingsSnapshot &snapshot, std::string &error) {
     const bool recent = uri == ipc::recent_uri;
-    auto next = submitted ? entry::Rules::parse(*submitted) : std::optional<entry::Rules>{};
-    if (submitted && (!next || recent))
-      return SettingsStatus::Invalid;
+    std::optional<entry::Rules> expected, next;
+    if (submitted) {
+      const auto &fields = submitted->entries;
+      if (recent || !submitted->is_map || fields.size() != 2 ||
+          !fields.contains("Expected") || !fields.contains("Next"))
+        return SettingsStatus::Invalid;
+      expected = entry::Rules::parse(fields.at("Expected"));
+      next = entry::Rules::parse(fields.at("Next"), &error);
+      if (!expected || !next)
+        return SettingsStatus::Invalid;
+    }
     auto values = std::make_shared<SettingsSnapshot>();
-    auto status = invoke_settings([this, recent, next, values](std::string &) {
+    auto status = invoke_settings([this, recent, expected, next, values](std::string &) {
       auto &policy = visits_.policy;
       if (next) {
+        if (!policy.rules.equivalent(*expected))
+          return SettingsStatus::Conflict;
         if (!policy.migrate(instance_->globalConfig()) || !policy.save(*next))
           return SettingsStatus::Error;
         visits_.change_rules(*next, contexts_);

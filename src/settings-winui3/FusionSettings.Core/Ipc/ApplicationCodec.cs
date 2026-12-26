@@ -21,12 +21,21 @@ public static class ApplicationCodec
         name.Length is > 4 and <= 255 && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
         && !name.Any(c => c < 32 || "\\/:*?\"<>|".Contains(c));
 
-    public static SettingsValue Encode(ApplicationPolicy policy)
+    public static SettingsValue Update(SettingsValue expected, SettingsValue next) =>
+        SettingsValue.Map(("Expected", expected), ("Next", next));
+
+    internal static SettingsValue Tree(ApplicationPolicy policy)
     {
         var rows = SettingsValue.Map(policy.Rules.Select(pair =>
             (pair.Key, SettingsValue.Text(pair.Value.ToString()))).ToArray());
         var value = SettingsValue.Map(("Enabled", SettingsValue.Text(policy.Enabled.ToString())),
             ("FirstOnly", SettingsValue.Text(policy.FirstOnly.ToString())), ("Rules", rows));
+        return value;
+    }
+
+    public static SettingsValue Encode(ApplicationPolicy policy)
+    {
+        var value = Tree(policy);
         if (!TryPolicy(value, out _))
             throw new ArgumentException("Invalid application configuration.", nameof(policy));
         return value;

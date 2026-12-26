@@ -64,7 +64,11 @@ internal static class IntegrationTests
             ["conhost.exe"] = ApplicationState.Disabled,
             ["Editor.exe"] = ApplicationState.Chinese
         }));
-        var saved = await client.SetConfigAsync(ApplicationCodec.PolicyUri, sample, cancellation.Token)
+        var secondClient = new SettingsClient(endpoint);
+        var baselineApps = await secondClient.GetConfigAsync(ApplicationCodec.PolicyUri, cancellation.Token);
+        Harness.Check(baselineApps.IsOk && baselineApps.Value!.Values.Equals(apps.Value!.Values), "same baseline");
+        var saved = await client.SetConfigAsync(ApplicationCodec.PolicyUri,
+            ApplicationCodec.Update(apps.Value!.Values, sample), cancellation.Token)
             .ConfigureAwait(false);
         Harness.Check(saved.IsOk && saved.Value!.Values.Equals(sample), "application rules round trip");
         var invalid = await client.SetConfigAsync(ApplicationCodec.RecentUri, sample, cancellation.Token)
@@ -72,10 +76,25 @@ internal static class IntegrationTests
         Harness.CheckEqual(SettingsStatus.Invalid, invalid.Status, "recent applications are read-only");
         if (apps.IsOk)
         {
-            var restoredApps = await client.SetConfigAsync(ApplicationCodec.PolicyUri, apps.Value!.Values,
-                cancellation.Token).ConfigureAwait(false);
+            var stale = await secondClient.SetConfigAsync(ApplicationCodec.PolicyUri,
+                ApplicationCodec.Update(baselineApps.Value!.Values, apps.Value!.Values), cancellation.Token);
+            Harness.CheckEqual(SettingsStatus.Conflict, stale.Status, "stale replacement refused");
+            var fresh = await secondClient.GetConfigAsync(ApplicationCodec.PolicyUri, cancellation.Token);
+            Harness.Check(fresh.IsOk && fresh.Value!.Values.Equals(sample), "first save preserved");
+            var recased = ApplicationCodec.Encode(new(true, true, new Dictionary<string, ApplicationState>
+            {
+                ["editor.EXE"] = ApplicationState.Chinese,
+                ["conhost.exe"] = ApplicationState.Disabled
+            }));
+            var same = await secondClient.SetConfigAsync(ApplicationCodec.PolicyUri,
+                ApplicationCodec.Update(recased, sample), cancellation.Token);
+            Harness.Check(same.IsOk, "same meaning in another order and case");
+            var restoredApps = await secondClient.SetConfigAsync(ApplicationCodec.PolicyUri,
+                ApplicationCodec.Update(fresh.Value!.Values, apps.Value!.Values), cancellation.Token)
+                .ConfigureAwait(false);
             Harness.Check(restoredApps.IsOk, "restore isolated policy");
         }
+        await ApplicationTests.RunAsync(endpoint, cancellation.Token);
         Harness.Check(!ApplicationCodec.TryRecent(SettingsValue.Map(("1", SettingsValue.Text("a.exe"))),
             out _), "a gap in the recent list is invalid");
         Harness.Check(!ApplicationCodec.TryPolicy(SettingsValue.EmptyMap(), out _),

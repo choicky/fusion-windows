@@ -376,7 +376,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         (PresentationDraft?.PendingPaths.Count ?? 0) +
         Math.Max(PunctuationRowsDirty ? 1 : 0, PunctuationDraft?.PendingPaths.Count ?? 0) +
         (Methods?.HasChanges == true ? 1 : 0) + (CustomPhrases?.HasChanges == true ? 1 : 0) +
-        (QuickPhrases?.HasChanges == true ? 1 : 0);
+        (QuickPhrases?.HasChanges == true ? 1 : 0) + (Applications?.HasChanges == true ? 1 : 0);
 
     public bool HasChanges => PendingChangeCount != 0;
 
@@ -447,6 +447,8 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
             StatusText = preserveEdits ? "正在重新读取 Host 配置…" : "正在重新加载…";
             var loaded = await LoadAllAsync(recreateDrafts: !preserveEdits, cancellationToken)
                 .ConfigureAwait(true);
+            if (loaded && Applications is not null && (!preserveEdits || !Applications.HasChanges))
+                await ReadApplicationsAsync(cancellationToken).ConfigureAwait(true);
             if (loaded && CustomPhrases is not null && (!preserveEdits || !CustomPhrases.HasChanges))
                 await ReadCustomPhraseDraftAsync(cancellationToken).ConfigureAwait(true);
             if (loaded)
@@ -766,6 +768,9 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         PunctuationDraft?.RevertAll();
         ResetPunctuationRowsFromDraft();
         Methods?.Revert();
+        Applications?.Revert();
+        if (Applications?.RequiresReload != true)
+            ApplicationNotice = string.Empty;
         DiscardCustomPhraseEdits();
         DiscardQuickPhraseEdits();
         Report("已放弃未保存的修改。");
@@ -1010,6 +1015,9 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
                     cancellationToken).ConfigureAwait(true));
             }
         }
+
+        if (Wants(only, ApplicationSavePage) && Applications is { HasChanges: true } applications)
+            Record(reports, busy, ApplicationSavePage, await SaveApplicationsAsync(applications, cancellationToken));
 
         if (Wants(only, CustomPhraseSavePage) && CustomPhrases is { HasChanges: true } phrases)
         {

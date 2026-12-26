@@ -27,6 +27,7 @@
 //                             exit 0 host=running, 1 host=absent, 2 unverified
 
 #include "fusion/tray_settings_request.hpp"
+#include "tray/application_menu.hpp"
 #include "tray/host_watch.hpp"
 #include "tray/settings_window.hpp"
 #include "tray/tray_state.hpp"
@@ -335,6 +336,15 @@ void poll() {
   }
 }
 
+void menu_action(HWND window, UINT command) {
+  switch (command) {
+  case command_settings: open_settings(); break;
+  case command_restart: restart_host(); break;
+  case command_open_logs: open_log_folder(); break;
+  case command_exit: exit_tray(window); break;
+  }
+}
+
 void show_menu(HWND window, POINT point) {
   wchar_t status[128];
   if (g_watch.state() == fusion::tray::HostState::Running) {
@@ -351,16 +361,21 @@ void show_menu(HWND window, POINT point) {
   AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status);
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, command_settings, g_text->settings);
+  fusion::tray::begin_application_menu(window, menu,
+      !g_session_ending && g_watch.state() == fusion::tray::HostState::Running);
   AppendMenuW(menu, MF_STRING, command_restart, g_text->restart);
   AppendMenuW(menu, MF_STRING, command_open_logs, g_text->logs);
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, command_exit, g_text->exit);
   // Without this pair the menu can stay open after the click that dismissed it.
   SetForegroundWindow(window);
-  (void)TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, point.x, point.y, 0, window,
-                       nullptr);
+  const auto command = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN |
+      TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, window, nullptr);
+  fusion::tray::end_application_menu(window, g_session_ending ? 0 : command);
   PostMessageW(window, WM_NULL, 0, 0);
   DestroyMenu(menu);
+  if (!g_session_ending)
+    menu_action(window, command);
 }
 
 LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -404,22 +419,8 @@ LRESULT CALLBACK tray_window_proc(HWND window, UINT message, WPARAM wparam, LPAR
       return 0;
     }
   case WM_COMMAND:
-    switch (LOWORD(wparam)) {
-    case command_settings:
-      open_settings();
-      return 0;
-    case command_restart:
-      restart_host();
-      return 0;
-    case command_open_logs:
-      open_log_folder();
-      return 0;
-    case command_exit:
-      exit_tray(window);
-      return 0;
-    default:
-      return 0;
-    }
+    menu_action(window, LOWORD(wparam));
+    return 0;
   case WM_QUERYENDSESSION:
     // Ending the session is not a Host failure: suppress the balloon and let the
     // session end proceed.

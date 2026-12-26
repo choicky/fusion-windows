@@ -257,6 +257,14 @@ internal static class ClientTests
                 "the message names the requirement");
         }
 
+        await using (var host = FakeHost.Start(FakeHost.UniqueName(), FakeBehaviour.ReplyOk, api: 5))
+        {
+            var page = new Fusion.Settings.Workspace.SettingsWorkspace(host.Name);
+            Harness.Check(!await page.ReloadApplicationsAsync() && page.Applications is null &&
+                page.ApplicationNotice.Length > 0 && host.RequestFrames == 0,
+                "application page refuses an older Host before sending a request");
+        }
+
         Harness.Section("handshake: the IPC protocol version is still exact");
         await using (var host = FakeHost.Start(FakeHost.UniqueName(), FakeBehaviour.ReplyOk,
                                                protocol: WireLimits.ProtocolVersion - 1))

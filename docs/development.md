@@ -668,7 +668,7 @@ and both accept `-TranscriptPath <file>` so the whole run — including the part
 log. A version directory that a process still holds is kept and reported, never force-deleted; a `.ps1` call is checked
 with `$?`/`try`/`catch`, never with `$LASTEXITCODE` (a script call does not set it unless the callee calls `exit`).
 
-Settings and the Host check the exact IPC protocol version during Hello. Protocol 12 supports Settings API 1 through 6. Quick phrases require 5. API 6 adds configuration trees for application overrides and the session-only recent list. The Host migrates ActiveByDefault to Chinese before recording the one-time marker in conf/fusion-application-state.conf. Relaunch components from the same build after upgrading.
+Settings and the Host check the exact IPC protocol version during Hello. Protocol 12 supports Settings API 1 through 6. Quick phrases require 5. API 6 adds configuration trees for application overrides and the session-only recent list. Only the application policy SetConfig takes Expected and Next trees. A stale baseline returns Conflict without changing any rule. The Host migrates ActiveByDefault to Chinese before recording the one-time marker in conf/fusion-application-state.conf. Relaunch components from the same build after upgrading.
 
 **Windows release versions.** [`VERSION`](../VERSION) starts at `0.1.0`. Versions in the `0.x` series are for pre-1.0 testing. Increment the patch for each owner-test release and the minor version for a notable feature set. The first public release is `1.0.0`. Tag an owner-test release `v<version>`, mark it as a GitHub pre-release, and title it `Fusion for Windows <version>（测试版）`. Publish only `fusion-windows-<version>-setup.exe` and keep `fusion-windows-<version>.zip` locally as evidence. The package manifest, versioned install directory, installer display version and Settings diagnostics use `<version>+<short commit>` as the build identity. Earlier `owner-test-0.0.0-winui3+…` tags retain their original names.
 
@@ -743,7 +743,10 @@ attempt. The tray then rechecks a pending exit or a still-signalled fence. A new
 session starts a fresh count. At startup the tray selects Chinese for any Chinese Windows
 display language and English otherwise. Use **重启输入法后台** / **Restart FusionHost**
 for a Host already absent at tray startup or for manual recovery at the cap.
-Manual restarts do not count.
+Manual restarts do not count. Opening the menu also requests the latest application and
+its input policy on a worker. This Settings client uses the authenticated pipe and leaves
+the submenu disabled without a usable reply. A choice rechecks the Host and the recent
+name before a conditional save. A failed write is never replayed.
 
 **Candidate Settings request (R75/D093).** For its ready lifetime in the current user ×
 session, `FusionTray` publishes availability with the private registered message from
