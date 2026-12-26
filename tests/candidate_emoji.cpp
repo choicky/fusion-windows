@@ -96,7 +96,7 @@ void dump(CandidateView &v, const char *filename, bool plain) {
   fopen_s(&f, filename, "wb");
   REQUIRE(f);
   for (int scale : {96, 144})
-    for (theme = 0; theme < 2; theme++)
+    for (theme = 0; theme < (plain ? 2 : 3); theme++)
       for (layout = 0; layout < 4; layout++)
         for (selected = 0; selected < 2; selected++) {
           dpi = scale;
@@ -113,6 +113,14 @@ void dump(CandidateView &v, const char *filename, bool plain) {
               e.text = plain ? "汉字 abc" : s;
               p.entries.push_back(e);
             }
+          if (theme == 2) {
+            if (layout == 3)
+              p.entries[0].text = "😀 😡 1️⃣ 2️⃣　" + p.entries[0].text;
+            else {
+              p.entries[1].text = "😀 😡";
+              p.entries[2].text = "1️⃣ 2️⃣";
+            }
+          }
           p.page_size = 7;
           for (size_t j = 0; j < p.entries.size(); j++)
             p.entries[j].label = std::to_string(j + 1) + ". ";
@@ -158,6 +166,7 @@ void splitter() {
                          [](const std::string &part, TextRole) { return int(part.size()); });
     REQUIRE(lines.size() == 2 && lines.front().front().text == s && lines.back().front().text == s);
   }
+  REQUIRE(!emoji::next(L"A\ufe0f").colour && !emoji::next(L"汉\ufe0f").colour);
   std::wstring malformed = {0xdc00, 0xd800, L'x'};
   REQUIRE(emoji::run(malformed).length == 3);
   std::wstring excluded = L"0123456789#*©®™ℹ‼⁉Ⓜ〰〽㊗㊙▪▫▶◀◻◼◽◾☑✔✖♀♂⚧";
@@ -165,7 +174,9 @@ void splitter() {
     excluded += ch;
   for (auto c : excluded) {
     REQUIRE(!emoji::next(std::wstring(1, c)).colour);
-    REQUIRE(emoji::next(std::wstring(1, c) + L"️").colour);
+    const bool known =
+        c < 0x2190 || c > 0x21ff || (c >= 0x2194 && c <= 0x2199) || c == 0x21a9 || c == 0x21aa;
+    REQUIRE(emoji::next(std::wstring(1, c) + L"️").colour == known);
   }
 }
 void symbols(const char *file) {
@@ -203,7 +214,29 @@ void failures() {
       REQUIRE(std::any_of(c.pixels, c.pixels + 10000,
                           [](DWORD p) { return (p & 0xffffff) != 0xffffff; }));
     }
+    if (e.attempts != 1)
+      printf("failure stage %d attempts %d\n", stage, e.attempts);
     REQUIRE(e.attempts == 1);
+  }
+}
+void local_failures() {
+  for (int fault : {9, 10, 0}) {
+    CandidateEmoji e;
+    Canvas c(100, 100);
+    e.fail_stage = fault;
+    std::wstring odd = L"☀";
+    if (!fault)
+      odd.append(129, L'\ufe0f');
+    auto before = CandidateEmoji::rasterizations;
+    for (int i = 0; i < 3; i++)
+      REQUIRE(e.paint(c.dc, odd, 0, 0, 100, 0, false));
+    REQUIRE(CandidateEmoji::rasterizations - before == (fault ? 1u : 0u));
+    e.fail_stage = 0;
+    PatBlt(c.dc, 0, 0, 100, 100, WHITENESS);
+    REQUIRE(e.paint(c.dc, L"👂", 0, 0, 100, 0, false));
+    GdiFlush();
+    REQUIRE(std::any_of(c.pixels, c.pixels + 10000,
+                        [](DWORD p) { return GetBValue(p) > 180 && GetRValue(p) < 80; }));
   }
 }
 void lifetime(HWND owner) {
@@ -246,6 +279,50 @@ void lifetime(HWND owner) {
   REQUIRE(start[0] == finish[0] && start[1] == finish[1] && !start[2] && !finish[2]);
   // Windows heaps retain committed pages. Bound drift separately from handle equality.
   REQUIRE(finish[3] <= start[3] + 1024 * 1024);
+}
+void high_contrast(CandidateView &v) {
+  dpi = 144;
+  pt = 24;
+  theme = 2;
+  layout = 0;
+  auto capture = [&](const std::string &s, bool tip) {
+    auto p = page_for(s);
+    if (tip)
+      p.entries[0].text += "  候选内容候选内容候选内容候选内容";
+    show(v, p);
+    auto slot = v.layout().slots[0];
+    if (tip)
+      SendMessageW(v.window(), WM_MOUSEMOVE, 0,
+                   MAKELPARAM((slot.left + slot.right) / 2, (slot.top + slot.bottom) / 2));
+    RECT rc{};
+    auto handle = tip ? v.tip_window() : v.window();
+    REQUIRE(handle && IsWindowVisible(handle) && GetClientRect(handle, &rc));
+    Canvas c(rc.right, rc.bottom);
+    if (tip)
+      v.paint_tip_surface(c.dc, c.w, c.h);
+    else
+      v.paint_panel_surface(c.dc);
+    GdiFlush();
+    auto r = v.layout().text_rect(0);
+    const int size = v.line_height();
+    int x = tip ? 9 : r.left, y = tip ? 9 : r.top + (r.bottom - r.top - size) / 2;
+    std::vector<DWORD> pixels;
+    for (int j = 0; j < size; j++)
+      for (int i = 0; i < size; i++)
+        pixels.push_back(c.pixels[(j + y) * c.w + x + i] & 0xffffff);
+    v.hide();
+    return pixels;
+  };
+  int differences = 0;
+  for (selected = 0; selected < 2; selected++)
+    for (bool tip : {false, true}) {
+      bool faces = capture("😀", tip) != capture("😡", tip);
+      bool digits = capture("1️⃣", tip) != capture("2️⃣", tip);
+      printf("HC selected=%d detail=%d distinct faces=%d digits=%d\n", selected, tip, faces,
+             digits);
+      differences += int(faces) + int(digits);
+    }
+  REQUIRE(differences == 8);
 }
 void matrix(CandidateView &v) {
   narrow = true;
@@ -327,7 +404,9 @@ int main(int argc, char **argv) {
   else {
     splitter();
     failures();
+    local_failures();
     lifetime(owner);
+    high_contrast(view);
     matrix(view);
   }
 #endif

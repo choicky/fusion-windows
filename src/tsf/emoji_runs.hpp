@@ -6,7 +6,7 @@
 
 // Unicode 17.0 Emoji and Emoji_Presentation, generated from the pinned Unicode
 // properties (Unicode 17.0 via Node property escapes). No runtime ICU dependency.
-// Unicode License v3, see unicode-license.txt beside this header.
+// Unicode License v3, see third_party/runtime-distribution/licenses/unicode-license.txt.
 namespace fusion::tsf::emoji {
 struct Range {
   unsigned lo, hi;
@@ -81,7 +81,8 @@ inline constexpr Range ranges[] = {
     {0x1fa8e, 0x1fac6, true},  {0x1fac8, 0x1fac8, true},  {0x1facd, 0x1fadc, true},
     {0x1fadf, 0x1faea, true},  {0x1faef, 0x1faf8, true}};
 inline const Range *property(unsigned cp) {
-  if (cp < 0xa9 || (cp > 0x3299 && cp < 0x1f000))
+  if ((cp < 0xa9 && cp != '#' && cp != '*' && (cp < '0' || cp > '9')) ||
+      (cp > 0x3299 && cp < 0x1f000))
     return nullptr;
   auto r = std::lower_bound(std::begin(ranges), std::end(ranges), cp,
                             [](Range a, unsigned b) { return a.hi < b; });
@@ -153,8 +154,7 @@ template <class Reader> Cluster cluster(unsigned first, size_t len, Reader read)
   if (first >= 0xd800 && first <= 0xdfff)
     return {len, false, false};
   auto p = property(first);
-  bool colour =
-      !text && (vs || (p && (sequence || !keep_text(first))) || (sequence && keep_text(first)));
+  bool colour = !text && p && (vs || sequence || !keep_text(first));
   return {at, colour, colour && !vs && p && !p->default_colour && !sequence};
 }
 inline size_t scalar(std::wstring_view s, size_t i, unsigned &c) {

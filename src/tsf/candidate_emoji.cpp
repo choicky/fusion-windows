@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 #include <wrl/client.h>
-#pragma comment(lib, "msimg32.lib")
+
 namespace fusion::tsf {
 using Microsoft::WRL::ComPtr;
 namespace {
@@ -122,8 +122,6 @@ struct CandidateEmoji::Renderer final : IDWriteTextRenderer {
     std::unique_ptr<BYTE[]> buf(new (std::nothrow) BYTE[width * height]);
     if (!buf)
       return E_OUTOFMEMORY;
-    if (contrast)
-      c = {fg.r, fg.g, fg.b, c.a};
     hr = a->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &rc, buf.get(), UINT32(width * height));
     if (FAILED(hr))
       return hr;
@@ -139,16 +137,28 @@ struct CandidateEmoji::Renderer final : IDWriteTextRenderer {
       }
     return S_OK;
   }
+  HRESULT callback_status = S_OK;
   STDMETHOD(DrawGlyphRun)(void *, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE m,
                           const DWRITE_GLYPH_RUN *run, const DWRITE_GLYPH_RUN_DESCRIPTION *desc,
                           IUnknown *) override {
+    // A layout can finish with S_OK even after the callback failed. Preserve
+    // the first failed layer, including a request to fit a smaller glyph.
+    if (callback_status == S_OK)
+      callback_status = draw_run(x, y, m, run, desc);
+    return callback_status;
+  }
+  HRESULT draw_run(float x, float y, DWRITE_MEASURING_MODE m, const DWRITE_GLYPH_RUN *run,
+                   const DWRITE_GLYPH_RUN_DESCRIPTION *desc) {
+    // Preserve interior strokes: recolouring every COLR layer erases them.
+    if (contrast)
+      return raster(x, y, m, run, fg);
     if (block(5))
       return E_FAIL;
     ComPtr<IDWriteColorGlyphRunEnumerator> e;
     HRESULT hr = w->TranslateColorGlyphRun(x, y, run, desc, m, nullptr, 0, &e);
     if (hr == DWRITE_E_NOCOLOR) {
       if (flag)
-        return E_FAIL;
+        return S_FALSE; // This font has only the hollow outline for this cluster.
       return raster(x, y, m, run, fg);
     }
     if (FAILED(hr))
@@ -214,7 +224,8 @@ struct CandidateEmoji::Renderer final : IDWriteTextRenderer {
     mem = CreateCompatibleDC(nullptr);
     return !!mem;
   }
-  bool render(const std::wstring &key, int ascent) {
+  // S_FALSE is local to a cluster. Failed HRESULTs disable this renderer.
+  HRESULT render(const std::wstring &key, int ascent) {
     // Use the GDI baseline. Scale the whole layout about its centre if the
     // actual ink (including fallback glyphs) would cross any side of the cell.
     float n = float(side);
@@ -222,27 +233,37 @@ struct CandidateEmoji::Renderer final : IDWriteTextRenderer {
       ComPtr<IDWriteTextLayout> layout;
       if (block(4) ||
           FAILED(w->CreateTextLayout(key.data(), UINT32(key.size()), fmt.Get(), n, n, &layout)))
-        return false;
+        return E_FAIL;
       if (FAILED(layout->SetFontSize(n * scale, {0, UINT32(key.size())})))
-        return false;
+        return E_FAIL;
       DWRITE_LINE_METRICS line{};
       UINT32 count{};
-      if (FAILED(layout->GetLineMetrics(&line, 1, &count)) || count != 1)
-        return false;
+      if (FAILED(layout->GetLineMetrics(&line, 1, &count)))
+        return E_FAIL;
+      if (count != 1)
+        return S_FALSE;
       memset(out, 0, side * side * sizeof(DWORD));
       float y = scale == .76f ? float(ascent) - line.baseline : (n - line.height) * .5f;
+      callback_status = S_OK;
       HRESULT hr = layout->Draw(nullptr, this, 0, y);
-      if (hr == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER))
+      if (callback_status == S_FALSE)
+        return S_FALSE;
+      if (FAILED(callback_status))
+        hr = callback_status;
+      if (block(10) || hr == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER))
         continue;
-      return SUCCEEDED(hr) && std::any_of(out, out + side * side, [](DWORD v) { return v != 0; });
+      if (FAILED(hr))
+        return hr;
+      return !block(9) && std::any_of(out, out + side * side, [](DWORD v) { return v != 0; })
+                 ? S_OK
+                 : S_FALSE;
     }
-    return false;
+    return S_FALSE;
   }
-  bool draw(HDC dst, int x, int y, int n, int ascent, std::wstring key, COLORREF colour, bool hc) {
-    if (n <= 0 || n > 256 || key.size() > 128)
-      return false;
+  HRESULT draw(HDC dst, int x, int y, int n, int ascent, std::wstring key, COLORREF colour,
+               bool hc) {
     if (!mem && !init())
-      return false;
+      return E_FAIL;
     if (n != side || hc != contrast || ascent != cached_ascent) {
 #ifdef FUSION_EMOJI_TEST
       if (fmt)
@@ -251,13 +272,13 @@ struct CandidateEmoji::Renderer final : IDWriteTextRenderer {
       if (FAILED(w->CreateTextFormat(L"Segoe UI Emoji", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
                                      DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, float(n),
                                      L"en-US", fmt.ReleaseAndGetAddressOf())))
-        return false;
+        return E_FAIL;
 #ifdef FUSION_EMOJI_TEST
       ++CandidateEmoji::live_interfaces;
 #endif
       if (FAILED(fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)) ||
           FAILED(fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)))
-        return false;
+        return E_FAIL;
       for (auto &c : cache)
         c.key.clear();
       side = n;
@@ -279,22 +300,33 @@ struct CandidateEmoji::Renderer final : IDWriteTextRenderer {
       void *bits = nullptr;
       item->bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
       if (!item->bmp)
-        return false;
+        return E_FAIL;
       out = static_cast<DWORD *>(bits);
       fg = {GetRValue(colour) / 255.f, GetGValue(colour) / 255.f, GetBValue(colour) / 255.f, 1};
       flag = white_flag(key);
-      if (!render(key, ascent))
-        return false;
+#ifdef FUSION_EMOJI_TEST
+      ++rasterizations;
+#endif
+      HRESULT hr = render(key, ascent);
+      if (FAILED(hr))
+        return hr;
+      // A matching key and null bitmap cache a no-ink or no-fit result.
+      if (hr == S_FALSE) {
+        DeleteObject(item->bmp);
+        item->bmp = nullptr;
+      }
       item->key = std::move(key);
       item->colour = colour;
     }
+    if (!item->bmp)
+      return S_FALSE;
     auto prev = SelectObject(mem, item->bmp);
     if (!prev)
-      return false;
+      return E_FAIL;
     BOOL ok = !block(8) &&
-              AlphaBlend(dst, x, y, n, n, mem, 0, 0, n, n, {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA});
+              GdiAlphaBlend(dst, x, y, n, n, mem, 0, 0, n, n, {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA});
     SelectObject(mem, prev);
-    return !!ok;
+    return ok ? S_OK : E_FAIL;
   }
   int cached_ascent = 0;
 };
@@ -350,7 +382,10 @@ bool CandidateEmoji::paint(HDC dc, std::wstring_view s, int x, int top, int righ
       const int side = detail ? (std::min)(n, (std::max)(1, right - x)) : n;
       const int y = top + (n - side) / 2;
       bool drawn = false;
-      if (!failed_ && !(hc && white_flag(part))) {
+      // A fixed size rejection is cheaper than copying an unbounded key to cache it.
+      if (!failed_ && !(hc && white_flag(part)) && side > 0 && side <= 256 &&
+          part.size() + size_t(r.request) <= 128) {
+        HRESULT result = E_FAIL;
         try {
           if (!renderer_)
             renderer_ = new Renderer;
@@ -361,12 +396,13 @@ bool CandidateEmoji::paint(HDC dc, std::wstring_view s, int x, int top, int righ
           std::wstring key(part);
           if (r.request)
             key += L'\ufe0f';
-          drawn = renderer_->draw(dc, x, y, side, MulDiv(m.tmAscent, side, n), std::move(key),
-                                  colour, hc);
+          result = renderer_->draw(dc, x, y, side, MulDiv(m.tmAscent, side, n), std::move(key),
+                                   colour, hc);
         } catch (...) {
-          drawn = false;
+          result = E_FAIL;
         }
-        if (!drawn) {
+        drawn = result == S_OK;
+        if (FAILED(result)) {
           failed_ = true;
           reset();
         }
