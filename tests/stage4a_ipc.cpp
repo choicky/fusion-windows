@@ -3861,8 +3861,9 @@ void test_relocated() {
 namespace {
 
 void require(bool ok, const std::string &message) {
+  // Only the final profile and package summaries are result records.
+  // Per-key assertion descriptions can contain fixture text.
   ::require(ok, message.c_str());
-  std::cout << "PASS " << message << "\n";
 }
 
 std::unique_ptr<libime::ShuangpinProfile> profile_for(const std::string &value) {
