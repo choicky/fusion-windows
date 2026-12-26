@@ -658,7 +658,7 @@ token or does not link that revision, so the notice, the link and the manifest r
 three different commits. Fcitx resolves its data from the parent of the
 directory that holds `Fcitx5Utils.dll`, which must therefore be named `bin`; every DLL sits beside the executable, so
 nothing depends on `PATH`. `install.ps1` copies to the version directory, registers the TIP from there, creates or
-updates the per-user logon task (interactive token, limited run level, no execution time limit, no second instance)
+updates the per-user Host logon task (interactive token, limited run level, normal priority at level 5, no execution time limit, no second instance)
 and starts the Host for the current user; an upgrade stops the old Host orderly, installs a new directory, re-points
 registration and task, and leaves an old directory that is still locked by running applications for a later run.
 `uninstall.ps1` stops the Host orderly, unregisters, deletes the task and removes the version directories it can;

@@ -139,6 +139,22 @@ try {
   $installAst = [System.Management.Automation.Language.Parser]::ParseFile(
     $installPath, [ref]$installTokens, [ref]$installErrors)
   Assert-Equal @($installErrors).Count 0 'install.ps1 parses without syntax errors'
+  # R89. Inspect the parsed installer without creating or querying a task.
+  $taskSettings = @($installAst.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+      $node.Right.Extent.Text -match '^New-ScheduledTaskSettingsSet\b'
+  }, $true))
+  $hostSettings = ($taskSettings | Where-Object { $_.Left.Extent.Text -eq '$settings' }).Right.Extent.Text
+  $traySettings = ($taskSettings | Where-Object { $_.Left.Extent.Text -eq '$traySettings' }).Right.Extent.Text
+  Assert-True ($toolText -match '(?m)^\s*\$hostPriority\s*=\s*[456]\s*$' -and
+    $hostSettings -match '-Priority\s+\$hostPriority\b' -and
+    $toolText -match '(?s)Register-ScheduledTask -TaskName \$taskName\b.*?-Settings \$settings\b') 'Host registers an explicit normal priority'
+  Assert-True ($traySettings -notmatch '-Priority\b') 'tray keeps scheduler priority'
+  Assert-True ($toolText -match 'priority=\$\(\$task.Priority\)' -and
+    $toolText -match 'if\s*\(\$task.Priority -ne \$hostPriority\)\s*\{\s*throw') 'installer prints and rejects mismatched Host priority'
+  Assert-True ((Get-Content -LiteralPath (Join-Path $packageDir 'host-state.ps1') -Raw) -match
+    '(?m)^\s*Priority\s*=\s*\$task.Settings.Priority\s*$') 'read-back includes the registered priority'
   $registryShape = 'HKCU|HKLM|HKEY_|Classes|CLSID|Software\\|CTF'
   $allowedCreates = 3
   $allowedDeletes = 1
