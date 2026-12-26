@@ -291,6 +291,7 @@ function Get-FusionScheduledTaskByName {
     RunLevel  = [string]$task.Principal.RunLevel
     Instances = [string]$task.Settings.MultipleInstances
     TimeLimit = [string]$task.Settings.ExecutionTimeLimit
+    Priority  = $task.Settings.Priority
     TriggerCount = $triggers.Count
     Triggers  = ($triggers | ForEach-Object {
         $_.CimClass.CimClassName -replace '^MSFT_Task', '' -replace 'Trigger$', ''

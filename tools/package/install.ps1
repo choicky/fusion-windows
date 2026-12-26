@@ -241,14 +241,19 @@ try {
   # authority for "one Host per user x session", so IgnoreNew only avoids a queue of
   # pointless starts.
   $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+  # Task Scheduler levels 4-6 are Normal. Its default (7) is BelowNormal.
+  $hostPriority = 5
+  $settings = New-ScheduledTaskSettingsSet -Priority $hostPriority -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable:$false
   Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($trigger, $eventTrigger) `
     -Principal $principal -Settings $settings -Force | Out-Null
   $task = Get-FusionScheduledTask
   if (-not $task) { throw "the task '$taskName' was registered but cannot be read back" }
-  Write-Host "  execute=$($task.Execute) args='$($task.Arguments)' user=$($task.UserId) logon=$($task.LogonType) runLevel=$($task.RunLevel) instances=$($task.Instances) timeLimit=$($task.TimeLimit)"
+  Write-Host "  execute=$($task.Execute) args='$($task.Arguments)' user=$($task.UserId) logon=$($task.LogonType) runLevel=$($task.RunLevel) instances=$($task.Instances) timeLimit=$($task.TimeLimit) priority=$($task.Priority)"
   Write-Host "  triggers=$($task.Triggers) count=$($task.TriggerCount)"
+  if ($task.Priority -ne $hostPriority) {
+    throw "the task '$taskName' was registered with priority '$($task.Priority)', expected $hostPriority"
+  }
   if ($task.EventSubscription -notmatch '1077' -or $task.EventSubscription -notmatch '1073') {
     throw "the task was registered without the User32 1077/1073 event trigger (subscription: '$($task.EventSubscription)')"
   }
