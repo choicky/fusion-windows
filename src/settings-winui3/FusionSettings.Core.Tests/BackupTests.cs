@@ -16,6 +16,7 @@ internal static partial class BackupTests
 
     internal static void Run()
     {
+        SwapTests();
         Section("Personal backup format, isolation and validation");
         string root = Directory.CreateTempSubdirectory("fusion-personal-").FullName;
         try
