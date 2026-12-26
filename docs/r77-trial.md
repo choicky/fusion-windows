@@ -64,3 +64,62 @@ In the table below, cold is the first horizontal emoji show through paint in a n
 ## Owner decision pending
 
 The smallest box-only experiment would select Segoe UI Symbol for an isolated U+1F3F3 in candidate body measurement and drawing in both surfaces, restoring the original GDI font immediately. Leave sequences, ordinary text and commit bytes alone. Verify the font and glyph locally and retain today's fallback if unavailable. This would give a monochrome flag. It does not solve colour or the unidentified yi yi case. No fallback has been implemented.
+
+## DirectWrite-only trial · owner follow-up
+
+**Stopped again at the performance gate.** The original baseline and both earlier targets remain in [the CSV](r77-trial.csv). The three dw columns use the same units and configuration. The new probe reused the R75 harness, Release flags, owner cycle, synthetic pages and unchanged GDI detail path described above. It replaced only the scratch leading-emoji painter. No test-only code entered the product tree.
+
+|Gate|DirectWrite result|
+|---|---|
+|Plain median|36/36 within max(5%, 0.05 ms). No dwrite.dll loaded. No plain cell triggered interleaved reruns.|
+|First emoji, 10 fresh processes|12.789 ms median, 17.7231 ms p95 and worst. Within 40 ms target.|
+|Warm emoji median|36/36 within +2 ms. Largest delta −0.03545 ms.|
+|Warm emoji p95|35/36 within +4 ms. One +4.321 ms miss.|
+|Private bytes, 200 distinct emoji|Well below 15 MB in both probes across five passes.|
+|Appearance|Inspected the full-size synthetic PNG below. Complete outlines, no obvious fringe or clipped edge.|
+
+The miss was horizontal, fixed, 192 dpi, detail on, 120 warm samples each. Times in ms:
+
+|Metric|Base median / p95 / worst|DirectWrite median / p95 / worst|
+|---|---|---|
+|Show through paint|4.343 / 5.3473 / 14.1096|3.7476 / 9.6683 / 12.5855|
+|Paint only|3.18785 / 3.7246 / 5.2179|2.6526 / 3.173 / 11.5563|
+
+This identifies the missed threshold without establishing causation. The paint-only p95 decreased. No outlier exclusion, relaxed threshold or fallback.
+
+### Private bytes and module inventory
+
+Cumulative private-byte deltas in new test processes. dw-break uses the 32 px drawing probe. dw-view warms the real CandidateView with six ordinary shows. LOAD and FACTORY start immediately before LoadLibraryExW. FIRSTMEM and subsequent counts start at the beginning of the drawing loop, including lazy loading. The 200 distinct scalars repeat over five passes. Nearest-rank p95 equals worst for these sample counts.
+
+|Probe|Stage|Processes|Median bytes|p95 bytes|Worst bytes|
+|---|---|---:|---:|---:|---:|
+| dw-break | LOAD | 10 | 73728 | 73728 | 73728 |
+| dw-break | FACTORY | 10 | 143360 | 151552 | 151552 |
+| dw-break | FIRSTMEM | 10 | 385024 | 389120 | 389120 |
+| dw-break | MEM 200 | 10 | 536576 | 548864 | 548864 |
+| dw-break | MEM 400 | 10 | 546816 | 552960 | 552960 |
+| dw-break | MEM 600 | 10 | 546816 | 552960 | 552960 |
+| dw-break | MEM 800 | 10 | 546816 | 552960 | 552960 |
+| dw-break | MEM 1000 | 10 | 546816 | 552960 | 552960 |
+| dw-view | LOAD | 5 | 73728 | 73728 | 73728 |
+| dw-view | FACTORY | 5 | 151552 | 184320 | 184320 |
+| dw-view | FIRSTMEM | 5 | 278528 | 360448 | 360448 |
+| dw-view | MEM 200 | 5 | 462848 | 745472 | 745472 |
+| dw-view | MEM 400 | 5 | 462848 | 749568 | 749568 |
+| dw-view | MEM 600 | 5 | 466944 | 749568 | 749568 |
+| dw-view | MEM 800 | 5 | 495616 | 778240 | 778240 |
+| dw-view | MEM 1000 | 5 | 495616 | 778240 | 778240 |
+
+Module snapshots before lazy loading and after 200 draws found dwrite.dll and bcryptPrimitives.dll newly present for dw-view. The isolated drawing probe also added TextShaping.dll and combase.dll. The independent image probe additionally observed RPCRT4.dll and msvcrt.dll. No new Direct2D, Direct3D, DXGI or WindowsCodecs module was observed. PNG encoding happened in a separate process.
+
+### Drawing evidence
+
+IDWriteTextLayout shaped each whole fixture. A test IDWriteTextRenderer enumerated TranslateColorGlyphRun layers in order, using the role foreground for palette index 0xFFFF. IDWriteGlyphRunAnalysis supplied grayscale coverage, multiplied by layer alpha and composed source-over into a premultiplied BGRA DIB. A 32-entry cache supplied GDI AlphaBlend.
+
+![DirectWrite fixture rendering at 80 px on light, dark and accent](r77-directwrite.png)
+
+From left, white flag, bust, ear, family, thumb with skin tone, US regional pair and keycap. The flat layer counts were 2, 4, 2, 45, 2, 0 and 2. The white flag has a distinct pole and pale fill. The dark bust has relatively low contrast against dark grey. The family remained grouped. The regional pair produced DWRITE_E_NOCOLOR and two letters in the foreground colour, consistent with the local font's lack of colour layers for this pair. This is a renderer probe, not a production screenshot.
+
+### Owner decision pending
+
+The owner declined the monochrome-only proposal from the first trial. The +4.321 ms show p95 result exceeds the unchanged limit. No product implementation, fallback or release. The unidentified yi yi case remains open.
