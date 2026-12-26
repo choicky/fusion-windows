@@ -1,8 +1,13 @@
 // Watch detects exits. Only Recovery may request a cap balloon.
 
 #include "tray/tray_state.hpp"
+#include "tray/tray_text.hpp"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -14,6 +19,82 @@ void expect(bool condition, const char *what) {
     std::printf("FAIL %s\n", what);
     ++failures;
   }
+}
+
+void check_text() {
+  using fusion::tray::tray_text;
+  using namespace std::literals;
+
+  const auto &zh = tray_text(0x0804);
+  const auto &en = tray_text(0x0409);
+  expect(&zh != &en, "Chinese and English are distinct");
+  for (int id : {0x0804, 0x0404, 0x0C04, 0x1004, 0x1404})
+    expect(&tray_text(static_cast<LANGID>(id)) == &zh, "Chinese display language");
+  for (int id : {0x0409, 0x0411, 0x0412, 0})
+    expect(&tray_text(static_cast<LANGID>(id)) == &en, "English fallback");
+
+  expect(zh.running_format == L"Fusion 输入法：运行中（进程 %lu）"sv, "zh PID format");
+  expect(zh.running == L"Fusion 输入法：运行中"sv, "zh running");
+  expect(zh.absent == L"Fusion 输入法：未运行"sv, "zh absent");
+  expect(zh.checking == L"Fusion 输入法：正在检查"sv, "zh checking");
+  expect(zh.settings == L"设置"sv, "zh settings");
+  expect(zh.restart == L"重启输入法后台"sv, "zh restart");
+  expect(zh.logs == L"打开日志文件夹"sv, "zh logs");
+  expect(zh.exit == L"退出托盘图标"sv, "zh exit");
+  expect(zh.balloon_title == L"输入法后台已停止"sv, "zh balloon title");
+  expect(zh.error_title == L"Fusion 设置"sv, "zh error title");
+  expect(zh.no_directory == L"无法确定 Fusion 安装版本目录。"sv, "zh directory");
+  expect(zh.launch_failed == L"无法启动 Fusion 设置。请确认当前安装包包含 "
+                             L"bin\\settings\\FusionSettings.exe，且 FusionHost 正在运行。"sv,
+         "zh launch");
+
+  expect(en.running_format == L"Fusion: Host running (pid %lu)"sv, "en PID format");
+  expect(en.running == L"Fusion: Host running"sv, "en running");
+  expect(en.absent == L"Fusion: Host not running"sv, "en absent");
+  expect(en.checking == L"Fusion: checking the Host"sv, "en checking");
+  expect(en.settings == L"Settings"sv, "en settings");
+  expect(en.restart == L"Restart FusionHost"sv, "en restart");
+  expect(en.logs == L"Open log folder"sv, "en logs");
+  expect(en.exit == L"Exit Fusion tray"sv, "en exit");
+  expect(en.balloon_title == L"Fusion Host stopped"sv, "en balloon title");
+  expect(en.error_title == L"Fusion Settings"sv, "en error title");
+  expect(en.no_directory == L"Could not determine the Fusion installation directory."sv,
+         "en directory");
+  expect(en.launch_failed == L"Could not start Fusion Settings. Check that this package contains "
+                             L"bin\\settings\\FusionSettings.exe and that FusionHost is running."sv,
+         "en launch");
+
+  for (const auto *text : {&zh, &en}) {
+    for (auto tip : {text->running, text->absent, text->checking})
+      expect(wcslen(tip) + 1 <= 128, "tooltip fits");
+    expect(wcslen(text->balloon_title) + 1 <= 64, "title fits");
+    wchar_t tip[128]{}, info[256]{};
+    int n = text->format_running(tip, 4294967295UL);
+    expect(n > 0 && n + 1 <= 128, "maximum PID fits");
+    expect(tip == (text == &zh ? L"Fusion 输入法：运行中（进程 4294967295）"sv
+                               : L"Fusion: Host running (pid 4294967295)"sv), "PID status");
+    n = text->format_balloon(info);
+    expect(n > 0 && n + 1 <= 256, "balloon fits");
+    expect(wcsstr(info, text->restart) != nullptr, "balloon names restart action");
+    expect(info == (text == &zh
+        ? L"现在无法使用 Fusion 输入法。请右键点击这个图标，选择“重启输入法后台”。"sv
+        : L"The Fusion Host is not running, so the input method is unavailable. Use "
+          L"\"Restart FusionHost\" in this menu to start it again."sv), "balloon text");
+  }
+}
+
+void check_main_source() {
+  const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
+  std::ifstream file(root / "src/tray/main.cpp");
+  const std::string source(std::istreambuf_iterator<char>{file}, {});
+  expect(!source.empty(), "read tray source");
+  for (auto start : {"Fusion 输入法：", "设置", "重启输入法后台", "打开日志文件夹",
+                     "退出托盘图标", "输入法后台已停止", "现在无法使用", "Fusion 设置",
+                     "无法确定", "无法启动", "Fusion: ", "Settings\"", "Restart FusionHost",
+                     "Open log folder", "Exit Fusion tray", "Fusion Host stopped",
+                     "The Fusion Host is not running", "Fusion Settings", "Could not determine",
+                     "Could not start"})
+    expect(source.find(std::string("L\"") + start) == std::string::npos, start);
 }
 
 } // namespace
@@ -49,6 +130,8 @@ int main(int argc, char **argv) {
     expect(tick(Recovery::quiet_ms + 3, 0, false) == Action::None, "no duplicate exit");
     return failures;
   }
+  check_text();
+  check_main_source();
   using fusion::tray::HostState;
   using fusion::tray::Observation;
   using fusion::tray::Watch;

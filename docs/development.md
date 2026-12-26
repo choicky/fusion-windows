@@ -738,8 +738,10 @@ The task's restart-on-failure setting stays off. Exiting the tray suspends autom
 The tray counts up to three automatic attempts, including failures. A further trigger
 shows one balloon and blocks automatic restart until 30 minutes have passed without an
 attempt. The tray then rechecks a pending exit or a still-signalled fence. A new tray
-session starts a fresh count. Use **Restart FusionHost** for a Host already absent at
-tray startup or for manual recovery at the cap. Manual restarts do not count.
+session starts a fresh count. At startup the tray selects Chinese for any Chinese Windows
+display language and English otherwise. Use **重启输入法后台** / **Restart FusionHost**
+for a Host already absent at tray startup or for manual recovery at the cap.
+Manual restarts do not count.
 
 **Candidate Settings request (R75/D093).** For its ready lifetime in the current user ×
 session, `FusionTray` publishes availability with the private registered message from
@@ -756,8 +758,8 @@ Host for Settings.
 
 **Local evidence.** Automatic attempts, skipped triggers and the cap are recorded in
 `%LOCALAPPDATA%\fusion-tray\recovery.log` even with diagnostics off. This technical log
-rotates at 256 KiB with one previous file. **Open log folder** opens the separate
-`%LOCALAPPDATA%\fusion-host` directory. With `FUSION_HOST_DIAGNOSTICS=1`,
+rotates at 256 KiB with one previous file. **打开日志文件夹** / **Open log folder**
+opens the separate `%LOCALAPPDATA%\fusion-host` directory. With `FUSION_HOST_DIAGNOSTICS=1`,
 `fusion-host-<pid>.log` recreates at 2 MiB (five newest files kept). A separate
 `fusion-summary-host-<pid>.log` records latency windows and sends taking at least
 50 ms, without application names. It stops appending at 2 MiB and keeps the
