@@ -222,17 +222,21 @@ powershell -ExecutionPolicy Bypass -File tools/tsf/unregister.ps1 <build>\Fusion
 
 Activate the service per application through the input-method switcher
 (the entry is named by `kProfileDescription` in `src/tsf/register.cpp`, now
-`kFusionProductLabel` = `Fusion 输入法` in R76 part 1). R76 part 1 keeps CLSID
+`kFusionProductLabel` = `Fusion 输入法` in R76). Registration keeps CLSID
 `{8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}`, profile GUID
-`{D4A1F6B2-3C58-4E77-8A90-1B5D9C06E4F1}`, DLL paths, COM mechanics, the installed-keyboard
-language loop and `EnableLanguageProfile` unchanged, replaces both the COM class default
+`{D4A1F6B2-3C58-4E77-8A90-1B5D9C06E4F1}`, DLL paths, and COM mechanics unchanged. It registers and enables only
+Chinese (Simplified, 0804), regardless of loaded layouts, replaces both the COM class default
 label and `kProfileDescription` with `Fusion 输入法`, passes the installed DLL path and
 brand icon index `0` (`IDI_FUSION_BRAND` = 1001, first icon group in `FusionTsf.rc`) to
 `RegisterProfile`, and adds `GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT` alongside the three existing
 categories (`GUID_TFCAT_TIP_KEYBOARD`, `GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER`,
-`GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT`) with symmetric `UnregisterCategory`. Part 1 removes no
-profile or list item, calls no language-list API and changes no cleanup/inventory logic
-(those belong to part 2). `set_registration_deps_for_tests` injects fake profile/category
+`GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT`) with symmetric `UnregisterCategory`.
+On upgrade the package checks the effective DLL, session user, both TSF stores,
+Simplified Chinese in the language list and the stored default override. Only
+then can DllInstall remove exact legacy Fusion profiles. Unknown evidence
+preserves access. Setup never writes the language list or default. Uninstall
+removes the service and owned TIP trees, removes only the exact 0804 list
+token and reports survivors. `set_registration_deps_for_tests` injects fake profile/category
 managers and registry callbacks for `tests/r76_registration.cpp` only (default `nullptr`
 is always used by the product). With `FUSION_TSF_DIAGNOSTICS=1`, technical diagnostics go to `%LOCALAPPDATA%\fusion-tsf\`
 in `fusion-tsf-<pid>.log` and `fusion-summary-tsf-<pid>.log`. Setting `FUSION_TSF_LOG`
@@ -760,11 +764,10 @@ the task, the pipe, the claim and the stop event are all
 single user × session, so a machine with several interactive users needs the install per user; and the installer is
 unsigned — signing and the distribution channel are still undecided (U4), and no MSI is produced.
 
-## R76 part 1 — Windows input indicator (taskbar mode item)
+## R76 — Windows input indicator (taskbar mode item)
 
 Authority: `fusion-controller` `docs/windows-input-indicator.md` (D094, D072, D084 U6,
-D089, D092). Part 1 delivers the display side plus additive registration branding; it
-changes no user setting, removes no profile or list item and adds no click action.
+D089, D092). The display has no click action. Registration and guarded legacy cleanup are described above.
 
 **Wire v11 (`protocol_version` 10→11 in C++ and C# together, `settings_api_version` 5).**
 `BindResponse` is 2 bytes (`[acceptance byte][mode byte]`, refusal mode = 0). `SendResponse`
@@ -897,7 +900,7 @@ opt-in log line per failed lifetime audited in file, sink disconnect/re-advise, 
 GetIcon/GetText/Unadvise/Deactivate/project, and 50 activation/deactivation cycles with exact
 COM sink/manager refs and USER/GDI resource baseline equality), and `r76_registration`
 (injected fake TSF/profile/category/registry seams asserting exact `Fusion 输入法` labels,
-CLSID/profile GUIDs, brand icon path + `cchFile` + index 0, preserved language scope and
+CLSID/profile GUIDs, brand icon path + `cchFile` + index 0, 0804-only registration and
 `EnableLanguageProfile`, exact 4 categories and symmetric removal including partial failure,
 and read-only `PrivateExtractIconsW` index-0 brand lookup at 16/20/24/28/32/40/48 px in
 `FusionTsf.dll`). None of these tests registers anything, touches real TSF managers or

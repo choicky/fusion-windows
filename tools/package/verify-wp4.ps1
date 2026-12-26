@@ -120,11 +120,12 @@ function Add-Result([string]$step, [string]$question, $answer) {
 # uninstall steps and again after the development registration is restored.
 function Add-UserInputResult([string]$step, [string]$when) {
   $userInput = Get-FusionUserInputState
-  Add-Result $step ("用户输入状态（{0}）" -f $when) ("HKCU_TIP={0} enable={1} languageListHasFusion={2} tips={3}" -f
-    $userInput.TipKey,
-    $(if ($null -eq $userInput.Enable) { '(none)' } else { $userInput.Enable }),
-    $userInput.FusionTipListed,
-    $(if ($userInput.Tips.Count -gt 0) { $userInput.Tips -join ',' } else { '(none)' }))
+  Add-Result $step ("用户输入状态（{0}）" -f $when) ([ordered]@{
+    Store = $userInput.Store
+    ListStatus = $userInput.LanguageList.Status
+    FusionLanguages = $userInput.LanguageList.Fusion
+    Override = $userInput.Override
+  } | ConvertTo-Json -Depth 6 -Compress)
 }
 
 function Get-UserDataSummary {
@@ -187,7 +188,8 @@ function New-Snapshot([string]$label) {
   foreach ($entry in Get-FusionRegistrationState) {
     $lines += ("{0} COM={1} DLL={2} exists={3} TIP={4} category={5} languages={6}" -f
       $entry.Hive, $entry.ComKey, $entry.Dll, $entry.DllExists, $entry.TipKey, $entry.Category,
-      (($entry.Languages | ForEach-Object { "$($_.Language):$($_.Profile)" }) -join ','))
+      (($entry.Languages | ForEach-Object { "$($_.Language):$($_.Profile):Enable=$($_.Enable)" }) -join ','))
+    $lines += "store=$($entry.StoreStatus)"
   }
   $lines += ''
   $lines += '--- scheduled task ---'

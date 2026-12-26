@@ -11,6 +11,9 @@ Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot '..\host-state.ps1')
 . (Join-Path $PSScriptRoot '..\uninstall-cleanup.ps1')
 
+# The fixture locks a file in this process only. Do not inspect installed processes.
+function Get-Process { [CmdletBinding()] param() [Diagnostics.Process]::GetCurrentProcess() }
+
 function Assert-Case([bool]$Condition, [string]$Reason) {
   if (!$Condition) { throw $Reason }
 }

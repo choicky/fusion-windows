@@ -1,4 +1,4 @@
-# Tooling test for the R57 registration helpers in host-state.ps1.
+﻿# Tooling test for the R57 registration helpers in host-state.ps1.
 #
 # Scratch root only: every key created, read or deleted here lives under
 # HKCU:\Software\FusionTest\<run-id>. The real CLSID key, HKLM and CTF\TIP are
@@ -232,6 +232,171 @@ try {
   $installText = Get-Content -LiteralPath (Join-Path $packageDir 'install.ps1') -Raw
   Assert-True ($installText -match 'Get-FusionEffectiveDll') 'install.ps1 still checks the effective DLL'
   Assert-True ($installText -match 'windows-daily-use\.md#1-install-upgrade-uninstall') 'install.ps1 failure names the guide'
+  # R76 fixtures have independent identities. No real language, override or TSF calls.
+  $pair = '{8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}{D4A1F6B2-3C58-4E77-8A90-1B5D9C06E4F1}'
+  Assert-Equal ($identity.Clsid + $identity.Profile) $pair 'PowerShell pair matches native GUID fixture'
+  Assert-True ($toolText -notmatch 'Get-WinUserLanguageList|Set-WinDefaultInputMethodOverride') 'install has no list or default call'
+  $legacy = "0409:$pair"
+  $zh = "0804:$pair"
+  $other = $pair.Replace('D4A1','D5A1')
+  $foreign = $pair.Replace('8B7C','AB7C')
+  foreach ($bad in @("x$zh","$zh!",("0804:"+$other),("0804:"+$foreign),'0409:00000409',"804:$pair","$zh`n")) {
+    Assert-True ($null -eq (Get-FusionTokenLanguage $bad)) 'reject non-exact token'
+  }
+  Assert-Equal (Get-FusionTokenLanguage $legacy.ToLowerInvariant()) '0409' 'case-independent token'
+  $script:listWrites = 0
+  $script:mockList = @([pscustomobject]@{
+      LanguageTag='zh-Hans-CN'; InputMethodTips=[Collections.Generic.List[string]]::new()
+      Handwriting=$true
+    })
+  $tips = $script:mockList[0].InputMethodTips
+  $tips.Add('0409:00000409')
+  $tips.Add("0804:$other")
+  function Get-WinUserLanguageList { if ($script:badList) { throw 'fixture' }; $script:mockList }
+  function Set-WinUserLanguageList { param($LanguageList,[switch]$Force) ++$script:listWrites }
+  function Test-FusionSessionUser { $script:sameUser }
+  function Get-FusionStoredOverride { if ($script:badSetting) { throw 'fixture' }; $script:stored }
+  function Get-WinDefaultInputMethodOverride {
+    if ($script:commandError) { throw 'fixture -2147467259' }
+    if ($script:reported) { [pscustomobject]@{ InputMethodTip=$script:reported } }
+  }
+  $script:commandError = $true
+  $script:sameUser = $true
+  $script:stored = $null
+  $script:badList = $script:badSetting = $false
+  $script:failRemoval = $false
+  $script:attempts = @()
+  $machine = Join-Path $roots.HklmTip $identity.Clsid
+  $user = Join-Path $roots.HkcuTip $identity.Clsid
+  function Add-TestPair($Tree,$Code,$Name=$identity.Profile) {
+    $path = "$Tree\LanguageProfile\0x0000$Code\$Name"
+    $null = New-Item $path -Force
+    $null = New-ItemProperty -LiteralPath $path -Name Enable -Value 1 -PropertyType DWord -Force
+  }
+  function Invoke-FusionProfileRemoval($Dll,$Codes) {
+    $script:attempts += ($Codes -join ',')
+    if ($script:failRemoval) { return 7 }
+    foreach ($code in $Codes) {
+      $path = "$machine\LanguageProfile\0x0000$code\$($identity.Profile)"
+      if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+    }
+    return 0 # leave the user enablement behind
+  }
+  function Invoke-Fixture {
+    @(Invoke-FusionRegistrationCleanup 'X:\new.dll' 'X:\new.dll' $roots) -join ' '
+  }
+  function Read-Unrelated {
+    $values = foreach ($tree in $machine,$user) {
+      foreach ($key in Get-ChildItem -LiteralPath $tree -Recurse) {
+        if ($key.PSChildName -ne $identity.Profile -or $key.Name -match '0x00000804') {
+          "$($key.Name)=$($key.GetValue('Enable'))"
+        }
+      }
+    }
+    ($values -join ';') + ($script:mockList | ConvertTo-Json -Depth 5 -Compress)
+  }
+  foreach ($tree in $machine,$user) {
+    Add-TestPair $tree '0804'
+    Add-TestPair $tree '0409'
+    Add-TestPair $tree '0409' $other.Substring(38)
+  }
+  $initial = Read-Unrelated
+  $script:reported = $null
+  $script:commandError = $false
+  Assert-Equal (Get-FusionOverrideState) Absent 'both readers report no override'
+  $script:commandError = $true
+  $script:stored = $null
+  Assert-Equal (Get-FusionOverrideState) Absent 'positive stored absence despite command failure'
+  $enableKey = "$user\LanguageProfile\0x00000804\$($identity.Profile)"
+  Set-ItemProperty -LiteralPath $enableKey -Name Enable -Value 0
+  Assert-Match (Invoke-Fixture) '启用' 'disabled 0804 blocks migration'
+  Set-ItemProperty -LiteralPath $enableKey -Name Enable -Value 1
+  $machineKey = "$machine\LanguageProfile\0x00000804\$($identity.Profile)"
+  Remove-Item -LiteralPath $machineKey -Force
+  Assert-Match (Invoke-Fixture) '已注册' 'unregistered 0804 blocks migration'
+  Add-TestPair $machine '0804'
+  $script:mockList[0].LanguageTag = 'zh-Hans-CN'
+  $script:badSetting = $true
+  Assert-Match (Invoke-Fixture) '默认输入法' '7700 unknown override gives guidance'
+  Assert-Equal $script:attempts.Count 0 '7700 unknown override retains 0409'
+  $script:badSetting = $false
+  $script:commandError = $false
+  $script:reported = $legacy
+  Assert-Equal (Get-FusionOverrideState) Unknown 'command and stored setting disagree'
+  $script:commandError = $true
+  foreach ($value in $legacy,$zh,'0409:00000409',"$legacy!") {
+    $script:stored = $value
+    $expect = if ($value -eq $legacy) {'LegacyFusion'} elseif ($value -eq $zh) {'ChineseFusion'} elseif ($value -like '*!') {'Unknown'} else {'Other'}
+    Assert-Equal (Get-FusionOverrideState) $expect 'stored override classification despite command error'
+  }
+  $script:stored = $legacy
+  Assert-Match (Invoke-Fixture) '高级键盘设置' 'legacy default preserved with guidance'
+  $script:stored = $null
+  $script:badList = $true
+  Assert-Match (Invoke-Fixture) '语言列表' 'unreadable list'
+  $script:badList = $false
+  foreach ($script:sameUser in $false,$null) {
+    Assert-Match (Invoke-Fixture) '账户' 'different or unknown session user'
+  }
+  $script:sameUser = $true
+  $script:mockList[0].LanguageTag = 'zh-Hant-TW'
+  Assert-Match (Invoke-Fixture) 'Win\+Space' 'no Simplified Chinese'
+  $script:mockList[0].LanguageTag = 'zh-Hans-CN'
+  foreach ($case in 'dll','machine','enable','account','list','override') {
+    foreach ($unknown in $false,$true) {
+      $stores = Get-FusionProfileStores $roots
+      $languages = Get-FusionLanguageState
+      $default = 'Absent'
+      $same = $true
+      $dll = 'X:\new.dll'
+      switch ($case) {
+        dll { $dll = if ($unknown) { $null } else { 'X:\other.dll' } }
+        machine { if ($unknown) { $stores.Machine.Status='Unreadable' } else { $stores.Machine.Languages = @() } }
+        enable { if ($unknown) { $stores.User.Status='Unreadable' } else { $stores.User.Languages = @() } }
+        account { $same = if ($unknown) { $null } else { $false } }
+        list { $languages.Chinese = if ($unknown) { $null } else { $false } }
+        override { $default = if ($unknown) { 'Unknown' } else { 'LegacyFusion' } }
+      }
+      $blocked = @(Get-FusionCleanupBlockers $stores $languages $default $same $dll 'X:\new.dll')
+      Assert-True ($blocked.Count -gt 0) "guard blocks $case unknown=$unknown"
+    }
+  }
+  Assert-Equal (Read-Unrelated) $initial 'blocked runs preserve all unrelated entries'
+  Assert-Equal $script:attempts.Count 0 'all guard failures perform no removal'
+  Assert-Equal (Invoke-Fixture) '' '7700 confirmed absent override: silent success'
+  Assert-Equal ($script:attempts -join ';') '0409' '7700 removes exactly English'
+  Assert-Equal @(Get-FusionExtras (Get-FusionProfileStores $roots)).Count 0 'surviving user enablement deleted'
+  Assert-Equal (Read-Unrelated) $initial 'other profiles and list unchanged'
+  Assert-Equal (Invoke-Fixture) '' 'second run silent'
+  Assert-Equal $script:attempts.Count 1 'repeat run zero writes'
+  $script:mockList[0].LanguageTag = 'en-US'
+  Assert-Match (Invoke-Fixture) 'Win\+Space' 'fresh install without Chinese'
+  $script:mockList[0].LanguageTag = 'zh-Hans-CN'
+  Add-TestPair $machine '0409'
+  Add-TestPair $user '0404'
+  $script:failRemoval = $true
+  Assert-Match (Invoke-Fixture) '未完成' 'partial failure reported without failing setup'
+  Assert-Equal $script:attempts[1] '0404,0409' 'union of both stores after downgrade'
+  $script:failRemoval = $false
+  $tips.Add($legacy)
+  Assert-Match (Invoke-Fixture) '语言列表' 'other Fusion tokens reported on upgrade'
+  Assert-Equal $script:listWrites 0 'upgrade never writes list'
+  $beforeTips = $tips -join ';'
+  $tips.Add($zh.ToLowerInvariant())
+  $tips.Add($zh)
+  $null = Remove-FusionUserInputState -TipRoot $roots.HkcuTip
+  Assert-Equal ($tips -join ';') $beforeTips 'uninstall removes only exact 0804 tokens'
+  Assert-True (!(Test-Path -LiteralPath $user)) 'all user profiles removed'
+  $null = Remove-FusionUserInputState -TipRoot $roots.HkcuTip
+  Assert-Equal $script:listWrites 1 'no rewrite when 0804 absent'
+  $script:stored = $zh
+  $warnings = @(Get-FusionUninstallWarnings $roots) -join ' '
+  Assert-Match $warnings 'Machine' 'machine survivor reported'
+  Assert-Match $warnings '0409' 'other list token reported'
+  Assert-Match $warnings 'Default override' 'Fusion override reported without changing'
+  . (Join-Path $packageDir 'uninstall-cleanup.ps1')
+  Remove-FusionUninstallRegistrationKeys -Keys @($machine)
+  Assert-Equal (Get-FusionProfileStores $roots).Machine.Status 'Absent' 'machine tree removed without loaded English'
 } finally {
   if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
 }

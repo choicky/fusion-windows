@@ -66,6 +66,7 @@ class FakeProfileMgr final : public ITfInputProcessorProfileMgr {
 public:
   std::atomic<ULONG> refs{1};
   std::vector<RegProfileCall> registered;
+  bool inject_errors = false;
   std::vector<UnregProfileCall> unregistered;
 
   STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override {
@@ -125,6 +126,8 @@ public:
   STDMETHODIMP UnregisterProfile(REFCLSID rclsid, LANGID langid, REFGUID guidProfile,
                                  DWORD dwFlags) override {
     unregistered.push_back(UnregProfileCall{rclsid, langid, guidProfile, dwFlags});
+    if (inject_errors)
+      return langid == 0x0409 ? E_ACCESSDENIED : E_FAIL;
     return S_OK;
   }
 
@@ -278,7 +281,7 @@ public:
 struct Fixture {
   FakeProfiles profiles;
   FakeCategoryMgr categories;
-  std::vector<LANGID> langids = {0x0804, 0x0409, 0x0404};
+  unsigned profile_creations = 0;
   std::wstring fake_module_path = L"C:\\FakeInstallDir\\FusionTsf.dll";
   std::wstring com_path_written;
   std::wstring com_label_written;
@@ -298,8 +301,8 @@ struct Fixture {
       ++delete_com_calls;
       return S_OK;
     };
-    deps.langids = [this]() { return langids; };
     deps.create_profiles = [this](ITfInputProcessorProfiles **out) {
+      ++profile_creations;
       *out = static_cast<ITfInputProcessorProfiles *>(&profiles);
       profiles.AddRef();
       return S_OK;
@@ -353,10 +356,10 @@ void test_exact_labels_brand_and_categories() {
           "service Register called once with unchanged CLSID");
 
   const auto &rp = f.profiles.profile_mgr.registered;
-  require(rp.size() == f.langids.size(), "RegisterProfile once per installed langid (scope unchanged)");
+  require(rp.size() == 1 && f.profiles.enable_calls.size() == 1, "register and enable once");
   for (std::size_t i = 0; i < rp.size(); ++i) {
     const auto &c = rp[i];
-    require(c.langid == f.langids[i], "language loop order/scope preserved");
+    require(c.langid == 0x0804, "only Chinese (Simplified)");
     require(IsEqualGUID(c.clsid, CLSID_FusionTsfTextService) &&
                 IsEqualGUID(c.profile, GUID_FusionTsfProfile),
             "profile identity GUID pair unchanged");
@@ -398,6 +401,34 @@ void test_exact_labels_brand_and_categories() {
   std::cout << "PASS r76 registration exact labels, brand icon path/index, categories and GUIDs\n";
 }
 
+void test_targeted_cleanup() {
+  Fixture f;
+  require(RemoveLegacyProfiles(FALSE, L"remove-profiles:0409") == E_INVALIDARG &&
+              RemoveLegacyProfiles(TRUE, nullptr) == E_INVALIDARG, "reject other DllInstall uses");
+  for (auto arg : {L"", L"0409", L"remove-profiles:", L"remove-profiles:0409,0804",
+                   L"remove-profiles:0000", L"remove-profiles:040A,040a", L"remove-profiles:0409,",
+                   L"remove-profiles:0409,,0404", L"remove-profiles: 409", L"remove-profiles:+409",
+                   L"remove-profiles:00409", L"remove-profiles:0x09", L"remove-profiles:409",
+                   L"remove-profiles:040G", L"remove-profiles:0409 "})
+    require(RemoveLegacyProfiles(TRUE, arg) == E_INVALIDARG, "strict target grammar");
+  require(f.profile_creations == 0, "reject entire request before TSF");
+  auto &mgr = f.profiles.profile_mgr;
+  require(RemoveLegacyProfiles(TRUE, L"remove-profiles:040a") == S_OK, "single legacy profile");
+  mgr.inject_errors = true;
+  require(RemoveLegacyProfiles(TRUE, L"remove-profiles:0409,0404") == E_ACCESSDENIED,
+          "first failure wins");
+  const auto &calls = mgr.unregistered;
+  require(calls.size() == 3 && calls[0].langid == 0x040a && calls[1].langid == 0x0409 &&
+              calls[2].langid == 0x0404, "continue after failure");
+  for (const auto &call : calls)
+    require(call.flags == 0 && IsEqualGUID(call.clsid, CLSID_FusionTsfTextService) &&
+                IsEqualGUID(call.profile, GUID_FusionTsfProfile), "exact pair only");
+  require(!f.write_com_calls && !f.delete_com_calls && !f.profiles.register_calls &&
+              !f.profiles.unregister_calls && f.categories.unregister_calls.empty() &&
+              f.categories.register_calls.empty() && f.profiles.enable_calls.empty() &&
+              mgr.registered.empty(), "no unrelated registration calls");
+}
+
 void test_symmetric_category_removal() {
   Fixture f;
   require(RegisterServer(reinterpret_cast<HMODULE>(1)) == S_OK, "register before unregister");
@@ -412,14 +443,7 @@ void test_symmetric_category_removal() {
   require(reg_sorted == unreg_sorted,
           "symmetric UnregisterCategory multiset matches RegisterCategory multiset");
 
-  const auto &rp = f.profiles.profile_mgr.registered;
-  const auto &up = f.profiles.profile_mgr.unregistered;
-  require(up.size() == rp.size(), "UnregisterProfile targets match registered count");
-  for (std::size_t i = 0; i < rp.size(); ++i) {
-    require(up[i].langid == rp[i].langid && up[i].flags == 0 &&
-                IsEqualGUID(up[i].clsid, rp[i].clsid) && IsEqualGUID(up[i].profile, rp[i].profile),
-            "exact UnregisterProfile target and flags");
-  }
+  require(f.profiles.profile_mgr.unregistered.empty(), "service-wide removal needs no layout list");
   require(f.profiles.unregister_calls == 1 && f.delete_com_calls == 1,
           "service unregister and COM key removal each called once");
   require(f.profiles.refs.load() == 1 && f.profiles.profile_mgr.refs.load() == 1 &&
@@ -546,6 +570,7 @@ void test_brand_icon_index_zero_in_real_dll() {
 int main() {
   try {
     test_exact_labels_brand_and_categories();
+    test_targeted_cleanup();
     test_symmetric_category_removal();
     test_brand_icon_index_zero_in_real_dll();
     std::cout << "PASS r76_registration\n";

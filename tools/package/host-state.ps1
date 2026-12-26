@@ -1,4 +1,4 @@
-# Stage 6 WP4 shared helpers for install.ps1 / uninstall.ps1 / verify-wp4.ps1.
+﻿# Stage 6 WP4 shared helpers for install.ps1 / uninstall.ps1 / verify-wp4.ps1.
 #
 # Lifecycle helpers also maintain the tray suppression marker. Stop-FusionHostOrderly
 # asks a running Host for an *orderly* stop through the product's own named stop
@@ -98,6 +98,17 @@ public static string IntegrityLevel(int processId) {
     CloseHandle(process);
   }
 }
+[System.Runtime.InteropServices.DllImport("wtsapi32.dll", EntryPoint="WTSQuerySessionInformationW")]
+private static extern bool QuerySession(System.IntPtr server, int session, int field, out System.IntPtr data, out int bytes);
+[System.Runtime.InteropServices.DllImport("wtsapi32.dll")]
+private static extern void WTSFreeMemory(System.IntPtr data);
+public static string SessionField(int field) {
+  System.IntPtr data;
+  int bytes;
+  if (!QuerySession(System.IntPtr.Zero, -1, field, out data, out bytes)) return null;
+  try { return System.Runtime.InteropServices.Marshal.PtrToStringUni(data); }
+  finally { WTSFreeMemory(data); }
+}
 '@
 }
 
@@ -180,38 +191,74 @@ function Get-FusionRegistrationRoots {
   }
 }
 
+# Keep COM lookup independent of TIP read failures. Missing and inaccessible
+# keys have different meanings to the cleanup guard.
+function Get-FusionProfileStore([string]$TipRoot) {
+  $id = Get-FusionTsfIdentity
+  $path = Join-Path $TipRoot $id.Clsid
+  $store = [pscustomobject]@{ Status = 'Absent'; TipKey = $false; Category = $false; Languages = @() }
+  try {
+    try { $key = Get-Item -LiteralPath $path -ErrorAction Stop }
+    catch [System.Management.Automation.ItemNotFoundException] { return $store }
+    $store.TipKey = $true
+    $store.Status = 'Present'
+    $store.Category = $key.GetSubKeyNames() -contains 'Category'
+    if ($key.GetSubKeyNames() -contains 'LanguageProfile') {
+      foreach ($language in Get-ChildItem -LiteralPath "$path\LanguageProfile" -ErrorAction Stop) {
+        $name = $language.PSChildName
+        $present = $language.GetSubKeyNames() -contains $id.Profile
+        $code = $null
+        $enable = $null
+        if ($name -match '\A0x0000([0-9a-f]{4})\z' -and $Matches[1] -ne '0000') {
+          $code = $Matches[1].ToUpperInvariant()
+        } elseif ($present) { $store.Status = 'Ambiguous' }
+        if ($present) {
+          $pair = Get-Item -LiteralPath (Join-Path $language.PSPath $id.Profile) -ErrorAction Stop
+          if ($pair.GetValueNames() -contains 'Enable') {
+            if ($pair.GetValueKind('Enable') -eq 'DWord') { $enable = $pair.GetValue('Enable') }
+            else { $store.Status = 'Ambiguous' }
+          }
+        }
+        $store.Languages += [pscustomobject]@{
+          Language = $name; LangId = $code; Profile = $present; Enable = $enable
+        }
+      }
+    }
+  } catch { $store.Status = 'Unreadable' }
+  return $store
+}
+
+function Get-FusionProfileStores($Roots) {
+  if (!$Roots) { $Roots = Get-FusionRegistrationRoots }
+  [pscustomobject]@{
+    Machine = Get-FusionProfileStore $Roots.HklmTip
+    User = Get-FusionProfileStore $Roots.HkcuTip
+  }
+}
+
 # Registration inventory (same keys tools/tsf/check-state.ps1 inspects), as data.
 function Get-FusionRegistrationState {
   param([hashtable]$Roots)
   if (-not $Roots) { $Roots = Get-FusionRegistrationRoots }
   $identity = Get-FusionTsfIdentity
   $clsid = $identity.Clsid
-  $profile = $identity.Profile
   $result = @()
   foreach ($entry in @(
       @{ Hive = 'HKLM'; Classes = $Roots.HklmClasses; Tip = $Roots.HklmTip },
       @{ Hive = 'HKCU'; Classes = $Roots.HkcuClasses; Tip = $Roots.HkcuTip })) {
     $com = Join-Path (Join-Path $entry.Classes "CLSID\$clsid") 'InprocServer32'
-    $tip = Join-Path $entry.Tip $clsid
+    $store = Get-FusionProfileStore $entry.Tip
     $dll = $null
     if (Test-Path -LiteralPath $com) { $dll = (Get-Item -LiteralPath $com).GetValue('') }
-    $languages = @()
-    if (Test-Path -LiteralPath "$tip\LanguageProfile") {
-      foreach ($language in Get-ChildItem -LiteralPath "$tip\LanguageProfile") {
-        $languages += [pscustomobject]@{
-          Language = $language.PSChildName
-          Profile  = Test-Path -LiteralPath (Join-Path $language.PSPath $profile)
-        }
-      }
-    }
     $result += [pscustomobject]@{
       Hive      = $entry.Hive
       ComKey    = Test-Path -LiteralPath $com
       Dll       = $dll
       DllExists = if ($dll) { Test-Path -LiteralPath $dll } else { $false }
-      TipKey    = Test-Path -LiteralPath $tip
-      Category  = Test-Path -LiteralPath "$tip\Category"
-      Languages = $languages
+      TipKey    = $store.TipKey
+      Category  = $store.Category
+      Languages = $store.Languages
+      StoreStatus = $store.Status
     }
   }
   return $result
@@ -416,34 +463,218 @@ function Get-FusionRegistrationStatus {
 # `Enable = 1` under LanguageProfile\<lang>\<profile>) and this user's language-list
 # tips. After an uninstall that removed only HKLM, the enable flag is what keeps a
 # "ghost" input method visible in the user's input indicator.
+# Match a whole token. The GUID parser alone also accepts noncanonical spellings.
+function Get-FusionTokenLanguage([string]$Token, $Identity = (Get-FusionTsfIdentity)) {
+  if ($Token -notmatch '\A([0-9a-f]{4}):(\{[0-9a-f-]{36}\})(\{[0-9a-f-]{36}\})\z') { return }
+  $a = $b = [guid]::Empty
+  if ([guid]::TryParseExact($Matches[2], 'B', [ref]$a) -and
+      [guid]::TryParseExact($Matches[3], 'B', [ref]$b) -and
+      $a -eq [guid]$Identity.Clsid -and $b -eq [guid]$Identity.Profile) {
+    return $Matches[1].ToUpperInvariant()
+  }
+}
+
+function Get-FusionLanguageState {
+  $state = [pscustomobject]@{ Status = 'Unreadable'; Chinese = $false; Tips = @(); Fusion = @() }
+  try {
+    $list = @(Get-WinUserLanguageList -ErrorAction Stop)
+    foreach ($language in $list) {
+      if ($language.LanguageTag -in 'zh-Hans-CN','zh-CN') { $state.Chinese = $true }
+      foreach ($token in $language.InputMethodTips) {
+        $state.Tips += [string]$token
+        $code = Get-FusionTokenLanguage $token
+        if ($code) { $state.Fusion += $code }
+      }
+    }
+    $state.Status = if ($list.Count) { 'Present' } else { 'Absent' }
+  } catch { $state.Chinese = $null }
+  return $state
+}
+
+# The Windows Language settings handler stores this exact value. Only a
+# successful enumeration can establish absence. A failed cmdlet adds no evidence.
+function Get-FusionStoredOverride {
+  $key = Get-Item -LiteralPath 'HKCU:\Control Panel\International\User Profile' -ErrorAction Stop
+  if ($key.GetValueNames() -notcontains 'InputMethodOverride') { return }
+  if ($key.GetValueKind('InputMethodOverride') -ne 'String') { throw 'Unknown override type' }
+  $value = $key.GetValue('InputMethodOverride', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  if (!$value) { throw 'Empty or changed override' }
+  return $value
+}
+
+function Get-FusionOverrideState {
+  try {
+    $value = Get-FusionStoredOverride
+    $token = $null
+    $commandOK = $false
+    try {
+      $reported = Get-WinDefaultInputMethodOverride -ErrorAction Stop
+      $commandOK = $true
+    } catch { }
+    if ($commandOK) {
+      if ($null -ne $reported) { $token = $reported.InputMethodTip }
+      if (($null -eq $token) -ne ($null -eq $value) -or ($token -and $token -ne $value)) { return 'Unknown' }
+    }
+    if ($null -eq $value) { return 'Absent' }
+    $code = Get-FusionTokenLanguage $value
+    if ($code -eq '0804') { return 'ChineseFusion' }
+    if ($code) { return 'LegacyFusion' }
+    $guid = '\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}'
+    if ($value -match "\A[0-9a-f]{4}:(?:[0-9a-f]{8}|$guid$guid)\z") { return 'Other' }
+  } catch { }
+  return 'Unknown'
+}
+
 function Get-FusionUserInputState {
   param([string]$TipRoot = 'HKCU:\SOFTWARE\Microsoft\CTF\TIP')
   $identity = Get-FusionTsfIdentity
-  $clsid = $identity.Clsid
-  $profile = $identity.Profile
-  $tipKey = Join-Path $TipRoot $clsid
-  $enableKey = "$tipKey\LanguageProfile\0x00000804\$profile"
-  $enable = $null
-  if (Test-Path -LiteralPath $enableKey) { $enable = (Get-Item -LiteralPath $enableKey).GetValue('Enable') }
-  $tips = @()
-  try {
-    foreach ($language in @(Get-WinUserLanguageList)) {
-      foreach ($entry in @($language.InputMethodTips)) { $tips += [string]$entry }
-    }
-  } catch {
-    # A read-only inventory must not fail an uninstall when the query is unavailable.
-  }
-  $needle = "0804:$clsid$profile"
-  $listed = @($tips | Where-Object { $_.ToUpperInvariant() -eq $needle.ToUpperInvariant() })
-  return [pscustomobject]@{
-    TipKey          = Test-Path -LiteralPath $tipKey
-    EnableKey       = Test-Path -LiteralPath $enableKey
-    Enable          = $enable
-    FusionTip       = $needle
-    FusionTipListed = ($listed.Count -gt 0)
-    Tips            = $tips
+  $store = Get-FusionProfileStore $TipRoot
+  $chinese = @($store.Languages | Where-Object { $_.Profile -and $_.LangId -eq '0804' })
+  $list = Get-FusionLanguageState
+  [pscustomobject]@{
+    TipKey = $store.TipKey
+    EnableKey = ($chinese.Count -eq 1)
+    Enable = if ($chinese.Count) { $chinese[0].Enable } else { $null }
+    FusionTip = "0804:$($identity.Clsid)$($identity.Profile)"
+    FusionTipListed = ($list.Fusion -contains '0804')
+    Tips = $list.Tips
+    Store = $store
+    LanguageList = $list
+    Override = Get-FusionOverrideState
   }
 }
+
+function Test-FusionSessionUser {
+  try {
+    $user = [FusionNative]::SessionField(5) # WTSUserName
+    $domain = [FusionNative]::SessionField(7) # WTSDomainName
+    if (!$user -or !$domain) { return $null }
+    $account = [Security.Principal.NTAccount]::new($domain, $user)
+    return $account.Translate([Security.Principal.SecurityIdentifier]).Equals(
+      [Security.Principal.WindowsIdentity]::GetCurrent().User)
+  } catch { return $null }
+}
+
+function Get-FusionExtras($Stores) {
+  @($Stores.Machine.Languages + $Stores.User.Languages) |
+    Where-Object { $_.Profile -and $_.LangId -and $_.LangId -ne '0804' } |
+    Select-Object -ExpandProperty LangId | Sort-Object -Unique
+}
+
+function Get-FusionCleanupBlockers($Stores, $Languages, $Override, $SameUser, $Effective, $Installed) {
+  if ($true -ne $SameUser) { '无法确认安装账户与登录账户相同，请用登录账户重新运行安装程序。' }
+  if (!$Installed -or !$Effective -or $Effective -ne $Installed) { '无法确认当前使用的输入法组件，请检查安装日志。' }
+  if ($Stores.Machine.Status -ne 'Present' -or $Stores.User.Status -ne 'Present') {
+    '注册信息缺失或无法确认，请检查安装日志。'
+  }
+  if (!@($Stores.Machine.Languages | Where-Object { $_.Profile -and $_.LangId -eq '0804' }).Count) {
+    '未确认中文 Fusion 输入法已注册，请重新运行安装程序。'
+  }
+  if (!@($Stores.User.Languages | Where-Object { $_.Profile -and $_.LangId -eq '0804' -and $_.Enable -eq 1 }).Count) {
+    '请确认中文 Fusion 输入法已启用，再重新运行安装程序。'
+  }
+  if ($Languages.Status -notin 'Present','Absent' -or $null -eq $Languages.Chinese) {
+    '无法读取语言列表，请检查 Windows 语言设置后重试。'
+  } elseif ($Languages.Status -eq 'Absent' -or $Languages.Chinese -ne $true) {
+    "请在 Windows 设置的‘时间和语言’中添加中文（简体，中国），然后按 Win+Space 确认能选到 Fusion 输入法，再重新运行安装程序。"
+  }
+  if ($Override -eq 'LegacyFusion') {
+    '请在 Windows 高级键盘设置中选择中文 Fusion 输入法作为默认输入法，再重新运行安装程序。'
+  } elseif ($Override -notin 'Absent','ChineseFusion','Other') {
+    '无法确认默认输入法，请检查 Windows 高级键盘设置，再重新运行安装程序。'
+  }
+}
+
+function Invoke-FusionProfileRemoval([string]$Dll, [string[]]$Codes) {
+  $argument = '/s /n /i:remove-profiles:' + ($Codes -join ',') + ' "' + $Dll + '"'
+  $p = Start-Process -FilePath "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList $argument -Wait -PassThru -WindowStyle Hidden
+  return $p.ExitCode
+}
+
+# No recursive delete on upgrade. Do not remove a shared language parent.
+function Remove-FusionLegacyEnablement($Roots, [string]$Code) {
+  if ($Code -notmatch '\A[0-9a-f]{4}\z' -or $Code -in '0804','0000') { throw 'Invalid target' }
+  $id = Get-FusionTsfIdentity
+  $parent = Join-Path $Roots.HkcuTip "$($id.Clsid)\LanguageProfile\0x0000$Code"
+  $key = Get-Item -LiteralPath $parent -ErrorAction Stop
+  if ($key.GetSubKeyNames() -notcontains $id.Profile) { return }
+  # Leave the language container in place, including its values and sibling profiles.
+  $writable = $key.OpenSubKey('', $true)
+  try { $writable.DeleteSubKey($id.Profile, $false) }
+  finally { if ($writable) { $writable.Dispose() } }
+}
+
+function Get-FusionListWarnings($List) {
+  if ($List.Status -eq 'Unreadable') { '无法读取用户语言列表，请检查 Windows 语言设置。' }
+  foreach ($code in $List.Fusion | Where-Object { $_ -ne '0804' } | Sort-Object -Unique) {
+    "语言列表中的 Fusion 条目（$code）已保留，请在 Windows 语言设置中核对。"
+  }
+}
+
+# Returns only messages for the owner. No message on an ordinary clean run.
+function Invoke-FusionRegistrationCleanup([string]$Installed, [string]$Effective, $Roots) {
+  if (!$Roots) { $Roots = Get-FusionRegistrationRoots }
+  try {
+    $stores = Get-FusionProfileStores $Roots
+    $same = Test-FusionSessionUser
+    if ($true -ne $same) {
+      '无法确认安装账户与登录账户相同，跳过清理。请用登录账户重新运行安装程序。'
+      return
+    }
+    $list = Get-FusionLanguageState
+    $override = Get-FusionOverrideState
+    $extras = @(Get-FusionExtras $stores)
+    Write-Host ("Fusion profiles: machine={0} user={1} extra={2} list={3} override={4}" -f
+      $stores.Machine.Status,$stores.User.Status,($extras -join ','),$list.Status,$override)
+    Get-FusionListWarnings $list
+    $blocked = @(Get-FusionCleanupBlockers $stores $list $override $same $Effective $Installed)
+    if ($blocked.Count) {
+      if ($extras.Count) { '已保留其他语言的 Fusion 注册。' }
+      $blocked
+      return
+    }
+    if (!$extras.Count) { return }
+    try {
+      $exitCode = Invoke-FusionProfileRemoval $Installed $extras
+      if ($exitCode -ne 0) { "Fusion 注册清理失败（$exitCode），请检查日志并重试。" }
+    } catch { '无法调用 Fusion 注册清理，请重新运行安装程序。' }
+    $after = Get-FusionProfileStores $Roots
+    if ($after.User.Status -eq 'Present') {
+      foreach ($code in $extras) {
+        if (@($after.User.Languages | Where-Object { $_.Profile -and $_.LangId -eq $code }).Count) {
+          try { Remove-FusionLegacyEnablement $Roots $code }
+          catch { "用户注册清理失败（$code），请检查日志。" }
+        }
+      }
+    }
+    $final = Get-FusionProfileStores $Roots
+    $left = @(Get-FusionExtras $final)
+    $issues = @(Get-FusionCleanupBlockers $final $list $override $same $Effective $Installed)
+    if ($issues.Count -or $left.Count -or $after.Machine.Status -ne 'Present' -or $after.User.Status -ne 'Present') {
+      "Fusion 注册清理未完成（HKLM=$($final.Machine.Status)，HKCU=$($final.User.Status)，剩余语言=$($left -join ',')），请重试。"
+      $issues
+    } else { Write-Host 'Fusion profile readback: only 0804 remains.' }
+  } catch { '无法完成 Fusion 注册清理，请检查日志并重试。' }
+}
+
+function Get-FusionUninstallWarnings($Roots) {
+  $stores = Get-FusionProfileStores $Roots
+  foreach ($name in 'Machine','User') {
+    $store = $stores.$name
+    if ($store.Status -ne 'Absent') {
+      $codes = @($store.Languages | Where-Object Profile | Select-Object -ExpandProperty Language)
+      "Incomplete Fusion removal ($name): $($store.Status) $($codes -join ',')"
+    }
+  }
+  if ((Test-FusionSessionUser) -ne $true) { 'Personal state unverified for signed-in account.'; return }
+  $list = Get-FusionLanguageState
+  Get-FusionListWarnings $list
+  if ($list.Fusion -contains '0804') { 'Incomplete removal: 0804 Fusion language-list entry remains.' }
+  $override = Get-FusionOverrideState
+  if ($override -in 'LegacyFusion','ChineseFusion') { 'Default override still names Fusion. Check Advanced keyboard settings.' }
+  if ($override -eq 'Unknown') { 'Default override unreadable or ambiguous.' }
+}
+
 
 # Removes the per-user input state for one CLSID/profile: the HKCU CTF\TIP key and, if
 # this user has one, the language-list tip. Current user only; nothing else is touched.
@@ -482,18 +713,18 @@ function Remove-FusionUserInputState {
   # only rewritten when this user actually has the tip: rewriting it otherwise would
   # touch settings for nothing, and a failure here must not fail an uninstall.
   try {
-    $needle = $result.LanguageTip
-    $list = @(Get-WinUserLanguageList)
+    $target = @{ Clsid = $Clsid; Profile = $Profile }
+    $list = @(Get-WinUserLanguageList -ErrorAction Stop)
     $found = $false
     foreach ($language in $list) {
       # InputMethodTips is a get-only StringCollection: remove from it, do not assign.
       $tips = $language.InputMethodTips
-      $doomed = @($tips | Where-Object { $_.ToUpperInvariant() -eq $needle.ToUpperInvariant() })
+      $doomed = @($tips | Where-Object { (Get-FusionTokenLanguage $_ $target) -eq '0804' })
       foreach ($tip in $doomed) { [void]$tips.Remove($tip) }
       if ($doomed.Count -gt 0) { $found = $true }
     }
     if ($found) {
-      Set-WinUserLanguageList -LanguageList $list -Force
+      Set-WinUserLanguageList -LanguageList $list -Force -ErrorAction Stop
       $result.LanguageTipRemoved = $true
     }
   } catch {

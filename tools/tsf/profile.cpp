@@ -9,12 +9,7 @@
 #include <cstring>
 #include <cwchar>
 
-// {8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}
-DEFINE_GUID(CLSID_FusionTsfTextService, 0x8b7c4a90, 0x5e2d, 0x4b1f, 0x9a, 0x31, 0x6c, 0x0f, 0x42,
-            0xd1, 0xe7, 0xa4);
-// {D4A1F6B2-3C58-4E77-8A90-1B5D9C06E4F1}
-DEFINE_GUID(GUID_FusionTsfProfile, 0xd4a1f6b2, 0x3c58, 0x4e77, 0x8a, 0x90, 0x1b, 0x5d, 0x9c, 0x06,
-            0xe4, 0xf1);
+#include "../../src/tsf/guids.hpp"
 
 namespace {
 
@@ -100,7 +95,7 @@ int main(int argc, char **argv) {
     const bool has_previous = SUCCEEDED(mgr->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &previous));
     // Session-scope activation: the profile becomes the active input processor
     // for this logon session (equivalent to picking it in the input switcher).
-    hr = mgr->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, LANGIDFROMLCID(GetKeyboardLayout(0)),
+    hr = mgr->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, kFusionLanguage,
                               CLSID_FusionTsfTextService, GUID_FusionTsfProfile, nullptr,
                               TF_IPPMF_FORSESSION);
     const bool saved = hr == S_OK && has_previous &&
