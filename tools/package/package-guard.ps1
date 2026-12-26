@@ -201,10 +201,12 @@ function New-FusionBuildPathAllowances {
 }
 
 # Return the ordered package allowance spec (file, logical root, slash form,
-# count and reason). There are no inputs or policy-specific failures. Pass
+# count and reason). The vcpkg build can live outside the native work root. Pass
 # the spec and normalized path variants to New-FusionBuildPathAllowances;
 # that function rejects unknown root kinds and expands the supplied paths.
 function Get-FusionPackageBuildPathAllowanceSpec {
+  param([bool]$VcpkgInWorkRoot = $true)
+
   # The readers behind each allowed string, with the source citations.
   $reasonLogFile = 'FCITX_LOG/FCITX_ASSERT (fcitx-utils/log.h, macros.h) and kenlm UTIL_THROW (kenlm/util/exception.hh) embed __FILE__ in log and exception text; no code reads it to locate data.'
   $reasonLibimeModel = 'LIBIME_INSTALL_LIBDATADIR (libime/CMakeLists.txt); DefaultLanguageModelResolver::languageModelFileNameForLanguage (src/libime/core/languagemodel.cpp) reads it only when LIBIME_MODEL_DIRS is unset, and the Host sets that to lib/libime (src/host/package_paths.cpp).'
@@ -241,6 +243,9 @@ function Get-FusionPackageBuildPathAllowanceSpec {
   & $addAllowance 'bin/Fcitx5Utils.dll' 'work' $true 7 $reasonLegacyPaths
   & $addAllowance 'bin/FusionFcitxHost.dll' 'profile' $true 2 $reasonLibimeDicts
   & $addAllowance 'bin/FusionFcitxHost.dll' 'work' $true 2 $reasonLibimeDicts
+  # A cached dependency embeds its own build location. Only expect the native
+  # work prefix in those same records if it is an ancestor of vcpkg.
+  $dependencyRoots = if ($VcpkgInWorkRoot) { @('profile', 'work', 'vcpkg') } else { @('profile', 'vcpkg') }
   foreach ($file in @(
       'bin/boost_container-vc145-mt-x64-1_92.dll',
       'bin/boost_iostreams-vc145-mt-x64-1_92.dll',
@@ -255,11 +260,11 @@ function Get-FusionPackageBuildPathAllowanceSpec {
       'bin/pthreadVSE3.dll',
       'bin/uv.dll',
       'bin/zstd.dll')) {
-    foreach ($root in @('profile', 'work', 'vcpkg')) {
+    foreach ($root in $dependencyRoots) {
       & $addAllowance $file $root $false 1 $reasonPdbPath
     }
   }
-  foreach ($root in @('profile', 'work', 'vcpkg')) {
+  foreach ($root in $dependencyRoots) {
     & $addAllowance 'bin/intl-8.dll' $root $true 2 $reasonIntl
   }
   $allowSpec.ToArray()
@@ -301,7 +306,10 @@ function Get-FusionPackageBuildPathPolicy {
   $profileUsed = $workRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase) -or
     $UpstreamRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase) -or
     $VcpkgRoot.StartsWith($profilePath, [StringComparison]::OrdinalIgnoreCase)
-  $allowedHits = New-FusionBuildPathAllowances -Spec (Get-FusionPackageBuildPathAllowanceSpec) -Paths $paths -IncludeProfile $profileUsed
+  $prefix = $workRoot.TrimEnd('\') + '\'
+  $inWork = $VcpkgRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+  $spec = Get-FusionPackageBuildPathAllowanceSpec -VcpkgInWorkRoot $inWork
+  $allowedHits = New-FusionBuildPathAllowances -Spec $spec -Paths $paths -IncludeProfile $profileUsed
 
   [pscustomobject]@{
     ForbiddenRoots = $forbiddenRoots
