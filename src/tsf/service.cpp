@@ -1502,6 +1502,7 @@ STDMETHODIMP TextService::OnPopContext(ITfContext *pic) {
     // No edit cookie here either: the reset runs directly.
     flush_backend_reset(*entry, ResetSource::Pop);
   }
+  request_entry();
   refresh_input_indicator(); // stack pop re-evaluates exposed context
   return S_OK;
 }
