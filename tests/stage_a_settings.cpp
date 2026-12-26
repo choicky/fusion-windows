@@ -12,6 +12,7 @@
 // it is NOT RUN here.
 
 #include "fcitx/im_list.hpp"
+#include "fcitx/entry_decision.hpp"
 #include "fusion/settings_protocol.hpp"
 
 #include <cstdint>
@@ -97,10 +98,10 @@ void test_protocol() {
   // A GetImList / GetSelection request is an empty payload; max_message_type must
   // admit the new response types so a bound Host accepts the frame. Dictionary
   // management (settings API 3) added six, settings API 4 the custom-phrase pair,
-  // and settings API 5 the QuickPhrase set types, so the bound follows the last one.
+  // settings API 5 the QuickPhrase types and protocol 12 the entry exchange.
   static_assert(fusion::ipc::max_message_type ==
                 static_cast<std::uint8_t>(
-                    fusion::ipc::MessageType::SettingsSetQuickPhraseSetEnabledResponse));
+                    fusion::ipc::MessageType::EntryResponse));
 }
 
 void test_bounds() {
@@ -141,7 +142,53 @@ void test_bounds() {
   require(!read_im_list(short_reader, unused), "a truncated ImList fails closed on read");
 }
 
+void test_visits() {
+  using namespace fusion::entry;
+  int cases = 0;
+  FocusHistory history;
+  bool switched = false;
+  require(history.observe(L"windowsterminal.exe", false, switched) && switched, "first terminal");
+  for (auto name : {L"", L"explorer.exe", L"searchhost.exe", L"startmenuexperiencehost.exe",
+                    L"fusiontray.exe", L"fusionsettings.exe", L"shellexperiencehost.exe"})
+    require(!history.observe(name, false, switched), "shell focus does not count");
+  require(history.observe(L"windowsterminal.exe", false, switched) && !switched, "same visit");
+  require(history.observe(L"explorer.exe", true, switched) && switched, "folder counts");
+  require(history.observe(L"windowsterminal.exe", false, switched) && switched, "terminal again");
+  const std::optional<bool> choices[]{std::nullopt, false, true};
+  for (auto rule : choices)
+    for (auto sharing : {Sharing::Window, Sharing::Program, Sharing::All})
+      for (auto reset : {Reset::No, Reset::Program, Reset::All})
+        for (auto program : choices)
+          for (auto shared : choices)
+            for (unsigned bits = 0; bits < 64; ++bits) {
+              const bool once = bits & 1, first = bits & 2, changed = bits & 4;
+              const bool fresh = bits & 8, busy = bits & 16, chinese = bits & 32;
+              auto got = decide({rule, once, first, changed, fresh, busy, sharing,
+                                 reset, chinese, program, shared});
+              std::optional<bool> want;
+              if (!busy) {
+                if (fresh)
+                  want = chinese;
+                if (sharing == Sharing::Program && program)
+                  want = program;
+                if (sharing == Sharing::All) {
+                  if (shared)
+                    want = shared;
+                } else if (changed && reset != Reset::No) {
+                  want = chinese;
+                }
+                if (rule)
+                  want = (once ? first : changed) ? rule : program;
+              }
+              require(got == want, "entry decision");
+              ++cases;
+            }
+  require(cases == 15552, "entry matrix coverage");
+  std::cout << "PASS application entry decisions: " << cases << '\n';
+}
+
 void test_validator() {
+  test_visits();
   using fusion::selection::plan_im_list_update;
   const std::vector<std::string> available{"pinyin", "shuangpin"};
 
