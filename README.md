@@ -13,7 +13,8 @@
 - **中英文混合输入**：不用切换到英文，拼音和英文可以连着打。例如全拼输入 `woxiangmaiiphone`，候选里就有“我想买iPhone”。
 - **词库管理**：在设置里直接下载雾凇、白霜、万象、中文维基等第三方词库，也可以导入自己的 `.dict` 或 `.txt` 词库。每个词库都能单独启用、停用或删除，下载的词库还能更新。
 - **墨奇辅助码筛选**：同音字太多时，按筛选键再输入一两位墨奇码，就能缩小候选范围。也可以改用笔画筛选，或者关闭。
-- **三种候选窗口布局**：竖排、横排和自动卷轴。自动卷轴平时只有一行，翻页时展开成多行。
+- **候选窗口**：有竖排、横排和自动卷轴三种布局，跟随系统的深色模式和强调色，表情显示为彩色。自动卷轴平时只有一行，翻页时展开成多行。
+- **任务栏显示当前状态**：“双”“拼”“英”，一眼看出现在打出来的是中文还是英文。
 - **中文设置界面**：常用选项都能在窗口里改，不用编辑配置文件。
 - **按键在本机处理**：安装和日常输入都不需要联网。选择下载第三方词库时才需要网络。
 
@@ -23,18 +24,15 @@
 |---|---|
 | 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文 |
 | 中英混输 | 英文单词候选、中英混合候选、中英文之间自动加空格（可选） |
-| 候选窗口 | 三种布局、字体和字号、每页候选数、鼠标点选、长候选查看全文 |
+| 候选窗口 | 三种布局、字体和字号、每页候选数、鼠标点选、长候选查看全文、深色模式、彩色表情、齿轮按钮直接打开设置 |
 | 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看词库来源与许可证，导入自己的词库，自动学习，忘记词语 |
 | 筛选 | 笔画或墨奇辅助码筛选（可选） |
 | 短语与符号 | 自定义短语、快捷短语、中文标点映射、符号和表情候选 |
-| 运行维护 | 单文件安装包、托盘程序、后台意外退出或卡住时自动重启 |
+| 运行维护 | 单文件安装包、任务栏状态图标、托盘程序、后台意外退出或卡住时自动重启 |
 
-## 正在开发
+## 接下来
 
-- **按键处理**：减少程序响应慢或切换窗口时的异常，正在收集实际使用数据。
-- **候选窗口改版**：新外观，跟随系统的深色模式和强调色，并增加设置入口。
-- **任务栏状态图标**：显示“双”“拼”“英”，一眼看出当前状态。
-- **更多常用英文词**：共用引擎已完成，等待加入 Windows 版。
+- **按应用设置默认状态**：例如终端默认英文、Word 默认中文，并把相关的中英文设置归到一处。需求和设置结构已确定，尚未开始开发。
 
 顺序和最新进度以[路线图](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next)为准。
 
@@ -53,7 +51,7 @@
 
 1. 从[发布页](https://github.com/choicky/fusion-windows/releases)下载 `fusion-windows-<版本>-setup.exe` 并运行。安装包**没有数字签名**，Windows 会提示发布者未知。发布说明里有 SHA-256，可以用来核对文件。
 2. 安装或升级后，**注销并重新登录 Windows**，或重启电脑。
-3. 按 `Win + 空格` 切换到 Fusion。0.4.2 及更早版本在列表里显示为 “Fusion Stage 3B (Real Fcitx5 Backend PoC)”。
+3. 按 `Win + 空格`，在“中文（简体）”下选择“Fusion 输入法”。0.4.2 及更早版本显示为 “Fusion Stage 3B (Real Fcitx5 Backend PoC)”。
 
 卸载时可以选择保留或删除个人数据。安装、设置和排查问题见[使用指南](https://github.com/choicky/fusion-controller/blob/main/docs/windows-daily-use.md)（英文为主）。
 
@@ -105,7 +103,8 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 - **Mixed Chinese–English typing.** Type Pinyin and English together without switching modes. In full Pinyin, `woxiangmaiiphone` offers 我想买iPhone as a candidate.
 - **Dictionary management.** Download third-party dictionaries such as Rime Ice, Rime Frost, Wanxiang and Chinese Wikipedia from the settings app, or import your own `.dict` or `.txt` files. Each one can be enabled, disabled or removed separately, and downloaded ones can be updated.
 - **MoQi auxiliary-code filtering.** When many characters share a reading, press the filter key and type one or two MoQi code letters to narrow the list. You can use stroke filtering instead or turn it off.
-- **Three candidate layouts.** Vertical, horizontal and auto-scroll, which starts as one row and expands when you page.
+- **Candidate window.** Vertical, horizontal and auto-scroll layouts that follow the system dark mode and accent colour, with colour emoji. Auto-scroll starts as one row and expands when you page.
+- **Current state on the taskbar.** 双 (Shuangpin), 拼 (Pinyin) or 英 (English).
 - **A settings app in Chinese.** Change common options in a window instead of editing configuration files.
 - **Keys are processed on your PC.** Installation and everyday typing need no network connection. Downloading an optional third-party dictionary does.
 
@@ -115,18 +114,15 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 |---|---|
 | Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English |
 | Mixed input | English word candidates, mixed Chinese–English candidates, optional automatic spacing |
-| Candidate window | Three layouts, font and size, candidates per page, mouse selection, full text for long candidates |
+| Candidate window | Three layouts, font and size, candidates per page, mouse selection, full text for long candidates, dark mode, colour emoji, a gear button that opens Settings |
 | Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own, learning, forget a word |
 | Filtering | Optional stroke or MoQi auxiliary-code filtering |
 | Phrases and symbols | Custom phrases, quick phrases, punctuation mapping, symbol and emoji candidates |
-| Maintenance | Single-file installer, tray app, automatic restart when the background process exits unexpectedly or hangs |
+| Maintenance | Single-file installer, taskbar status icon, tray app, automatic restart when the background process exits unexpectedly or hangs |
 
-## In development
+## Next
 
-- **Key handling.** Fewer problems when an application responds slowly or focus changes. Real-use measurements are being collected.
-- **Candidate window redesign.** A new look that follows the system dark mode and accent colour, plus a shortcut to Settings.
-- **Taskbar status icon.** Shows 双 (Shuangpin), 拼 (Pinyin) or 英 (English).
-- **More common English words.** Done in the shared engine and waiting to be added to the Windows version.
+- **Default state per application.** For example, English in a terminal and Chinese in Word, with the related Chinese/English options grouped together. The requirement and settings structure are agreed. Development has not started.
 
 The [roadmap](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next) has the order and latest status.
 
@@ -145,7 +141,7 @@ Requires 64-bit Windows. Testing is mainly on Windows 11.
 
 1. Download `fusion-windows-<version>-setup.exe` from [Releases](https://github.com/choicky/fusion-windows/releases) and run it. The installer is **not signed**, so Windows reports an unknown publisher. The release notes list its SHA-256 so that you can check the file.
 2. After installing or upgrading, **sign out of Windows and back in**, or restart.
-3. Press `Win + Space` to switch to Fusion. Versions up to 0.4.2 appear in the list as "Fusion Stage 3B (Real Fcitx5 Backend PoC)".
+3. Press `Win + Space` and choose "Fusion 输入法" under Chinese (Simplified). Versions up to 0.4.2 appear as "Fusion Stage 3B (Real Fcitx5 Backend PoC)".
 
 You can keep or delete your personal data when uninstalling. The [user guide](https://github.com/choicky/fusion-controller/blob/main/docs/windows-daily-use.md) covers installation, settings and troubleshooting.
 
