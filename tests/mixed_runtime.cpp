@@ -1,7 +1,7 @@
 // The enhanced Chinese runtime inside the product Host.
 //
 // Windows now runs the same fcitx5-chinese-addons implementation as the Android build
-// (choicky/fcitx5-chinese-addons, pinned in tools/fcitx/build-native.ps1), so the English
+// (choicky/fcitx5-chinese-addons, pinned in cmake/pins.cmake), so the English
 // lexicon and the mixed Chinese/English pipeline are native parts of the engine the Host
 // already loads. This check measures that on the real pinned engine and the packed data:
 // a Latin word produces an English candidate from the lexicon and commits it, a Chinese
@@ -12,14 +12,20 @@
 // (`woxdmliphone`), whose fused candidate has to be on the first screen and not merely
 // somewhere in the list.
 //
-// Printed lines are the evidence record. It runs as an isolated process: no TIP is
+// Each configuration runs as an isolated process: no TIP is
 // registered, no product installation is used and no user configuration is read or
-// written (the fixture skips Fcitx's per-user paths).
+// written (fixtures skip user paths or set a private profile).
 
 #include "fusion/backend.hpp"
 
 #include <crtdbg.h>
 
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <process.h>
+#include <set>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -104,13 +110,6 @@ struct Driver {
   }
 };
 
-void print_candidates(const char *label, const Driver &driver) {
-  std::printf("[%s] aux=[%s] candidates:", label, driver.page.aux_up.c_str());
-  for (const auto &text : driver.texts())
-    std::printf(" [%s]", text.c_str());
-  std::printf("\n");
-}
-
 // Finds `expected` on the candidate screen the engine shows first, and commits it by
 // selecting it there. The two Ziranma cases below are members of the bounded insertion class,
 // whose whole point is that the fused reading takes the front-row slot behind the Chinese
@@ -120,8 +119,6 @@ std::string commit_first_screen(Driver &driver, const std::string &expected) {
   const auto index = driver.index_of(expected);
   if (index < 0)
     return std::string();
-  std::printf("[first screen] found [%s] at %d\n", expected.c_str(),
-              static_cast<int>(index));
   return driver.committed(driver.select(index));
 }
 
@@ -131,11 +128,9 @@ void section_english_candidate() {
   // R59: the inventory keeps English that Chinese users mix in; GitHub is curated
   // and in it.
   driver.type("github");
-  print_candidates("github", driver);
   const auto index = driver.index_of("GitHub");
   require(index >= 0, "the English lexicon did not supply a candidate for \"github\"");
   const auto committed = driver.committed(driver.select(index));
-  std::printf("[github] committed [%s]\n", committed.c_str());
   require(committed == "GitHub", "the English candidate did not commit its own text");
 }
 
@@ -143,12 +138,10 @@ void section_english_candidate() {
 void section_chinese_candidate() {
   Driver driver;
   driver.type("nihao");
-  print_candidates("nihao", driver);
   require(!driver.page.entries.empty(), "the engine produced no candidates for \"nihao\"");
   require(driver.page.entries.front().text == "\u4f60\u597d",
           "the first candidate for \"nihao\" is not the Chinese word");
   const auto committed = driver.committed(driver.select(0));
-  std::printf("[nihao] committed [%s]\n", committed.c_str());
   require(committed == "\u4f60\u597d", "the Chinese candidate did not commit");
 }
 
@@ -159,7 +152,6 @@ void section_default_auxiliary_filter() {
   driver.type("ni");
   require(!driver.page.entries.empty(), "the engine produced no candidates for \"ni\"");
   driver.keysym(0x60); // grave, the default auxiliary-filter trigger
-  print_candidates("ni+grave", driver);
   require(driver.page.aux_up.find("[Stroke Filtering]") != std::string::npos,
           "the default auxiliary filter is not Stroke");
 }
@@ -180,9 +172,7 @@ void section_mixed_full_pinyin() {
   const std::string expected = "\u6211\u60f3\u4e70iPhone"; // 我想买iPhone
   Driver driver;
   driver.type("woxiangmaiiphone");
-  print_candidates("woxiangmaiiphone", driver);
   const auto committed = commit_first_screen(driver, expected);
-  std::printf("[woxiangmaiiphone] committed [%s]\n", committed.c_str());
   require(!committed.empty(),
           "no candidate fused the Chinese reading with the English word for "
           "\"woxiangmaiiphone\"");
@@ -204,9 +194,7 @@ void section_mixed_shuangpin() {
   options.fixture_default_method = "shuangpin";
   Driver driver(std::move(options));
   driver.type("woiphone");
-  print_candidates("shuangpin woiphone", driver);
   const auto committed = commit_first_screen(driver, expected);
-  std::printf("[shuangpin woiphone] committed [%s]\n", committed.c_str());
   require(!committed.empty(),
           "no candidate fused the Ziranma reading with the English word for \"woiphone\"");
   require(committed == expected,
@@ -227,18 +215,147 @@ void section_mixed_ziranma_trailing() {
   options.fixture_default_method = "shuangpin";
   Driver driver(std::move(options));
   driver.type("woxdmliphone");
-  print_candidates("shuangpin woxdmliphone", driver);
   const auto committed = commit_first_screen(driver, expected);
-  std::printf("[shuangpin woxdmliphone] committed [%s]\n", committed.c_str());
   require(!committed.empty(),
           "the fused Ziranma reading is not on the first screen for \"woxdmliphone\"");
   require(committed == expected,
           "the fused Ziranma candidate did not commit the whole mixed text");
 }
 
+// A separate process per configuration: Fcitx resolves the profile once.
+FcitxBackendOptions profile(int size, bool shuangpin, bool symbols, bool moqi) {
+  namespace fs = std::filesystem;
+  auto user = fs::temp_directory_path() /
+              ("fusion-adoption-" + std::to_string(_getpid()) + "-" +
+               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  require(fs::create_directory(user), "isolated profile");
+  auto roaming = user / "AppData/Roaming";
+  auto local = user / "AppData/Local";
+  auto dir = roaming / "Fcitx5/config/fcitx5/conf";
+  fs::create_directories(dir);
+  fs::create_directories(local);
+  std::ofstream conf(dir / "pinyin.conf", std::ios::binary);
+  conf << "PageSize=" << size << "\nShuangpinProfile=Ziranma\nLearning=False\nSymbolsEnabled="
+       << (symbols ? "True" : "False") << "\nAuxiliaryFilter=" << (moqi ? "MoQi" : "Stroke")
+       << "\n";
+  if (size == 10) {
+    // A short ordinary list with two sources of symbols, entirely in this fixture.
+    conf << "ExtBEnabled=False\n";
+    fs::create_directories(roaming / "Fcitx5/pinyin");
+    std::ofstream phrase(roaming / "Fcitx5/pinyin/customphrase", std::ios::binary);
+    phrase << "o,1=猫\n";
+    phrase.close();
+    require(phrase.good(), "short list fixture");
+  }
+  conf.close();
+  require(conf.good() && !_wputenv_s(L"USERPROFILE", user.c_str()) &&
+              !_wputenv_s(L"APPDATA", roaming.c_str()) &&
+              !_wputenv_s(L"LOCALAPPDATA", local.c_str()),
+          "profile setup");
+  FcitxBackendOptions options;
+  options.user_path = true;
+  options.fixture_candidate_layout = "Horizontal";
+  options.fixture_default_method = shuangpin ? "shuangpin" : "pinyin";
+  options.fixture_input_methods = {options.fixture_default_method};
+  return options;
+}
+
+void adoption(int size, const std::string &mode) {
+  const bool sp = mode == "shuangpin";
+  const bool enabled = mode != "off";
+  Driver d(profile(size, sp, enabled, mode == "moqi"));
+  const auto start = [&](const std::string &keys) {
+    d.backend->reset(d.binding);
+    d.page = {};
+    d.type(keys);
+  };
+  if (size == 10) {
+    start("o");
+    require(!d.page.has_next && d.page.entries.size() == 10 && d.index_of("猫") == 0 &&
+                d.index_of("🐈") == 1 && d.index_of("🐱") == 8 && d.index_of("😮") == 9,
+            "short list: waiting group must immediately follow ordinary candidates");
+    return;
+  }
+  if (mode == "stroke" || mode == "moqi") {
+    start("hao");
+    require(d.index_of("👌") >= 0, "unfiltered symbol missing");
+    d.keysym(0x60);
+    d.type(mode == "stroke" ? "zp" : "nz");
+    require(d.page.entries.size() == (mode == "stroke" ? 4u : 1u) && !d.page.has_next &&
+                d.index_of("好") == 0 && d.index_of("👌") < 0 && d.committed(d.select(0)) == "好",
+            "auxiliary filter selection");
+    return;
+  }
+
+  // Count matches against the shipped data, independent of the placement policy.
+  std::ifstream table("data/fcitx5/pinyin/symbols");
+  std::set<std::string> symbols;
+  for (std::string word, symbol; table >> word >> symbol;)
+    symbols.insert(symbol);
+  require(table.eof() && !symbols.empty(), "symbol data");
+  const auto page = [&](int count) {
+    const auto entries = d.texts();
+    require(entries.size() == static_cast<size_t>(size) &&
+                std::count_if(entries.begin(), entries.end(),
+                              [&](const auto &entry) { return symbols.contains(entry); }) == count,
+            "first page symbol count");
+  };
+  const auto next = [&] {
+    require(d.page.has_next, "missing next page");
+    d.send({d.binding, 0, BackendStimulus::Type::PageNext});
+    require(d.page.has_prev, "page did not advance");
+  };
+  start(sp ? "dmhw" : "dianhua");
+  page(enabled ? 1 : 0);
+  require(d.index_of("电话") == 0 && d.index_of("☎") < 0, "telephone pair");
+  if (enabled) {
+    require(d.index_of("☎️") == 1, "selector spelling");
+    const auto shown = d.page.entries[1].text;
+    require(d.committed(d.type("2")) == shown, "numbered selection");
+  }
+
+  start(sp ? "iijy" : "chijing");
+  page(enabled ? 1 : 0);
+  if (enabled) {
+    require(d.index_of("😦") == d.index_of("吃惊") + 1 && d.index_of("吃惊") >= 0,
+            "first symbol placement");
+    next();
+    require(d.index_of("😧") == 0 && d.index_of("😮") == 1 && d.index_of("😯") == 2 &&
+                d.index_of("😲") == 3,
+            "waiting group order");
+    const auto shown = d.page.entries[2].text;
+    require(d.committed(d.type("3")) == shown, "number after paging");
+  } else {
+    require(d.index_of("赤经") == 1, "ordinary order");
+    next();
+    page(0);
+  }
+
+  start(sp ? "tbxd" : "touxiang");
+  page(enabled ? 1 : 0);
+  if (enabled) {
+    require(d.index_of("🏳") == 1 && d.index_of("头像") >= 0, "multiple source words");
+    next();
+    require(d.index_of("👤") == 0, "second word symbol");
+    const auto shown = d.page.entries.front().text;
+    require(d.committed(d.select(0)) == shown, "click after paging");
+  } else {
+    require(d.index_of("头像") == 1, "ordinary second word");
+  }
+
+  for (const auto *word : {"report", "project", "chat"}) {
+    start(word);
+    require(d.index_of(word) >= 0, "restored English candidate");
+  }
+  start("ai");
+  auto words = d.texts();
+  std::erase_if(words, [&](const auto &entry) { return symbols.contains(entry); });
+  require(words.size() >= 2 && words[0] == "爱" && words[1] == "AI", "second non-symbol");
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
   try {
     // These checks use the untranslated gettext labels. Pin the message locale
     // in this test process before the first Fcitx instance is created.
@@ -246,6 +363,10 @@ int main() {
                 _putenv_s("LC_ALL", "C.UTF-8") == 0 && _putenv_s("LANG", "C.UTF-8") == 0,
             "could not set the test message locale");
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
+    if (argc == 3) {
+      adoption(std::stoi(argv[1]), argv[2]);
+      return 0;
+    }
     section_english_candidate();
     section_chinese_candidate();
     section_default_auxiliary_filter();

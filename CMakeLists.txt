@@ -276,6 +276,15 @@ if(BUILD_TESTING)
     target_compile_options(mixed_runtime PRIVATE /W4 /WX /utf-8)
     target_link_libraries(mixed_runtime PRIVATE FusionFcitxHost)
     add_test(NAME mixed_runtime COMMAND mixed_runtime)
+    foreach(size 5 6 7)
+      foreach(mode pinyin shuangpin)
+        add_test(NAME adoption_${mode}_${size} COMMAND mixed_runtime ${size} ${mode})
+      endforeach()
+    endforeach()
+    foreach(mode off stroke moqi)
+      add_test(NAME adoption_${mode} COMMAND mixed_runtime 6 ${mode})
+    endforeach()
+    add_test(NAME adoption_short COMMAND mixed_runtime 10 short)
 
     # The MoQi auxiliary filter end to end, on the same engine and the table the package
     # ships. It writes its own throwaway Fcitx profile (in %TEMP%) and never reads or
@@ -767,6 +776,19 @@ if(BUILD_TESTING)
       target_compile_options(candidate_emoji PRIVATE /W4 /WX /utf-8)
     endif()
     add_test(NAME candidate_emoji COMMAND candidate_emoji)
+    if(FUSION_WITH_FCITX5)
+      # Use the actual policy from build-native's source tree, only in the test.
+      set(FUSION_PINYIN_SOURCE "${FUSION_FCITX5_ROOT}/../upstream/fcitx5-chinese-addons/im/pinyin"
+          CACHE PATH "Pinned pinyin source directory for the Windows symbol test")
+      if(EXISTS "${FUSION_PINYIN_SOURCE}/symbolplacement.cpp")
+        target_link_libraries(candidate_emoji PRIVATE dwrite)
+        target_sources(candidate_emoji PRIVATE "${FUSION_PINYIN_SOURCE}/symbolplacement.cpp")
+        target_include_directories(candidate_emoji PRIVATE "${FUSION_PINYIN_SOURCE}")
+        target_compile_definitions(candidate_emoji PRIVATE FUSION_SYMBOL_PLACEMENT_TEST)
+        add_test(NAME candidate_symbol_table COMMAND candidate_emoji
+                 "${CMAKE_BINARY_DIR}/data/fcitx5/pinyin/symbols")
+      endif()
+    endif()
     # R46: which anchor a page is placed at is a decision about data the probe already holds,
     # so it is tested without TSF, a Host or an application. Windows-only because the result
     # code and the rectangles it reasons about are Win32's.

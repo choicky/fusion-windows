@@ -4026,28 +4026,22 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
     return out;
   };
   const auto tag = std::string("[") + label + "] ";
-  const auto print = [&](const std::string &case_name, const std::vector<std::string> &entries) {
-    std::cout << tag << case_name << ':';
-    for (const auto &entry : entries)
-      std::cout << " [" << entry << ']';
-    std::cout << '\n';
-  };
   const auto type = [&](const std::string &keys) {
     send_keys(keys);
-    print(keys + " page 1", texts());
   };
   const auto has_latin = [](const std::string &text) {
     return std::any_of(text.begin(), text.end(), [](unsigned char c) {
       return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
     });
   };
-  const auto fused = [&](const std::string &text) {
+  const auto has_han = [](const std::string &text) {
     const auto wide = wide_from_utf8(text.c_str());
-    return has_latin(text) && std::any_of(wide.begin(), wide.end(), [](wchar_t c) {
+    return std::any_of(wide.begin(), wide.end(), [](wchar_t c) {
       return (c >= 0x3400 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) ||
              (c >= 0xd840 && c <= 0xd88f);
     });
   };
+  const auto fused = [&](const std::string &text) { return has_latin(text) && has_han(text); };
   const auto has_fused = [&]() {
     const auto page = texts();
     return std::any_of(page.begin(), page.end(), fused);
@@ -4088,10 +4082,6 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
     const auto without_spell = all_candidates();
     cancel();
     spell(true);
-    if (with_spell != without_spell) {
-      print(raw + " SpellEnabled=True (all pages)", with_spell);
-      print(raw + " SpellEnabled=False (all pages)", without_spell);
-    }
     require(with_spell == without_spell, tag + raw + " has identical full lists");
     return with_spell;
   };
@@ -4187,8 +4177,18 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
     });
     if (complete) {
       const auto page = texts();
-      require(std::none_of(page.begin(), page.end(), has_latin),
-              tag + raw + " has no English candidate on page 1");
+      if (raw == "ai") {
+        const std::string head = profileValue == "Ziguang" ? "吃"
+                                 : profileValue == "ABC"   ? "之"
+                                                           : "爱";
+        const size_t second = head == "爱" ? 2 : 1; // attached heart precedes AI
+        require(page.size() > second && page.front() == head && (second == 1 || page[1] == "♥️") &&
+                    page[second] == "AI" && std::count_if(page.begin(), page.end(), has_latin) == 1,
+                tag + "second non-symbol acronym");
+      } else {
+        require(std::none_of(page.begin(), page.end(), has_latin),
+                tag + raw + " has no English candidate on page 1");
+      }
     }
     cancel();
     if (raw == "ip" || (complete && raw == "ai")) {
@@ -4205,8 +4205,12 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
                                    const std::string &literal) {
     const auto page = texts();
     const auto end = page.begin() + std::min<std::size_t>(2, page.size());
-    require(std::find(page.begin(), end, canonical) != end,
-            tag + raw + " offers " + canonical + " within the first two rows");
+    // The restored exact word can intervene, including with a Han suffix.
+    const bool after_chat =
+        canonical == "ChatGPT" && page.size() >= 3 && page[2] == canonical && has_han(page[0]) &&
+        (raw == "chat" ? page[1] == "chat" : page[1].starts_with("chat") && has_han(page[1]));
+    require(std::find(page.begin(), end, canonical) != end || after_chat,
+            tag + "canonical completion rank");
     require(!page_has(literal), tag + raw + " has no " + literal + " on page 1");
     cancel();
   };
@@ -4347,14 +4351,6 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
         controller.settle_state(work.key, EditResult::AppliedReadback);
       }
     }
-    const auto page = controller.displayed_page();
-    std::cout << tag << key << " committed=[" << committed << "] page="
-              << (page ? "present" : "absent");
-    if (page)
-      for (const auto &entry : page->entries)
-        if (!entry.placeholder)
-          std::cout << " [" << entry.text << "] comment=[" << entry.comment << ']';
-    std::cout << '\n';
     return committed;
   };
   require(punctuation('[').empty(), tag + "[ opens choices without committing");
@@ -4368,7 +4364,6 @@ void test_relocated_profile(const std::string &im, const std::string &profileVal
   while (bracket_page) {
     for (const auto &entry : bracket_page->entries)
       if (!entry.placeholder && entry.text == "[") {
-        std::cout << tag << "[ half-width entry comment=[" << entry.comment << "]\n";
         half_width = true;
         actual_comment = entry.comment;
       }

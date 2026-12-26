@@ -7,6 +7,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#ifdef FUSION_SYMBOL_PLACEMENT_TEST
+#include "symbolplacement.h"
+#include <dwrite.h>
+#include <map>
+#include <wrl/client.h>
+#endif
 #include <psapi.h>
 #include <string>
 #include <vector>
@@ -202,6 +208,112 @@ void symbols(const char *file) {
   printf("symbols %d\n", count);
   REQUIRE(count > 6200);
 }
+#ifdef FUSION_SYMBOL_PLACEMENT_TEST
+// Compare the body alone. The candidate number, selection and neighbouring slots
+// must not distinguish two otherwise identical offers.
+std::vector<DWORD> picture(CandidateView &view, const std::string &symbol) {
+  show(view, page_for(symbol));
+  RECT panel{};
+  REQUIRE(GetClientRect(view.window(), &panel));
+  Canvas c(panel.right, panel.bottom);
+  view.paint_panel_surface(c.dc);
+  GdiFlush();
+  const auto cell = view.layout().text_rect(0);
+  std::vector<DWORD> pixels;
+  for (int y = cell.top; y < cell.bottom; ++y)
+    for (int x = cell.left; x < cell.right; ++x)
+      pixels.push_back(c.pixels[y * c.w + x] & 0xffffff);
+  view.hide();
+  REQUIRE(!pixels.empty());
+  return pixels;
+}
+
+// Segoe UI Emoji 1.70 contains both U+1F431 and U+1F63A (glyphs 1138 and
+// 2378). All their colour layers have identical outlines. Neither is missing.
+bool known_cat_face_font() {
+  using Microsoft::WRL::ComPtr;
+  ComPtr<IDWriteFactory> factory;
+  REQUIRE(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                        reinterpret_cast<IUnknown **>(factory.GetAddressOf()))));
+  ComPtr<IDWriteFontCollection> fonts;
+  ComPtr<IDWriteFontFamily> family;
+  ComPtr<IDWriteFont> font;
+  ComPtr<IDWriteFontFace> face;
+  ComPtr<IDWriteLocalizedStrings> versions;
+  UINT32 index = 0;
+  BOOL found = FALSE;
+  REQUIRE(SUCCEEDED(factory->GetSystemFontCollection(&fonts)));
+  REQUIRE(SUCCEEDED(fonts->FindFamilyName(L"Segoe UI Emoji", &index, &found)) && found);
+  REQUIRE(SUCCEEDED(fonts->GetFontFamily(index, &family)));
+  REQUIRE(SUCCEEDED(family->GetFirstMatchingFont(
+      DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font)));
+  REQUIRE(SUCCEEDED(font->GetInformationalStrings(DWRITE_INFORMATIONAL_STRING_VERSION_STRINGS,
+                                                  &versions, &found)) &&
+          found);
+  wchar_t version[128]{};
+  REQUIRE(SUCCEEDED(versions->GetString(0, version, 128)));
+  REQUIRE(SUCCEEDED(font->CreateFontFace(&face)));
+  const UINT32 points[]{0x1f431, 0x1f63a};
+  UINT16 ids[2]{};
+  REQUIRE(SUCCEEDED(face->GetGlyphIndices(points, 2, ids)));
+  return std::wstring_view(version) == L"Version 1.70" && ids[0] == 1138 && ids[1] == 2378;
+}
+
+void distinct_offers(CandidateView &view, const char *file) {
+  std::ifstream in(file);
+  std::map<std::string, std::vector<std::string>> words;
+  for (std::string word, symbol; in >> word >> symbol;)
+    words[word].push_back(symbol);
+  REQUIRE(words.size() == 5354);
+  dpi = 144;
+  int collisions = 0;
+  for (theme = 0; theme < 2; ++theme) {
+    std::map<std::string, std::vector<DWORD>> cache;
+    bool checked_cat = false;
+    size_t total = 0;
+    sample = 0;
+    for (const auto &[word, symbols] : words) {
+      ++sample;
+      const auto offered = pinyin::displaySymbols(symbols);
+      if (word == "上下")
+        REQUIRE(offered == std::vector<std::string>({"↕", "↕️"}));
+      total += offered.size();
+      for (size_t i = 0; i < offered.size(); ++i) {
+        if (offered.size() == 1)
+          continue;
+        auto &pixels = cache[offered[i]];
+        if (pixels.empty())
+          pixels = picture(view, offered[i]);
+        for (size_t j = 0; j < i; ++j) {
+          const bool same = pixels == cache.at(offered[j]);
+          if (word == "猫脸" && offered[j] == "\U0001F431" && offered[i] == "\U0001F63A") {
+            checked_cat = true;
+            if (!same)
+              printf("U+1F431/U+1F63A exception no longer needed (theme %d)\n", theme);
+            else if (known_cat_face_font()) {
+              printf("Segoe UI Emoji 1.70 U+1F431/U+1F63A exception (theme %d)\n", theme);
+              continue;
+            }
+          }
+          if (same) {
+            printf("duplicate picture: theme %d group %d slots %zu %zu\n", theme, sample, j, i);
+            ++collisions;
+          }
+        }
+      }
+    }
+    printf("theme %d groups %zu offers %zu\n", theme, words.size(), total);
+    REQUIRE(checked_cat);
+    REQUIRE(total == 6264);
+  }
+  REQUIRE(collisions == 0);
+  // Windows builds without cloud input. Exercise the pinned boundary functions
+  // with a pending slot, then remove it and check the first page stays full.
+  REQUIRE(pinyin::deferSymbol(3, 3, true));
+  REQUIRE(pinyin::waitingPosition(5, 3, true) - 1 == 3);
+  REQUIRE(pinyin::waitingPosition(3, 7, false) == 3);
+}
+#endif
 void failures() {
   for (int stage = 1; stage <= 8; stage++) {
     Canvas c(100, 100);
@@ -399,9 +511,12 @@ int main(int argc, char **argv) {
   if (argc == 3)
     dump(view, argv[1], std::string(argv[2]) == "plain");
 #ifdef FUSION_EMOJI_TEST
-  else if (argc == 2)
+  else if (argc == 2) {
     symbols(argv[1]);
-  else {
+#ifdef FUSION_SYMBOL_PLACEMENT_TEST
+    distinct_offers(view, argv[1]);
+#endif
+  } else {
     splitter();
     failures();
     local_failures();
