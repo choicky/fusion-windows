@@ -66,7 +66,7 @@ constexpr IndicatorGlyph decide_indicator_glyph(const IndicatorDisplayInput &inp
   // (other active), 0 (unknown) and reserved codes 5..127 all display as BrandOnly.
   if (!input.mode.has_value())
     return IndicatorGlyph::BrandOnly;
-  switch (*input.mode & input_mode_bits_mask) {
+  switch (*input.mode) {
   case static_cast<std::uint8_t>(InputModeCode::Inactive): // 6. Inactive (Shift to English).
     return IndicatorGlyph::English;
   case static_cast<std::uint8_t>(InputModeCode::Shuangpin): // 7. Active shuangpin.

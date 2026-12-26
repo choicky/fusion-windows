@@ -180,6 +180,10 @@ KeyAction shift_down() {
 }
 
 void test_pure_table() {
+  IndicatorDisplayInput reserved{};
+  reserved.fusion_active = reserved.context_present = reserved.host_link_established = true;
+  reserved.mode = std::uint8_t{0x82};
+  require(decide_indicator_glyph(reserved) == IndicatorGlyph::BrandOnly, "reserved bind high bit");
   // Base eligible input across ALL 128 unsigned 7-bit wire codes.
   for (int m = 0; m < 128; ++m) {
     auto in = base_input();

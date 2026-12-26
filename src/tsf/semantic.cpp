@@ -877,7 +877,7 @@ void SemanticController::record_bind_mode_sample(std::uint8_t mode, const LinkSt
   if (link.state != LinkState::Established)
     return;
   ModeSample sample;
-  sample.mode = static_cast<std::uint8_t>(mode & input_mode_bits_mask);
+  sample.mode = mode;
   sample.backend_session_id = real_backend_->session_id();
   sample.binding = core_.binding();
   sample.stimulus_id = 0;

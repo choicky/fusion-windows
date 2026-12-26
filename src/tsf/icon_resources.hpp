@@ -1,3 +1,4 @@
+// Embedded frames: 16, 20, 24, 28, 32, 40 and 48 px. High Contrast uses white glyph alpha.
 #pragma once
 
 // Numeric icon resource identifiers for FusionTsf.dll.
@@ -8,12 +9,7 @@
 #define IDI_FUSION_PINYIN 1003
 #define IDI_FUSION_ENGLISH 1004
 
-// Dark-on-light comparison family (white tile, dark type) for on-device comparison.
+// Dark glyphs for light taskbars.
 #define IDI_FUSION_DARK_SHUANGPIN 1102
 #define IDI_FUSION_DARK_PINYIN 1103
 #define IDI_FUSION_DARK_ENGLISH 1104
-
-// High Contrast comparison family (white type with dark outline, for dark HC palettes).
-#define IDI_FUSION_HC_SHUANGPIN 1202
-#define IDI_FUSION_HC_PINYIN 1203
-#define IDI_FUSION_HC_ENGLISH 1204

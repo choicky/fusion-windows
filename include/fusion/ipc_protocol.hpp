@@ -651,7 +651,7 @@ struct BindReply {
 
 inline void serialize(std::vector<std::uint8_t> &buf, const BindReply &reply) {
   detail::write_u8(buf, reply.accepted ? 1 : 0);
-  detail::write_u8(buf, static_cast<std::uint8_t>(reply.mode & input_mode_bits_mask));
+  detail::write_u8(buf, reply.accepted ? reply.mode : 0);
 }
 
 inline std::optional<BindReply> deserialize_bind_reply(const std::uint8_t *data, std::size_t size) {
@@ -660,7 +660,7 @@ inline std::optional<BindReply> deserialize_bind_reply(const std::uint8_t *data,
   auto mode = r.read_u8();
   if (!accepted || !mode || !r.at_end())
     return std::nullopt;
-  return BindReply{*accepted != 0, static_cast<std::uint8_t>((*mode) & input_mode_bits_mask)};
+  return BindReply{*accepted != 0, *mode};
 }
 
 inline void serialize(std::vector<std::uint8_t> &buf, bool value) {

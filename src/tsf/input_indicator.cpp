@@ -14,7 +14,7 @@
 #include <cstring>
 #include <new>
 #include <utility>
-#include <vector>
+#include <array>
 
 namespace fusion::tsf {
 
@@ -23,7 +23,6 @@ struct InputIndicatorSharedState {
   // callback after teardown can never touch a freed controller. The item never
   // calls back into the controller after `alive` becomes false (callbacks cleared).
   bool alive = true;
-  bool mounted = false;
   IndicatorGlyph glyph = IndicatorGlyph::BrandOnly;
   IndicatorEnvironment env{};
   IndicatorIconFactory icon_factory;
@@ -99,14 +98,22 @@ HRESULT make_text_bstr(IndicatorGlyph glyph, BSTR *out) noexcept {
   return S_OK;
 }
 
-int resource_id_for(IndicatorGlyph glyph) noexcept {
+HRESULT remove_item(ITfLangBarItemMgr *manager, ITfLangBarItem *item) noexcept {
+  try {
+    return manager->RemoveItem(item);
+  } catch (...) {
+    return E_FAIL;
+  }
+}
+
+int resource_id_for(IndicatorGlyph glyph, bool dark) noexcept {
   switch (glyph) {
   case IndicatorGlyph::Shuangpin:
-    return IDI_FUSION_SHUANGPIN;
+    return dark ? IDI_FUSION_DARK_SHUANGPIN : IDI_FUSION_SHUANGPIN;
   case IndicatorGlyph::Pinyin:
-    return IDI_FUSION_PINYIN;
+    return dark ? IDI_FUSION_DARK_PINYIN : IDI_FUSION_PINYIN;
   case IndicatorGlyph::English:
-    return IDI_FUSION_ENGLISH;
+    return dark ? IDI_FUSION_DARK_ENGLISH : IDI_FUSION_ENGLISH;
   case IndicatorGlyph::BrandOnly:
   case IndicatorGlyph::Withdraw:
     return IDI_FUSION_BRAND; // static monochrome brand F
@@ -114,7 +121,7 @@ int resource_id_for(IndicatorGlyph glyph) noexcept {
   return IDI_FUSION_BRAND;
 }
 
-// Recolors the white-type/dark-outline glyph family to exact system HC foreground
+// Recolors the white glyph family to exact system HC foreground
 // on a system background field, preserving every embedded pixel and alpha shape
 // without loading any font or changing process state. Returns caller-owned HICON.
 HICON make_hc_glyph_icon(HMODULE module, int res_id, int pixels, COLORREF fg,
@@ -132,9 +139,7 @@ HICON make_hc_glyph_icon(HMODULE module, int res_id, int pixels, COLORREF fg,
   HICON result = nullptr;
   void *dst_bits = nullptr;
   BITMAPINFO bmi{};
-  std::vector<unsigned char> src_buf(static_cast<std::size_t>(pixels) *
-                                         static_cast<std::size_t>(pixels) * 4,
-                                     0);
+  std::array<unsigned char, 48 * 48 * 4> src_buf{};
   ICONINFO info{};
 
   if (!GetIconInfo(source, &info))
@@ -169,13 +174,8 @@ HICON make_hc_glyph_icon(HMODULE module, int res_id, int pixels, COLORREF fg,
     const std::size_t count = static_cast<std::size_t>(pixels) * pixels;
     for (std::size_t i = 0; i < count; ++i) {
       const unsigned char *p = &src_buf[i * 4]; // B, G, R, A in memory
-      // Glyph interior is white (high luminance, opaque), outline/transparent
-      // pixels have low coverage. Blend system background -> foreground by
-      // alpha-weighted coverage so transparent background maps to exact bg.
-      const int lum = (static_cast<int>(p[2]) * 299 + static_cast<int>(p[1]) * 587 +
-                       static_cast<int>(p[0]) * 114) /
-                      1000;
-      const int coverage = (lum * static_cast<int>(p[3])) / 255;
+      // The white glyph alpha is the coverage mask.
+      const int coverage = p[3];
       const int r = (bg_r * (255 - coverage) + fg_r * coverage + 127) / 255;
       const int g = (bg_g * (255 - coverage) + fg_g * coverage + 127) / 255;
       const int b = (bg_b * (255 - coverage) + fg_b * coverage + 127) / 255;
@@ -248,7 +248,7 @@ public:
     *pInfo = TF_LANGBARITEMINFO{};
     pInfo->clsidService = CLSID_FusionTsfTextService;
     pInfo->guidItem = GUID_LBI_INPUTMODE;
-    pInfo->dwStyle = TF_LBI_ICON | TF_LBI_TOOLTIP;
+    pInfo->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
     pInfo->ulSort = 0;
     (void)StringCchCopyW(pInfo->szDescription, ARRAYSIZE(pInfo->szDescription), L"Fusion 输入法");
     return S_OK;
@@ -257,7 +257,7 @@ public:
   STDMETHODIMP GetStatus(DWORD *pdwStatus) override {
     if (pdwStatus == nullptr)
       return E_POINTER;
-    *pdwStatus = state_->mounted ? 0u : static_cast<DWORD>(TF_LBI_STATUS_HIDDEN);
+    *pdwStatus = 0;
     return S_OK;
   }
 
@@ -289,7 +289,7 @@ public:
     return S_OK;
   }
 
-  STDMETHODIMP GetIcon(HICON *phIcon) override {
+  STDMETHODIMP GetIcon(HICON *phIcon) override try {
     if (phIcon == nullptr)
       return E_POINTER;
     *phIcon = nullptr;
@@ -305,6 +305,8 @@ public:
       return E_FAIL; // caller gets null and Windows draws its system fallback
     *phIcon = icon;
     return S_OK;
+  } catch (...) {
+    return E_FAIL;
   }
 
   STDMETHODIMP GetText(BSTR *pbstrText) override {
@@ -312,7 +314,7 @@ public:
   }
 
   // ITfSource
-  STDMETHODIMP AdviseSink(REFIID riid, IUnknown *punk, DWORD *pdwCookie) override {
+  STDMETHODIMP AdviseSink(REFIID riid, IUnknown *punk, DWORD *pdwCookie) override try {
     if (pdwCookie == nullptr)
       return E_POINTER;
     *pdwCookie = 0;
@@ -327,6 +329,10 @@ public:
                                             reinterpret_cast<void **>(&sink_ptr));
     if (FAILED(hr) || sink_ptr == nullptr)
       return FAILED(hr) ? hr : E_NOINTERFACE;
+    if (!state_->alive) {
+      sink_ptr->Release();
+      return E_FAIL;
+    }
     // Replaces any previous sink reference cleanly.
     state_->sink = ComRef<ITfLangBarItemSink>(sink_ptr);
     DWORD cookie = state_->next_cookie++;
@@ -340,6 +346,8 @@ public:
     ++state_->sink_generation;
     state_->sink_advised_dirty = true;
     return S_OK;
+  } catch (...) {
+    return E_FAIL;
   }
 
   STDMETHODIMP UnadviseSink(DWORD dwCookie) override {
@@ -366,6 +374,11 @@ private:
 
 IndicatorEnvironment read_indicator_environment() noexcept {
   IndicatorEnvironment env;
+  DWORD value = 0, size = sizeof(value), type = 0;
+  const auto result = RegGetValueW(
+      HKEY_CURRENT_USER, LR"(Software\Microsoft\Windows\CurrentVersion\Themes\Personalize)",
+      L"SystemUsesLightTheme", RRF_RT_REG_DWORD, &type, &value, &size);
+  env.light_taskbar = light_taskbar_value(result, type, size, value);
   env.high_contrast = high_contrast_now();
   env.foreground = GetSysColor(COLOR_WINDOWTEXT);
   env.background = GetSysColor(COLOR_WINDOW);
@@ -419,7 +432,7 @@ IndicatorIconFactory make_indicator_resource_icon_factory(HMODULE module) {
     if (bound_module == nullptr)
       return nullptr;
     const int px = indicator_small_icon_pixels(env.dpi);
-    const int res_id = resource_id_for(glyph);
+    const int res_id = resource_id_for(glyph, !env.high_contrast && env.light_taskbar);
     if (env.high_contrast && glyph != IndicatorGlyph::BrandOnly &&
         glyph != IndicatorGlyph::Withdraw)
       return make_hc_glyph_icon(bound_module, res_id, px, env.foreground, env.background);
@@ -430,16 +443,13 @@ IndicatorIconFactory make_indicator_resource_icon_factory(HMODULE module) {
 }
 
 InputIndicatorController::InputIndicatorController(InputIndicatorDeps deps)
-    : deps_(std::move(deps)) {
-  if (!deps_.environment)
-    deps_.environment = read_indicator_environment;
-  if (!deps_.icons)
-    deps_.icons = make_indicator_resource_icon_factory(deps_.icon_module);
-}
+    : deps_(std::move(deps)) {}
 
 InputIndicatorController::~InputIndicatorController() { deactivate(); }
 
-bool InputIndicatorController::activate(ITfLangBarItemMgr *mgr) {
+bool InputIndicatorController::activate(ITfLangBarItemMgr *mgr) noexcept try {
+  if (!active_ && changing_mount_)
+    return false;
   if (active_)
     return true; // repeated activation on one lifetime is idempotent
   if (item_ || mgr_)
@@ -454,18 +464,33 @@ bool InputIndicatorController::activate(ITfLangBarItemMgr *mgr) {
     return false;
   }
 
+  if (!deps_.environment)
+    deps_.environment = read_indicator_environment;
+  if (!deps_.icons)
+    deps_.icons = make_indicator_resource_icon_factory(deps_.icon_module);
   state_ = std::make_shared<InputIndicatorSharedState>();
-  state_->env = deps_.environment();
   state_->glyph = current_glyph_;
   const IndicatorIconFactory icon_source = deps_.icons;
   state_->icon_factory = [this, icon_source](const IndicatorEnvironment &env,
                                             IndicatorGlyph glyph) -> HICON {
-    HICON icon = icon_source ? icon_source(env, glyph) : nullptr;
+    HICON icon = nullptr;
+    try {
+      icon = icon_source(env, glyph);
+    } catch (...) {
+      // Same fallback as a missing resource.
+    }
     if (icon == nullptr)
       record_failure("icon-load-failed");
     return icon;
   };
-  state_->on_icon_request = [this] { on_item_icon_request(); };
+  state_->on_icon_request = [this] {
+    try {
+      on_item_icon_request();
+    } catch (...) {
+      record_failure("icon-load-failed");
+      throw;
+    }
+  };
 
   auto *raw = new (std::nothrow) InputModeLangBarItem(state_);
   if (raw == nullptr) {
@@ -499,9 +524,13 @@ bool InputIndicatorController::activate(ITfLangBarItemMgr *mgr) {
     return false;
   }
   return true;
+} catch (...) {
+  record_failure("activation-failed");
+  teardown_item();
+  return false;
 }
 
-void InputIndicatorController::deactivate() {
+void InputIndicatorController::deactivate() noexcept {
   teardown_item();
   state_.reset();
   lifetime_open_ = false;
@@ -509,17 +538,18 @@ void InputIndicatorController::deactivate() {
   current_glyph_ = IndicatorGlyph::BrandOnly;
 }
 
-void InputIndicatorController::project(const IndicatorDisplayInput &input) {
+void InputIndicatorController::project(const IndicatorDisplayInput &input) noexcept try {
   current_glyph_ = decide_indicator_glyph(input);
   if (!active_)
     return;
   apply_presentation();
+} catch (...) {
+  projection_failed();
 }
 
-void InputIndicatorController::refresh_visual_resources() {
-  if (!active_ || !state_)
-    return;
-  apply_presentation();
+void InputIndicatorController::projection_failed() noexcept {
+  record_failure("projection-failed");
+  teardown_item();
 }
 
 void InputIndicatorController::apply_presentation() {
@@ -539,30 +569,41 @@ void InputIndicatorController::apply_presentation() {
     if (glyph == IndicatorGlyph::Withdraw) {
       // Row 1: Withdraw removes Fusion's item and never covers another IME.
       unmount_item();
-      if (!item_added_)
+      if (current_glyph_ == glyph)
         break; // unmounted (or already unmounted); nothing to notify
       continue; // re-check latest current_glyph_ after RemoveItem re-entry
     }
 
     if (!item_added_) {
-      const HRESULT hr = mgr_->AddItem(static_cast<ITfLangBarItem *>(item_.get()));
+      mgr_->AddRef();
+      ComRef<ITfLangBarItemMgr> manager(mgr_.get());
+      item_->AddRef();
+      ComRef<ITfLangBarItemButton> button(item_.get());
+      HRESULT hr = E_FAIL;
+      try {
+        hr = manager->AddItem(button.get());
+      } catch (...) {
+        // Roll back a partially advised item below.
+      }
+      if (!active_ || item_.get() != button.get()) {
+        remove_item(manager.get(), button.get());
+        return;
+      }
       if (FAILED(hr)) {
         record_failure("add-item-failed");
         // Partial startup rollback: ensure not left half-added and break sink refs.
-        (void)mgr_->RemoveItem(static_cast<ITfLangBarItem *>(item_.get()));
+        remove_item(mgr_.get(), item_.get());
         if (state_) {
           state_->sink.reset();
           state_->sink_cookie = 0;
           ++state_->sink_generation;
           state_->sink_advised_dirty = false;
-          state_->mounted = false;
         }
         item_added_ = false;
         last_notified_valid_ = false;
         break; // inactive mount; failure cannot block activation/input/close
       }
       item_added_ = true;
-      state_->mounted = true;
       // Shell queried initial icon/text inside AddItem: no redundant OnUpdate.
       last_notified_sig_ = compute_signature();
       last_notified_valid_ = state_->sink.get() != nullptr;
@@ -589,12 +630,18 @@ void InputIndicatorController::apply_presentation() {
 void InputIndicatorController::unmount_item() {
   if (!item_added_ || !state_ || !mgr_)
     return;
+  auto state = state_;
+  mgr_->AddRef();
+  ComRef<ITfLangBarItemMgr> manager(mgr_.get());
+  item_->AddRef();
+  ComRef<ITfLangBarItemButton> button(item_.get());
   item_added_ = false; // set before RemoveItem so re-entrant flush never notifies
-  state_->mounted = false;
-  const HRESULT hr = mgr_->RemoveItem(static_cast<ITfLangBarItem *>(item_.get()));
+  const HRESULT hr = remove_item(manager.get(), button.get());
   if (FAILED(hr))
     record_failure("remove-item-failed");
   // Break any sink reference the shell did not unadvise itself.
+  if (state_ != state)
+    return;
   state_->sink.reset();
   state_->sink_cookie = 0;
   ++state_->sink_generation;
@@ -606,8 +653,12 @@ void InputIndicatorController::teardown_item() {
   active_ = false; // re-entrant callbacks from here see inactive controller
   changing_mount_ = true;
   if (state_ && item_added_ && mgr_ && item_) {
-    state_->mounted = false;
-    const HRESULT hr = mgr_->RemoveItem(static_cast<ITfLangBarItem *>(item_.get()));
+    mgr_->AddRef();
+    ComRef<ITfLangBarItemMgr> manager(mgr_.get());
+    item_->AddRef();
+    ComRef<ITfLangBarItemButton> button(item_.get());
+    item_added_ = false;
+    const HRESULT hr = remove_item(manager.get(), button.get());
     if (FAILED(hr))
       record_failure("remove-item-failed");
   }
@@ -616,7 +667,6 @@ void InputIndicatorController::teardown_item() {
   if (state_) {
     // Break sink references, drop callbacks and discard pending notifications.
     state_->alive = false;
-    state_->mounted = false;
     state_->on_icon_request = nullptr;
     state_->icon_factory = nullptr;
     state_->sink.reset();
@@ -690,9 +740,11 @@ void InputIndicatorController::on_item_icon_request() {
 InputIndicatorController::RenderedSignature
 InputIndicatorController::compute_signature() const noexcept {
   RenderedSignature sig;
-  sig.glyph = current_glyph_;
+  sig.glyph = state_ ? state_->glyph : current_glyph_;
   if (state_) {
-    sig.high_contrast = state_->env.high_contrast;
+    const bool dynamic = sig.glyph != IndicatorGlyph::BrandOnly;
+    sig.high_contrast = dynamic && state_->env.high_contrast;
+    sig.light_taskbar = dynamic && !sig.high_contrast && state_->env.light_taskbar;
     sig.pixels = indicator_small_icon_pixels(state_->env.dpi);
     if (sig.high_contrast) {
       sig.fg = state_->env.foreground;
@@ -708,7 +760,11 @@ void InputIndicatorController::record_failure(const char *fixed_reason) noexcept
   failure_logged_ = true;
   ++failure_log_count_;
   // Fixed literal technical reason only: no key, candidate, document, method or HRESULT text.
-  diag::diagf("INPUT_INDICATOR", "failed reason=%s", fixed_reason);
+  try {
+    diag::diagf("INPUT_INDICATOR", "failed reason=%s", fixed_reason);
+  } catch (...) {
+    // Best-effort only, including under memory pressure.
+  }
 }
 
 } // namespace fusion::tsf

@@ -770,10 +770,10 @@ changes no user setting, removes no profile or list item and adds no click actio
 `BindResponse` is 2 bytes (`[acceptance byte][mode byte]`, refusal mode = 0). `SendResponse`
 (`BackendBatch` fixed header byte 41) packs legacy `context_was_active` in bit 0 and an
 unsigned 7-bit mode code in bits 1–7 (`input_mode_bits_mask = 0x7F`). Mode codes are
-0 unknown, 1 inactive, 2 active shuangpin, 3 active pinyin, 4 other active; codes 5..127
-are reserved and carried verbatim on the wire (`0x7F` mask) but displayed as unknown
+0 unknown, 1 inactive, 2 active shuangpin, 3 active pinyin, 4 other active; higher codes
+are reserved (full byte on Bind, seven bits on Send) and displayed as unknown
 (BrandOnly). `InputModeCode` and `classify_input_mode` are defined once in
-`include/fusion/backend.hpp` and used by both Host and TIP; classification tests the active
+`include/fusion/backend.hpp` and used by both Host and TIP; classification rejects empty names, then tests the active
 flag before the method name because an inactive (off-slot) method can still be named
 `pinyin`/`shuangpin`. Both `IpcBackend` and `FcitxBackend` implement `bind_with_mode`
 (the base class default calls `bind` and returns mode 0 so existing fake backends compile
@@ -833,8 +833,8 @@ accessible text `L"Fusion 输入法"` rather than claiming a mode glyph.
 Implements `ITfLangBarItemButton` and `ITfSource` for `GUID_LBI_INPUTMODE`
 (`{2C77A81E-41CC-4178-A3A7-5F8A987568E6}`, declared in `<ctffunc.h>` and resolved from
 `uuid.lib`, which `FusionTsf` already links). `GetInfo` sets `guidItem` =
-`GUID_LBI_INPUTMODE`, `clsidService` = Fusion CLSID, `dwStyle` = `TF_LBI_ICON | TF_LBI_TOOLTIP`
-and `szDescription` = `L"Fusion 输入法"`. Accessible text and tooltip come from
+`GUID_LBI_INPUTMODE`, `clsidService` = Fusion CLSID, `dwStyle` = `TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY`
+and `szDescription` = `L"Fusion 输入法"`. Status is zero even during AddItem. Accessible text and tooltip come from
 `GetText`/`GetTooltipString` (independent `SysAllocString` BSTRs): `Fusion 输入法（双）`,
 `Fusion 输入法（拼）`, `Fusion 输入法（英）` for the three mode glyphs and neutral
 `Fusion 输入法` for `BrandOnly`/`Withdraw`. `OnClick`, `InitMenu`, `OnMenuSelect` and
@@ -855,20 +855,20 @@ Notifications and icon resources:
 - Notifies the advised `ITfLangBarItemSink` via `OnUpdate` once per effective rendering
   change and zero times for identical state. After `AddItem` (where the shell already read
   initial icon/text) no redundant `OnUpdate` is sent. Glyph changes send
-  `TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP`; visual-only changes (HC or DPI pixels while
+  `TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP`; visual-only changes (taskbar theme, HC or DPI pixels while
   glyph unchanged) send `TF_LBI_ICON`. Non-HC system foreground/background changes are not
   part of the rendering signature, so they emit zero notifications.
-- Visual resources are re-evaluated on `refresh_visual_resources()` (from projection
-  events), on explicit calls, and on the next `GetIcon` request. No theme, DPI, runtime or
+- Visual resources are re-evaluated during projection and on the next `GetIcon` request.
+  A DWORD SystemUsesLightTheme of 1 selects dark glyphs, otherwise white. No theme, DPI, runtime or
   process-wide library state is changed; candidate-window colours, ownership, tray
   signalling and lifetime are never shared with the mode provider.
 - `GetIcon` returns an independent caller-owned `HICON` on every call (caller calls
   `DestroyIcon`), never a `LR_SHARED`/cached handle. Size maps shell small-icon DPI
-  (`MulDiv(16, dpi, 96)` clamped to 16..48): 96/120/144/192/240/288 DPI →
-  16/20/24/32/40/48 px. Default glyphs load embedded 32-bit alpha ICO families (original
+  (`MulDiv(16, dpi, 96)` clamped to 16..48): 96/120/144/168/192/240/288 DPI →
+  16/20/24/28/32/40/48 px. Default glyphs load embedded 32-bit alpha ICO families (original
   artwork from step b). In High Contrast, dynamic glyphs (双/拼/英) are recolored to system
-  `COLOR_WINDOWTEXT` foreground on `COLOR_WINDOW` background by alpha-weighted glyph
-  luminance coverage into a fresh DIB; `BrandOnly` uses the static monochrome brand F (black
+  `COLOR_WINDOWTEXT` foreground on `COLOR_WINDOW` background using the white glyph’s
+  alpha coverage into a fresh DIB; `BrandOnly` uses the static monochrome brand F (black
   F on white tile, verified legible in both HC polarities). An icon failure returns
   `E_FAIL` with `*phIcon == nullptr` so Windows draws its system fallback.
 - Partial startup, `Withdraw` (another IME selected — item is removed via `RemoveItem` and
@@ -891,7 +891,7 @@ Notifications and icon resources:
 `r76_indicator_display` (all mode codes 0..127 table mapping and priority, sample identity,
 rebind/reset/link invalidation, dropped release, `context_was_active` independence and
 zero engine queries across focus churn), `r76_input_indicator` (item contract, accessible
-text, independent icons, 6 DPI sizes, HC polarities and brand contrast, notifications,
+text, independent icons, 7 DPI sizes, HC polarities and brand contrast, notifications,
 Withdraw, visual re-eval, injected AddItem/icon/notify/RemoveItem failures with ≤1 real
 opt-in log line per failed lifetime audited in file, sink disconnect/re-advise, re-entrant
 GetIcon/GetText/Unadvise/Deactivate/project, and 50 activation/deactivation cycles with exact
@@ -899,6 +899,6 @@ COM sink/manager refs and USER/GDI resource baseline equality), and `r76_registr
 (injected fake TSF/profile/category/registry seams asserting exact `Fusion 输入法` labels,
 CLSID/profile GUIDs, brand icon path + `cchFile` + index 0, preserved language scope and
 `EnableLanguageProfile`, exact 4 categories and symmetric removal including partial failure,
-and read-only `PrivateExtractIconsW` index-0 brand lookup at 16/20/24/32/40/48 px in
+and read-only `PrivateExtractIconsW` index-0 brand lookup at 16/20/24/28/32/40/48 px in
 `FusionTsf.dll`). None of these tests registers anything, touches real TSF managers or
 alters the machine's language list or registry.

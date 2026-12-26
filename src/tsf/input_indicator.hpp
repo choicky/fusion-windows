@@ -45,8 +45,13 @@ struct IndicatorEnvironment {
   COLORREF foreground = RGB(0, 0, 0);      // GetSysColor(COLOR_WINDOWTEXT)
   COLORREF background = RGB(255, 255, 255); // GetSysColor(COLOR_WINDOW)
   int dpi = 96;
+  bool light_taskbar = false;
   bool operator==(const IndicatorEnvironment &) const = default;
 };
+
+constexpr bool light_taskbar_value(LSTATUS result, DWORD type, DWORD size, DWORD value) noexcept {
+  return result == ERROR_SUCCESS && type == REG_DWORD && size == sizeof(DWORD) && value == 1;
+}
 
 IndicatorEnvironment read_indicator_environment() noexcept;
 int indicator_small_icon_pixels(int dpi) noexcept;
@@ -84,12 +89,13 @@ public:
   // Starts an activation's item on `mgr` (AddItem + shell sink advice through
   // ITfSource). Idempotent while active. Never throws and returns false on
   // failure leaving the controller cleanly inactive (Windows fallback remains).
-  bool activate(ITfLangBarItemMgr *mgr);
+  bool activate(ITfLangBarItemMgr *mgr) noexcept;
 
   // Idempotent full teardown for Deactivate/teardown/destructor: RemoveItem,
   // break sink references, release item and manager references, drop pending
   // notifications. Safe when called re-entrantly from a sink callback.
-  void deactivate();
+  void deactivate() noexcept;
+  void projection_failed() noexcept;
 
   bool active() const noexcept { return active_; }
   bool item_mounted() const noexcept { return item_added_; }
@@ -97,10 +103,9 @@ public:
 
   // Projects already-resolved focus + policy + per-binding mode sample facts.
   // Pure local computation and presentation update only.
-  void project(const IndicatorDisplayInput &input);
+  void project(const IndicatorDisplayInput &input) noexcept;
 
-  // Re-evaluates visual resources on theme/contrast/scale notifications.
-  void refresh_visual_resources();
+
 
   // Cumulative observability counters (never affect behavior).
   std::uint64_t failure_log_count() const noexcept { return failure_log_count_; }
@@ -116,12 +121,13 @@ private:
   struct RenderedSignature {
     IndicatorGlyph glyph = IndicatorGlyph::BrandOnly;
     bool high_contrast = false;
+    bool light_taskbar = false;
     int pixels = 16;
     COLORREF fg = 0; // nonzero-effective only in HC (system foreground)
     COLORREF bg = 0; // nonzero-effective only in HC (system background)
     bool operator==(const RenderedSignature &other) const noexcept {
       return glyph == other.glyph && high_contrast == other.high_contrast &&
-             pixels == other.pixels && fg == other.fg && bg == other.bg;
+             light_taskbar == other.light_taskbar && pixels == other.pixels && fg == other.fg && bg == other.bg;
     }
     bool operator!=(const RenderedSignature &other) const noexcept {
       return !(*this == other);

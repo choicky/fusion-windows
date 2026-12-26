@@ -1,6 +1,6 @@
 # Taskbar indicator icons
 
-`tools/icons/make-indicator-icons.py` writes every `.ico` here except the `hc_*` files. The files are committed. The build does not run the script.
+`tools/icons/make-indicator-icons.py` writes every `.ico` here with frames at 16, 20, 24, 28, 32, 40 and 48 px. The files are committed. The build does not run the script.
 
 - `brand`: black F on a white tile with a half-opacity black edge, drawn by the script.
 - `shuangpin`, `pinyin`, `english`: white glyphs for a dark taskbar. Also the coverage source for High Contrast.

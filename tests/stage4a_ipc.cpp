@@ -2769,7 +2769,7 @@ void test_settings_host() {
     return std::move(*reply);
   };
 
-  // The settings extension remains protocol v4-compatible with a TIP client that
+  // The settings extension coexists with a same-version TIP client that
   // sends only the original Hello/Bind/Send messages.
   auto old_tip = connect_client(pipe_name);
   require(old_tip != nullptr, "same-version TIP client connects alongside settings");

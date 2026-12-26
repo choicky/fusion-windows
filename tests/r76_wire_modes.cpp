@@ -355,6 +355,7 @@ void test_protocol_codecs() {
           "inactive off slot named shuangpin classifies inactive");
   require(classify_input_mode(true, true, "keyboard-us", "pinyin") == 4,
           "unsupported active method classifies other active");
+  require(classify_input_mode(true, false, "", "pinyin") == 0, "empty inactive method is unknown");
   require(classify_input_mode(true, true, "", "pinyin") == 0, "empty active method is unknown");
   require(classify_input_mode(false, true, "pinyin", "pinyin") == 0,
           "missing observation is unknown");
@@ -367,6 +368,9 @@ void test_protocol_codecs() {
     require(bytes.size() == 2 && bytes[0] == 1 && bytes[1] == 2, "accepted bind body bytes");
     auto ok = deserialize_bind_reply(bytes.data(), bytes.size());
     require(ok && ok->accepted && ok->mode == 2, "bind reply accepted round-trip");
+    bytes[1] = 0x82;
+    auto reserved = deserialize_bind_reply(bytes.data(), bytes.size());
+    require(reserved && reserved->mode == 0x82, "reserved bind code cannot alias shuangpin");
     std::vector<std::uint8_t> refused;
     serialize(refused, BindReply{false, 0});
     auto no = deserialize_bind_reply(refused.data(), refused.size());

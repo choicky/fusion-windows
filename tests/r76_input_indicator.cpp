@@ -164,6 +164,13 @@ public:
 
   STDMETHODIMP AddItem(ITfLangBarItem *punk) override {
     ++add_calls;
+    TF_LANGBARITEMINFO info{};
+    DWORD status = ~0u;
+    if (!punk || FAILED(punk->GetInfo(&info)) || FAILED(punk->GetStatus(&status)) ||
+        info.dwStyle != (TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY) || status != 0) {
+      std::cerr << "AddItem style=" << info.dwStyle << " status=" << status << "\n";
+      return E_FAIL;
+    }
     if (FAILED(add_hr)) {
       if (partial_on_fail && punk != nullptr)
         advise_item(punk);
@@ -371,15 +378,38 @@ void test_embedded_icons_dpi_and_hc() {
 
   const IndicatorGlyph glyphs[] = {IndicatorGlyph::BrandOnly, IndicatorGlyph::Shuangpin,
                                    IndicatorGlyph::Pinyin, IndicatorGlyph::English};
-  const int dpis[] = {96, 120, 144, 192, 240, 288}; // 16, 20, 24, 32, 40, 48 px
-  const int expected_px[] = {16, 20, 24, 32, 40, 48};
-  for (std::size_t d = 0; d < 6; ++d) {
+  const int dpis[] = {96, 120, 144, 168, 192, 240, 288}; // 16, 20, 24, 28, 32, 40, 48 px
+  const int expected_px[] = {16, 20, 24, 28, 32, 40, 48};
+  for (std::size_t d = 0; d < std::size(dpis); ++d) {
     env.dpi = dpis[d];
     for (IndicatorGlyph g : glyphs) {
       HICON icon = factory(env, g);
       require(icon != nullptr, "embedded icon loads at every target DPI");
       int w = 0, h = 0;
-      (void)icon_pixels(icon, w, h);
+      const auto normal = icon_pixels(icon, w, h);
+      auto light = env;
+      light.light_taskbar = true;
+      HICON dark = factory(light, g);
+      const auto alternate = icon_pixels(dark, w, h);
+      DestroyIcon(dark);
+      if (g == IndicatorGlyph::BrandOnly) {
+        require(normal == alternate, "same brand on either taskbar");
+      } else {
+        auto check = [](const auto &pixels, COLORREF background) {
+          int opaque = 0;
+          for (auto pixel : pixels) {
+            if ((pixel >> 24) != 255)
+              continue;
+            ++opaque;
+            const COLORREF foreground = RGB(pixel >> 16, pixel >> 8, pixel);
+            require(indicator_contrast_ratio(foreground, background) >= 4.5,
+                    "opaque glyph pixels have sufficient taskbar contrast");
+          }
+          require(opaque > 0, "glyph contains opaque pixels");
+        };
+        check(normal, RGB(32, 32, 32));
+        check(alternate, RGB(238, 243, 250));
+      }
       require(w == expected_px[d] && h == expected_px[d],
               "icon exact size " + std::to_string(expected_px[d]));
       DestroyIcon(icon);
@@ -528,7 +558,7 @@ void test_item_contract_and_notifications() {
               info.guidItem.Data4[7] == 0xe6u,
           "guidItem exact UUID is {2C77A81E-41CC-4178-A3A7-5F8A987568E6}");
   require(IsEqualGUID(info.clsidService, CLSID_FusionTsfTextService), "clsidService is Fusion CLSID");
-  require((info.dwStyle & TF_LBI_ICON) != 0 && (info.dwStyle & TF_LBI_TOOLTIP) != 0, "icon style");
+  require(info.dwStyle == (TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY), "icon style");
   require(std::wcscmp(info.szDescription, L"Fusion 输入法") == 0, "brand description text");
   DWORD status = 0xff;
   require(SUCCEEDED(item->GetStatus(&status)) && status == 0u, "GetStatus visible while mounted");
@@ -639,7 +669,7 @@ void test_item_contract_and_notifications() {
     require(sink.refs.load() == 1, "sink reference released after Withdraw");
     DWORD st = 0;
     item->GetStatus(&st);
-    require((st & TF_LBI_STATUS_HIDDEN) != 0, "withdrawn item reports hidden status");
+    require(st == 0, "withdrawal uses RemoveItem alone");
     const std::uint64_t n_before = controller.notification_count();
     for (int i = 0; i < 5; ++i)
       controller.project(in);
@@ -653,35 +683,53 @@ void test_item_contract_and_notifications() {
     require(mgr.add_calls == 2 && sink.refs.load() >= 2, "re-added and shell re-advised");
   }
 
+  {
+    const auto before = controller.notification_count();
+    auto theme = [&](LSTATUS result, DWORD type, DWORD value, bool expected) {
+      env.light_taskbar = light_taskbar_value(result, type, sizeof(value), value);
+      require(env.light_taskbar == expected, "taskbar theme value");
+      controller.project(input_for(kPinyin));
+    };
+    theme(ERROR_SUCCESS, REG_DWORD, 0, false);
+    theme(ERROR_FILE_NOT_FOUND, REG_DWORD, 1, false);
+    theme(ERROR_ACCESS_DENIED, REG_DWORD, 1, false);
+    theme(ERROR_SUCCESS, REG_SZ, 1, false);
+    require(controller.notification_count() == before, "default white family unchanged");
+    theme(ERROR_SUCCESS, REG_DWORD, 1, true);
+    theme(ERROR_SUCCESS, REG_DWORD, 1, true);
+    require(controller.notification_count() == before + 1 && sink.flags_log.back() == TF_LBI_ICON,
+            "one icon update on taskbar theme change");
+  }
+
   // Theme/contrast/scale visual resource re-evaluation and next GetIcon re-eval.
   {
     const std::uint64_t n0 = controller.notification_count();
-    controller.refresh_visual_resources(); // unchanged env -> zero notify
+    controller.project(input_for(kPinyin)); // unchanged env -> zero notify
     require(controller.notification_count() == n0, "unchanged visual refresh zero notify");
 
     env.high_contrast = true; // HC turned on: icon resources change, text unchanged
-    controller.refresh_visual_resources();
+    controller.project(input_for(kPinyin));
     require(controller.notification_count() == n0 + 1, "HC change notifies once");
     require(sink.flags_log.back() == TF_LBI_ICON, "HC-only rendering change flags TF_LBI_ICON only");
 
-    controller.refresh_visual_resources();
+    controller.project(input_for(kPinyin));
     require(controller.notification_count() == n0 + 1, "repeat HC refresh zero notify");
 
     env.foreground = RGB(1, 2, 3); // HC polarity fg color changes rendering
-    controller.refresh_visual_resources();
+    controller.project(input_for(kPinyin));
     require(controller.notification_count() == n0 + 2, "HC foreground change notifies once");
     require(sink.flags_log.back() == TF_LBI_ICON, "HC color change flags TF_LBI_ICON only");
 
     env.high_contrast = false;
     env.foreground = RGB(99, 88, 77); // non-HC fg change does NOT change icon/text rendering
-    controller.refresh_visual_resources();
+    controller.project(input_for(kPinyin));
     require(controller.notification_count() == n0 + 3, "non-HC back to default icon notifies once");
     env.foreground = RGB(50, 50, 50); // still non-HC -> no rendering change
-    controller.refresh_visual_resources();
+    controller.project(input_for(kPinyin));
     require(controller.notification_count() == n0 + 3, "non-HC system color change zero notify");
 
     env.dpi = 120; // scale change 16 -> 20 px
-    controller.refresh_visual_resources();
+    controller.project(input_for(kPinyin));
     require(controller.notification_count() == n0 + 4, "scale/DPI change notifies once");
 
     // On next GetIcon request: env changes directly and GetIcon picks it up with
@@ -900,11 +948,17 @@ void test_injected_failures_and_diagnostics() {
     mgr.shell_sink = &sink;
     InputIndicatorDeps deps = real_deps;
     deps.environment = [] { return IndicatorEnvironment{}; };
-    deps.icons = [](const IndicatorEnvironment &, IndicatorGlyph) -> HICON { return nullptr; };
+    bool allocation_failure = false;
+    deps.icons = [&](const IndicatorEnvironment &, IndicatorGlyph) -> HICON {
+      if (allocation_failure)
+        throw std::bad_alloc();
+      return nullptr;
+    };
     InputIndicatorController controller(deps);
     // Item itself mounts; icon query failure does not block AddItem.
     require(controller.activate(&mgr), "icon failure never blocks activation");
     require(controller.active() && controller.item_mounted(), "mounted despite icon failure");
+    allocation_failure = true;
     ITfLangBarItemButton *item = controller.item_com();
     for (int i = 0; i < 10; ++i) {
       HICON icon = reinterpret_cast<HICON>(1);

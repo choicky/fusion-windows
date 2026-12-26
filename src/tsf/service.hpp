@@ -105,7 +105,7 @@ public:
   // R76: re-projects the currently focused eligible context into the input
   // indicator (pure local facts; never queries the engine, never opens an edit
   // session or writes compartments). Safe no-op when indicator is inactive.
-  void refresh_input_indicator();
+  void refresh_input_indicator() noexcept;
   InputIndicatorController &input_indicator() { return input_indicator_; }
 
   // R46 (called by the popup's own reposition message, so it runs on the message loop and
@@ -182,6 +182,7 @@ public:
   bool fixture_key(ContextEntry &entry, const KeyAction &action) {
     BOOL eaten = FALSE;
     dispatch_key_action(entry, action, &eaten, true, nullptr);
+    refresh_input_indicator();
     return eaten != FALSE;
   }
 #endif
@@ -277,6 +278,7 @@ private:
 #endif
   // R76 mode indicator provider (all item/COM/lifetime logic in input_indicator.cpp).
   InputIndicatorController input_indicator_;
+  std::uint64_t indicator_refresh_generation_ = 0;
   ContextRegistry registry_;
   // U6: document managers whose window has already been given the open default. An
   // entry is released when TSF reports that document manager destroyed, so a reused

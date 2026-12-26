@@ -486,7 +486,7 @@ void test_brand_icon_index_zero_in_real_dll() {
   require(IDI_FUSION_BRAND == 1001, "IDI_FUSION_BRAND numeric id 1001");
 
   const DWORD user_before = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
-  const int sizes[] = {16, 20, 24, 32, 40, 48};
+  const int sizes[] = {16, 20, 24, 28, 32, 40, 48};
   for (int size : sizes) {
     // uIconIndex=0 in RegisterProfile resolves by shell icon position. Prove that
     // shell position 0 is pixel-identical to the IDI_FUSION_BRAND group resource.
@@ -538,7 +538,7 @@ void test_brand_icon_index_zero_in_real_dll() {
   const DWORD user_after = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
   require(user_after == user_before, "no USER handle leak across index-0 brand icon extractions");
 
-  std::cout << "PASS r76 brand icon lookup at index 0: 16/20/24/32/40/48 px 32bpp F in FusionTsf.dll\n";
+  std::cout << "PASS r76 brand icon lookup at index 0: 16/20/24/28/32/40/48 px 32bpp F in FusionTsf.dll\n";
 }
 
 } // namespace

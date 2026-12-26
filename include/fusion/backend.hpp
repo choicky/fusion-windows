@@ -371,7 +371,7 @@ struct BackendOperation {
 };
 // R76: compact input-mode code carried beside the legacy activity Boolean. Defined once
 // here at the lowest shared layer so the Host (engine-loop sample) and the TIP (display
-// decision) share one enum without engine method strings crossing the wire. Codes 5..127
+// decision) share one enum without engine method strings crossing the wire. Codes above 4
 // are reserved on the wire and display as unknown (Brand only).
 enum class InputModeCode : std::uint8_t {
   Unknown = 0,
@@ -382,13 +382,13 @@ enum class InputModeCode : std::uint8_t {
 };
 inline constexpr std::uint8_t input_mode_bits_mask = 0x7F;
 
-// Pure classification from one context's per-context engine observation. The active flag
-// is checked before the method name: an inactive context resolves to Items/0 (the off
+// Pure classification from one context's per-context engine observation. After rejecting
+// missing observations, check activity before interpreting a non-empty name: an inactive context resolves to Items/0 (the off
 // slot), and the off slot itself may be named "pinyin" or "shuangpin".
 constexpr std::uint8_t classify_input_mode(bool has_observation, bool active,
                                            std::string_view method,
                                            std::string_view off_slot) {
-  if (!has_observation || off_slot.empty())
+  if (!has_observation || method.empty() || off_slot.empty())
     return static_cast<std::uint8_t>(InputModeCode::Unknown);
   if (!active)
     return static_cast<std::uint8_t>(InputModeCode::Inactive);
@@ -396,8 +396,6 @@ constexpr std::uint8_t classify_input_mode(bool has_observation, bool active,
     return static_cast<std::uint8_t>(InputModeCode::Shuangpin);
   if (method == "pinyin")
     return static_cast<std::uint8_t>(InputModeCode::Pinyin);
-  if (method.empty())
-    return static_cast<std::uint8_t>(InputModeCode::Unknown);
   return static_cast<std::uint8_t>(InputModeCode::OtherActive);
 }
 

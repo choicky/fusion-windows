@@ -845,7 +845,11 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
   declare_keyboard_open("activation");
   // R76: mount the mode indicator after U6 open declaration and existing sinks.
   // activate() absorbs its own failures (never blocks activation); U6 untouched.
-  input_indicator_.activate(thread_mgr_.as<ITfLangBarItemMgr>(IID_ITfLangBarItemMgr).get());
+  try {
+    input_indicator_.activate(thread_mgr_.as<ITfLangBarItemMgr>(IID_ITfLangBarItemMgr).get());
+  } catch (...) {
+    input_indicator_.activate(nullptr);
+  }
   refresh_input_indicator();
   diag::diagf("ACTIVATE", "tid=%lu", static_cast<unsigned long>(tid));
   return S_OK;
@@ -972,6 +976,15 @@ STDMETHODIMP TextService::OnSetFocus(BOOL fForeground) {
   return S_OK;
 }
 
+// A test-only delivery can create the binding or discover a blocked field.
+// Project after the last policy/readiness check, including early returns.
+namespace {
+struct RefreshOnExit {
+  TextService &service;
+  ~RefreshOnExit() { service.refresh_input_indicator(); }
+};
+} // namespace
+
 STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lparam,
                                         BOOL *pfEaten) {
   // Eligibility only: no engine consumption prediction or dispatch in T.
@@ -1010,6 +1023,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
     (void)record_test_key();
     return S_OK;
   }
+  RefreshOnExit refresh{*this};
   ContextEntry *entry = resolve_or_create_entry(pic);
   if (!entry) {
     (void)record_test_key();
@@ -1051,6 +1065,7 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lpa
   if (entry == nullptr) {
     return S_OK;
   }
+  RefreshOnExit refresh{*this};
   auto action = physical_key(wparam, lparam);
   action.release = true;
   // Only the Shift key-ups this shell relayed are claimed, and only so that OnKeyUp is
@@ -1087,6 +1102,7 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
   if (entry == nullptr) {
     return S_OK;
   }
+  RefreshOnExit refresh{*this};
   auto action = physical_key(wparam, lparam);
   action.release = true;
   if (!entry->semantic.routes_release(action)) {
@@ -1145,7 +1161,6 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
   }
   entry->semantic.retire_terminals();
   handling_key_ = false;
-  refresh_input_indicator(); // Shift release reply updates mode on actual reply
   return S_OK;
 }
 
@@ -1188,6 +1203,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
     }
     return S_OK;
   }
+  RefreshOnExit refresh{*this};
   ContextEntry *entry = resolve_or_create_entry(pic);
   if (timer)
     KeySample::current->fail_open = !entry;
@@ -1209,7 +1225,6 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
 
   dispatch_key_action(*entry, action, pfEaten, policy_allows, modifier_name(wparam, lparam));
   handling_key_ = false;
-  refresh_input_indicator(); // after reply: projects this context's new mode sample
   return S_OK;
 }
 
@@ -1347,6 +1362,7 @@ STDMETHODIMP TextService::OnUninitDocumentMgr(ITfDocumentMgr *pdim) {
   diag::diagf("DOCMGR_UNINIT", "dim=%p cid=%" PRIu64 " known=%d reclaimed=%zu entries=%zu",
         static_cast<void *>(pdim), result.first_cid, result.reclaimed != 0 ? 1 : 0,
         result.reclaimed, registry_.size());
+  refresh_input_indicator();
   return S_OK;
 }
 
@@ -1797,9 +1813,11 @@ void TextService::note_openclose_change() {
   refresh_input_indicator();
 }
 
-void TextService::refresh_input_indicator() {
+void TextService::refresh_input_indicator() noexcept try {
   if (!input_indicator_.active() || !thread_mgr_)
     return;
+  // A nested TSF focus/key callback supersedes this projection.
+  const auto generation = ++indicator_refresh_generation_;
   // Resolve focus FIRST. GetFocus/GetTop/find_entry only look up existing objects:
   // they never create a lazy entry, never bind/reconnect and never query engine.
   IndicatorDisplayInput in;
@@ -1811,7 +1829,8 @@ void TextService::refresh_input_indicator() {
   ComRef<ITfDocumentMgr> document;
   if (FAILED(thread_mgr_->GetFocus(document.out())) || !document) {
     in.context_present = false; // missing context -> 英 when block known
-    input_indicator_.project(in);
+    if (generation == indicator_refresh_generation_)
+      input_indicator_.project(in);
     return;
   }
   ComRef<ITfContext> top;
@@ -1825,7 +1844,12 @@ void TextService::refresh_input_indicator() {
     in.mode = mode_view.mode;
   } else {
     // Lazy context has no binding sample yet: BrandOnly until ordinary bind.
+#ifdef FUSION_WITH_FCITX5
+    // Activate already attempted Hello, even if no context has bound yet.
+    in.host_link_established = backend_ && backend_->link_status().state == LinkState::Established;
+#else
     in.host_link_established = true;
+#endif
     in.mode = std::nullopt;
   }
   // Cached InputScope only: never calls refresh_input_scope (which opens an edit
@@ -1854,7 +1878,10 @@ void TextService::refresh_input_indicator() {
     in.keyboard_disabled = read_flag(GUID_COMPARTMENT_KEYBOARD_DISABLED);
     in.empty_context = read_flag(GUID_COMPARTMENT_EMPTYCONTEXT);
   }
-  input_indicator_.project(in);
+  if (generation == indicator_refresh_generation_)
+    input_indicator_.project(in);
+} catch (...) {
+  input_indicator_.projection_failed();
 }
 
 bool TextService::release_admissible(ContextEntry &entry, const KeyAction &action) {
@@ -2200,6 +2227,8 @@ std::size_t TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
     if (entry.cleanup.pending())
       break;
   }
+  if (!handling_key_)
+    refresh_input_indicator();
   return applied;
 }
 
@@ -2384,6 +2413,7 @@ void TextService::drain_deferred_resets() {
     }
     flush_backend_reset(*entry, intent.source);
   }
+  refresh_input_indicator();
 }
 
 void TextService::sync_candidate_view(ContextEntry &entry) {
