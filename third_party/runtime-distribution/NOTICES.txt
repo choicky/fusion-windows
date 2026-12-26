@@ -1,5 +1,9 @@
 Fusion Windows owner-test package: component notices
 
+The Fusion text service is built from the same source revision for x64
+(bin/FusionTsf.dll) and x86 (bin32/FusionTsf.dll). The x86 DLL includes
+the statically linked Microsoft Visual C++ runtime.
+
 The WinUI settings client is Fusion-owned source at the commit recorded in
 package.json.sourceCommit. Its self-contained publish under bin/settings
 includes the .NET 8 runtime and Windows App SDK components, including WebView2

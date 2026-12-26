@@ -185,11 +185,15 @@ function New-Snapshot([string]$label) {
   $lines += Get-InstallRootSummary
   $lines += ''
   $lines += '--- registration ---'
-  foreach ($entry in Get-FusionRegistrationState) {
-    $lines += ("{0} COM={1} DLL={2} exists={3} TIP={4} category={5} languages={6}" -f
-      $entry.Hive, $entry.ComKey, $entry.Dll, $entry.DllExists, $entry.TipKey, $entry.Category,
-      (($entry.Languages | ForEach-Object { "$($_.Language):$($_.Profile):Enable=$($_.Enable)" }) -join ','))
-    $lines += "store=$($entry.StoreStatus)"
+  $registration = Get-FusionRegistrationSnapshot
+  foreach ($arch in 'x64','x86') {
+    $lines += "--- $arch ---"
+    foreach ($entry in $registration.Registration[$arch]) {
+      $lines += ("{0} COM={1} DLL={2} exists={3} TIP={4} category={5} languages={6}" -f
+        $entry.Hive, $entry.ComKey, $entry.Dll, $entry.DllExists, $entry.TipKey, $entry.Category,
+        (($entry.Languages | ForEach-Object { "$($_.Language):$($_.Profile):Enable=$($_.Enable)" }) -join ','))
+      $lines += "store=$($entry.StoreStatus)"
+    }
   }
   $lines += ''
   $lines += '--- scheduled task ---'
@@ -230,13 +234,15 @@ function New-Snapshot([string]$label) {
 # HKLM, HKCU and the effective DLL (a per-user class shadows HKLM). Recorded at
 # every step that also asserts the registration, so a stale override is visible.
 function Add-EffectiveRegistrationResult([string]$Step) {
-  $effective = Get-FusionEffectiveDll
-  $stale = Test-FusionStaleUserComOverride -Effective $effective
-  Add-Result $Step '断言：有效注册（host-state.ps1）' ("HKLM={0} HKCU={1} effective={2} source={3} stale={4}" -f
-    $(if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' }),
-    $(if ($effective.HkcuKey) { $effective.HkcuDll } else { 'none' }),
-    $(if ($effective.EffectiveDll) { $effective.EffectiveDll } else { '(none)' }),
-    $effective.Source, $stale)
+  foreach ($arch in 'x64','x86') {
+    $effective = Get-FusionEffectiveDll -Roots (Get-FusionRegistrationRoots -Arch $arch)
+    $stale = Test-FusionStaleUserComOverride -Effective $effective
+    Add-Result $Step "$arch 断言：有效注册（host-state.ps1）" ("HKLM={0} HKCU={1} effective={2} source={3} stale={4}" -f
+      $(if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' }),
+      $(if ($effective.HkcuKey) { $effective.HkcuDll } else { 'none' }),
+      $(if ($effective.EffectiveDll) { $effective.EffectiveDll } else { '(none)' }),
+      $effective.Source, $stale)
+  }
 }
 
 # --- fail fast -------------------------------------------------------------
@@ -1088,7 +1094,10 @@ if ($state.stage -eq 'e') {
 
   $stateNow = @(Get-FusionRegistrationState)
   $hklmNow = @($stateNow | Where-Object { $_.Hive -eq 'HKLM' })
-  Add-Result 'e' 'HKLM COM 仍存在' ($hklmNow.Count -gt 0 -and $hklmNow[0].ComKey)
+  Add-Result 'e' 'x64 HKLM COM 仍存在' ($hklmNow.Count -gt 0 -and $hklmNow[0].ComKey)
+  Add-Result 'e' 'x64 HKLM CLSID 仍存在' ($hklmNow.Count -gt 0 -and $hklmNow[0].ClassKey)
+  $x86 = Get-FusionClass (Get-FusionRegistrationRoots -Arch x86).HklmClasses x86
+  Add-Result 'e' 'x86 HKLM CLSID 仍存在' ([bool]$x86)
   Add-Result 'e' 'HKLM TIP 仍存在' ($hklmNow.Count -gt 0 -and $hklmNow[0].TipKey)
   Add-Result 'e' '计划任务仍存在' ([bool](Get-FusionScheduledTask))
   Add-Result 'e' 'Host 进程数' (@(Get-FusionHostState).Count)
@@ -1165,7 +1174,10 @@ if ($state.stage -eq 'f') {
     New-Snapshot 'after-uninstall-remove-data'
 
     $afterFinal = @(Get-FusionRegistrationState | Where-Object { $_.Hive -eq 'HKLM' })
-    Add-Result 'f' 'HKLM COM 仍存在' ($afterFinal.Count -gt 0 -and $afterFinal[0].ComKey)
+    Add-Result 'f' 'x64 HKLM COM 仍存在' ($afterFinal.Count -gt 0 -and $afterFinal[0].ComKey)
+    Add-Result 'f' 'x64 HKLM CLSID 仍存在' ($afterFinal.Count -gt 0 -and $afterFinal[0].ClassKey)
+    $x86 = Get-FusionClass (Get-FusionRegistrationRoots -Arch x86).HklmClasses x86
+    Add-Result 'f' 'x86 HKLM CLSID 仍存在' ([bool]$x86)
     Add-Result 'f' 'HKLM TIP 仍存在' ($afterFinal.Count -gt 0 -and $afterFinal[0].TipKey)
     Add-Result 'f' '计划任务仍存在' ([bool](Get-FusionScheduledTask))
     Add-Result 'f' 'Host 进程数' (@(Get-FusionHostState).Count)

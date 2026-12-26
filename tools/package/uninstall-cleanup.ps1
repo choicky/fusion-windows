@@ -15,6 +15,72 @@ function Remove-FusionUninstallRegistrationKeys {
   }
 }
 
+function Remove-FusionMachineClass($Roots, [string]$Arch, [string]$Dll) {
+  $location = Get-FusionClassLocation $roots.HklmClasses $arch
+  $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey($location.Hive, $location.View)
+  try {
+    $remaining = Get-FusionClass $roots.HklmClasses $arch
+    if ($remaining -and (!$remaining.Dll -or $remaining.Dll -eq $dll)) {
+      $machine.DeleteSubKeyTree($location.Path, $false)
+    }
+  } finally { $machine.Dispose() }
+  if (Get-FusionClass $roots.HklmClasses $arch) { throw "unregister-$arch left a machine class" }
+}
+
+# Decide ownership before attempting removal. A failure must neither suppress
+# shared cleanup nor prevent the other architecture from being processed.
+function Remove-FusionTipClasses([string]$InstallRoot, [string]$Base = '') {
+  $owned64 = $false
+  $prefix = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\') + '\'
+  foreach ($arch in 'x86','x64') {
+    try {
+      $roots = Get-FusionRegistrationRoots -Base $Base -Arch $arch
+      $state = Get-FusionEffectiveDll -Roots $roots
+      if ($state.HkcuKey) {
+        Write-Warning "$arch per-user class left untouched ($($state.HkcuDll)). See fusion-controller docs/windows-daily-use.md#1-install-upgrade-uninstall"
+      }
+      $dll = $state.HklmDll
+      if (!$dll) {
+        # A previous run may already have removed the x64 server, then
+        # failed on the shared machine TIP key.
+        if ($arch -eq 'x64' -and !(Get-FusionClass $roots.HklmClasses $arch)) {
+          $owned64 = Test-Path -LiteralPath (Join-Path $roots.HklmTip $state.Clsid)
+        }
+        continue
+      }
+      if (![IO.Path]::IsPathRooted($dll) -or
+          ![IO.Path]::GetFullPath($dll).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Warning "$arch machine registration points elsewhere ($dll), left untouched"
+        continue
+      }
+      if ($arch -eq 'x64') { $owned64 = $true }
+      Write-Host "Unregistering $arch class"
+      if (Test-Path -LiteralPath $dll -PathType Leaf) {
+        $result = Invoke-PackageScript -ScriptPath (Join-Path $PSScriptRoot 'tools\unregister.ps1') `
+          -Parameters @{ DllPath = $dll; Arch = $arch }
+        if (!$result.Ok) { Write-Warning "unregister-$arch failed, checking residual class" }
+      }
+      Remove-FusionMachineClass $roots $arch $dll
+    } catch { Write-Warning "Incomplete removal ($arch): $($_.Exception.Message)" }
+  }
+  return $owned64
+}
+
+function Remove-FusionTipRegistration([string]$InstallRoot, [string]$Base = '') {
+  if (!(Remove-FusionTipClasses $InstallRoot $Base)) { return }
+  $roots = Get-FusionRegistrationRoots -Base $Base
+  $shared = Join-Path $roots.HklmTip (Get-FusionTsfIdentity).Clsid
+  try { Remove-FusionUninstallRegistrationKeys -Keys @($shared) }
+  catch { Write-Warning "Incomplete removal (shared TIP): $($_.Exception.Message)" }
+  try {
+    if ((Test-FusionSessionUser) -eq $true) {
+      $userInput = Remove-FusionUserInputState -TipRoot $roots.HkcuTip
+      Write-Host "  User TIP removed=$($userInput.TipKeyRemoved); 0804 list entry removed=$($userInput.LanguageTipRemoved)"
+      if ($userInput.Warning) { Write-Warning $userInput.Warning }
+    } else { Write-Warning 'Session user differs or is unknown. Personal cleanup skipped.' }
+  } catch { Write-Warning 'Incomplete user registration cleanup.' }
+}
+
 # Inputs: install root and optional version name. Returns the removed and kept
 # version names. A loaded or undeletable version is reported as kept. Other
 # errors, such as inability to enumerate the root, propagate to the caller.
@@ -27,10 +93,10 @@ function Remove-FusionUninstallVersions {
   if (Test-Path -LiteralPath $installRoot) {
     foreach ($directory in @(Get-ChildItem -LiteralPath $installRoot -Directory)) {
       if ($Version -and $directory.Name -ne $Version) { continue }
-      $inUse = Test-DirectoryInUse -Path $directory.FullName
+      $inUse = Test-DirectoryInUse -Path $directory.FullName -BeforeRemoval
       if ($inUse.InUse) {
         $kept += $directory.Name
-        Write-Host ("  kept {0}: in use by {1}" -f $directory.Name, ($inUse.Names -join ', ')) -ForegroundColor Yellow
+        Write-Host ("  kept {0}: in use by {1}" -f $directory.Name, $(if ($inUse.Names.Count) { $inUse.Names -join ', ' } else { 'TIP file unavailable for exclusive access' })) -ForegroundColor Yellow
         continue
       }
       try {

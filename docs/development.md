@@ -66,9 +66,10 @@ When `FUSION_WITH_FCITX5=ON`, the build also produces `FusionHost.exe`.
 **Standalone IPC TIP (R8).** Use separate fresh Native Tools PowerShell sessions
 targeting x86 and x64 on x64 Windows. Start in the repository root. Use the
 same checkout and absolute `$WorkRoot` as the x64 package build below. The TIP
-alone needs no engine SDK. For the tests, first build the normal x64 Release
-tree with tests and the matching x64 ZIP. Use Windows PowerShell with the x64
-.NET SDK for the runner.
+alone needs no engine SDK. Build both clients first. The x86 client uses /MT
+throughout so an application's older runtime cannot replace the TIP's runtime.
+The x64 client keeps /MD. After building the normal x64 Release tree and ZIP
+below, run the second block for each client in its corresponding shell.
 
 ```powershell
 chcp 65001
@@ -76,7 +77,9 @@ $client = "$WorkRoot/client-$env:VSCMD_ARG_TGT_ARCH"
 cmake -S . -B $client -G Ninja -DCMAKE_BUILD_TYPE=Release -DFUSION_TIP_IPC=ON "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$client/bin"
 cmake --build $client
 dumpbin /dependents "$client/bin/FusionTsf.dll"
+```
 
+```powershell
 # Only the private Host fixtures and their dependencies come from the x64 tree.
 $native = "$WorkRoot/build-release"
 Copy-Item "$native/data","$native/lib" $client -Recurse
@@ -95,7 +98,7 @@ the scripted refresh cases. In-process engine cases stay in the full build.
 Core and package suites still test the x64 package. Never package a client
 test tree. Registration tests inject fakes. The x86 DLL owns only its COM
 class in the 32-bit view. The x64 DLL also owns the shared profile, categories,
-enablement and legacy cleanup. The installer still ships only x64.
+enablement and legacy cleanup. Both DLLs ship on x64 Windows.
 
 **Windows/MSVC configure prerequisite (dependency tracking).** With a non-English MSVC
 (e.g. Chinese), CMake mis-detects the localized `/showIncludes` banner, so Ninja records no
@@ -276,7 +279,8 @@ managers and registry callbacks for `tests/r76_registration.cpp` only (default `
 is always used by the product). With `FUSION_TSF_DIAGNOSTICS=1`, technical diagnostics go to `%LOCALAPPDATA%\fusion-tsf\`
 in `fusion-tsf-<pid>.log` and `fusion-summary-tsf-<pid>.log`. Setting `FUSION_TSF_LOG`
 selects the exact detail path and a sibling `fusion-summary-<basename>` (add `.log` if absent).
-The summary starts with `PROCESS exe=<name>`, the executable basename only, sanitized
+The summary starts with `PROCESS exe=<name> arch=<x86|x64>` once per process.
+The name is the executable basename only, sanitized
 to `[A-Za-z0-9._+-]` and limited to 64 characters. It records cumulative pairing and
 windowed latency and outcomes every 200 key-down callbacks and on deactivation.
 Each stream has its own 2 MiB limit. Detail starts over, summary stops appending.
@@ -682,7 +686,8 @@ paths only *request* the stop — `main()` remains the single thread that runs `
 Fcitx's own save on instance exit, and the singleton claim is held until the process exits.
 
 The package is a zip whose root maps onto the installed version directory `C:\Program Files\Fcitx5 Fusion\<version>\`:
-`bin\` (Host, TSF DLL, `FusionFcitxHost.dll`, every runtime DLL), `data\` (fcitx5 + libime data), `lib\libime\`
+`bin\` (x64 Host, tray, TSF DLL, `FusionFcitxHost.dll` and native runtime DLLs),
+`bin32\FusionTsf.dll` (x86 client), `data\` (fcitx5 + libime data), `lib\libime\`
 (`zh_CN.lm`), `tools\` (the existing registration scripts), `install.ps1`, `uninstall.ps1` and `package.json`
 (version, source commit, runtime identity, SHA-256 of every file). The shipped
 `licenses/runtime-distribution/SOURCE-ACCESS.txt` is rewritten while the package is staged: its addon link is
@@ -690,12 +695,20 @@ filled in by `tools/package/source-access.ps1` from the `FUSION_CHINESE_ADDONS_C
 runtime checkout was verified against, and packaging refuses a staged copy that still carries the
 token or does not link that revision, so the notice, the link and the manifest record cannot name
 three different commits. Fcitx resolves its data from the parent of the
-directory that holds `Fcitx5Utils.dll`, which must therefore be named `bin`; every DLL sits beside the executable, so
-nothing depends on `PATH`. `install.ps1` copies to the version directory, registers the TIP from there, creates or
+directory that holds `Fcitx5Utils.dll`, which must therefore be named `bin`; the Host DLLs sit beside its executable.
+`install.ps1` copies to the version directory, registers the x86 class with
+SysWOW64 regsvr32 and the x64 DLL with System32 regsvr32, both by full path,
+then checks both machine and effective registrations. Rerun setup to repair
+a partial registration. Per-user overrides are reported and left alone.
+Setup creates or
 updates the per-user Host logon task (interactive token, limited run level, normal priority at level 5, no execution time limit, no second instance)
 and starts the Host for the current user; an upgrade stops the old Host orderly, installs a new directory, re-points
 registration and task, and leaves an old directory that is still locked by running applications for a later run.
-`uninstall.ps1` stops the Host orderly, unregisters, deletes the task and removes the version directories it can;
+Uninstall removes the x86 class before x64 and shared state, only for machine
+registrations inside the install root. The cleanup checks both module types and
+requires exclusive write access to every present TIP DLL before removing a version.
+An unreadable holder can therefore keep a folder even without a name in the notice.
+`uninstall.ps1` stops the Host orderly, deletes the task and removes the version directories it can.
 `%APPDATA%\Fcitx5` is kept unless `-RemoveUserData` is given. Both scripts set a step name before every phase and
 print `INSTALL FAILED at step '<x>': <message>` (or `UNINSTALL FAILED …`) with the script position before exiting 1,
 and both accept `-TranscriptPath <file>` so the whole run — including the part that only runs elevated — writes its own
@@ -722,8 +735,8 @@ re-applies it or upgrades through the existing stop-then-install order.
 
 Both halves run those scripts through the **native 64-bit Windows PowerShell** (`$WINDIR\Sysnative\…`; an NSIS
 installer is a 32-bit process, so `$SYSDIR` is redirected to SysWOW64 and would give the 32-bit shell, hence
-`Program Files (x86)`, the WOW64 registry view and the 32-bit `regsvr32`). The packaged product is x64 only, and the installer
-refuses a 32-bit Windows by name rather than failing inside `regsvr32`. After a successful uninstall the uninstaller
+`Program Files (x86)`, the WOW64 registry view and the 32-bit `regsvr32`). The Host, tray and Settings stay x64.
+The installer refuses 32-bit Windows. After a successful uninstall the uninstaller
 deletes itself from the install root and then removes that root only if it is empty.
 
 Both halves also set the **working directory to an empty directory** before starting PowerShell, never `$PLUGINSDIR`:
@@ -749,13 +762,18 @@ cmake -S . -B "$WorkRoot/build-release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DFU
 cmake --build "$WorkRoot/build-release"
 ```
 
+Build the x86 IPC client as above from the same clean commit. Reconfigure both
+builds after changing commits. The guard checks machine types, the numeric file
+version, the product version and full source identity against VERSION, HEAD and
+the staged manifest. It rejects dynamic VC runtime imports in the x86 DLL.
+
 Publish the Release client using the [WinUI build instructions](../src/settings-winui3/README.md#build-and-test),
 with `"$WorkRoot/publish"` as the publish directory. Then assemble the ZIP and EXE
 with the same native roots used for the build. Packaging checks the resolved WinUI package versions against the runtime notice inventory. The dictionary catalog is staged at `bin/settings/dictionary-catalog/` and its pinned index hash, repository and release tag are recorded in `package.json`:
 
 ```powershell
 $Version = (Get-Content -LiteralPath VERSION -Raw).Trim()
-powershell -ExecutionPolicy Bypass -File tools\package\build-package.ps1 -BuildDir "$WorkRoot/build-release" -SettingsAppDir "$WorkRoot/publish" -VcpkgRoot "$WorkRoot/native/deps/vcpkg" -UpstreamRoot "$WorkRoot/native/upstream" -OutDir "$WorkRoot/packages"
+powershell -ExecutionPolicy Bypass -File tools\package\build-package.ps1 -BuildDir "$WorkRoot/build-release" -X86Tip "$WorkRoot/client-x86/bin/FusionTsf.dll" -SettingsAppDir "$WorkRoot/publish" -VcpkgRoot "$WorkRoot/native/deps/vcpkg" -UpstreamRoot "$WorkRoot/native/upstream" -OutDir "$WorkRoot/packages"
 powershell -ExecutionPolicy Bypass -File tools\installer\build-installer.ps1 -PackageZip "$WorkRoot/packages/fusion-windows-$Version.zip" -OutDir "$WorkRoot/packages" -NsisRoot <nsis 3 directory>
 ```
 
@@ -763,6 +781,13 @@ powershell -ExecutionPolicy Bypass -File tools\installer\build-installer.ps1 -Pa
 compiles with `/INPUTCHARSET UTF8` (the wizard strings are Chinese), keeps makensis's verbose log beside the EXE, and
 prints the EXE's size and SHA-256. NSIS 3 is not vendored; the EXE is **unsigned**, because signing is still undecided
 (U4).
+
+**Owner trial on x64 Windows.** Use the versions of WeCom, Foxit PDF Reader,
+Xshell and WPS that run as 32-bit applications. Check Chinese and English input,
+candidate selection and placement, Shift switching and closing a document mid-input.
+Check Xshell starts in English. Upgrade with WeCom open, check the notice and that
+the old directory stays complete, then close it and repeat the upgrade. Check
+`host-diagnostics.ps1 -Status` for both views. Repeat typing in Word, Notepad and Firefox.
 
 **Packaged Host recovery (D092).** FusionTray checks every two seconds for an unexpected
 exit or a backend fence. It runs `restart-host.ps1` hidden in the current user session.

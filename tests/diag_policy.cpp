@@ -15,6 +15,8 @@
 #include <string>
 
 namespace {
+constexpr auto process_header = sizeof(void *) == 4 ? " PROCESS exe=diag_policy.exe arch=x86\n"
+                                                   : " PROCESS exe=diag_policy.exe arch=x64\n";
 void require(bool value, const char *message) {
   if (!value)
     throw std::runtime_error(message);
@@ -163,7 +165,7 @@ void collision_checks(const std::string &mode) {
                 log.find(" PROCESS ") == log.npos, "Host collision");
     host::reset_for_tests();
   } else {
-    require(log.find(" PROCESS exe=diag_policy.exe\n") < log.find('\n') &&
+    require(log.find(process_header) < log.find('\n') &&
                 log.find(" PROCESS ") == log.rfind(" PROCESS ") &&
                 log.find(" KEY_PAIRING t=1\n") != log.npos &&
                 log.ends_with(" DEACTIVATE \n"), "incomplete suffixed summary");
@@ -236,7 +238,7 @@ void tip_checks(const fs::path &file, const fs::path &summary) {
     fusion::tsf::KeySample::current->fail_open = true;
   }
   const auto log = read_log(summary);
-  const auto pos = log.find(" PROCESS exe=diag_policy.exe\n");
+  const auto pos = log.find(process_header);
   require(pos != log.npos && pos < log.find('\n') &&
               log.find(" PROCESS ") == log.rfind(" PROCESS ") &&
               read_log(file).find(" PROCESS ") == log.npos, "process header");

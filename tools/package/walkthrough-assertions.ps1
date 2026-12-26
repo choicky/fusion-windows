@@ -185,18 +185,16 @@ function Test-FusionHostFrom {
 
 # Does HKLM InprocServer32 point at exactly this DLL, with no HKCU override?
 function Test-RegistrationPointsTo {
-  param([string]$DllPath)
-  $clsid = '{8B7C4A90-5E2D-4B1F-9A31-6C0F42D1E7A4}'
-  $hklmKey = "HKLM:\SOFTWARE\Classes\CLSID\$clsid\InprocServer32"
-  $hkcuKey = "HKCU:\SOFTWARE\Classes\CLSID\$clsid\InprocServer32"
-  $hklm = if (Test-Path -LiteralPath $hklmKey) { [string](Get-Item -LiteralPath $hklmKey).GetValue('') } else { '' }
-  $hkcu = if (Test-Path -LiteralPath $hkcuKey) { [string](Get-Item -LiteralPath $hkcuKey).GetValue('') } else { '' }
+  param([string]$DllPath, [string]$Arch = 'x64', [string]$Base = '')
+  $effective = Get-FusionEffectiveDll -Roots (Get-FusionRegistrationRoots -Base $Base -Arch $Arch)
+  $hklm = $effective.HklmDll
+  $hkcu = $effective.HkcuDll
   $reason = ''
   if (-not $hklm) {
     $reason = 'HKLM InprocServer32 is absent'
   } elseif (-not $hklm.Equals($DllPath, [StringComparison]::OrdinalIgnoreCase)) {
     $reason = "HKLM InprocServer32 points at $hklm, expected $DllPath"
-  } elseif ($hkcu) {
+  } elseif ($effective.HkcuKey) {
     $reason = "HKCU InprocServer32 overrides HKLM with $hkcu"
   }
   return [pscustomobject]@{
@@ -341,6 +339,12 @@ function Test-InstalledTipInUse {
   $sha = Get-ManifestFileHash -ManifestPath $ManifestPath -RelativePath 'bin/FusionTsf.dll'
   $registration = Test-RegistrationPointsTo -DllPath $dll
   if (-not $registration.Ok) { $failures += $registration.Reason }
+  # Older packages in an upgrade walkthrough have only the x64 TIP.
+  $registration32 = $null
+  if (Get-ManifestFileHash -ManifestPath $ManifestPath -RelativePath 'bin32/FusionTsf.dll') {
+    $registration32 = Test-RegistrationPointsTo -DllPath (Join-Path $VersionDir 'bin32\FusionTsf.dll') -Arch x86
+    if (!$registration32.Ok) { $failures += "x86: $($registration32.Reason)" }
+  }
 
   # Only start a Notepad when the Host and registration already match: opening a
   # window on a run that is going to stop anyway helps nobody.
@@ -395,6 +399,7 @@ function Test-InstalledTipInUse {
     Failures          = $failures
     Host              = $hostProcess
     Registration      = $registration
+    Registration32    = $registration32
     Notepad           = $notepad
     NotepadReason     = $notepadReason
     NotepadCandidates = $notepadCandidates

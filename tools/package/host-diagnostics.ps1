@@ -6,7 +6,7 @@
 # Opt-in only: fusion-host-<pid>.log recreates at 2 MiB (five files).
 # fusion-summary-host-<pid>.log stops appending at 2 MiB (20 newest files,
 # including suffixed files created on PID reuse).
-# Only separate TIP summaries contain PROCESS exe=<sanitized basename>.
+# Only separate TIP summaries contain PROCESS exe=<sanitized basename> arch=<x86|x64>.
 # Delete diagnostic logs after measurement. Status checks the detail file.
 # The Host log default stays OFF. This helper turns the log on or off for *this user*
 # only, through the same environment variable the Host reads at startup
@@ -116,11 +116,15 @@ function Show-Status {
   }
   # Read-only: which DLL the machine class and the per-user class name, and which
   # one a normal desktop process actually loads.
-  $roots = if ($RegistrationRoot) { Get-FusionRegistrationRoots -Base $RegistrationRoot } else { $null }
-  $registration = Get-FusionRegistrationStatus -Roots $roots
+  $registration = foreach ($arch in 'x64','x86') {
+    $roots = Get-FusionRegistrationRoots -Base $RegistrationRoot -Arch $arch
+    Get-FusionRegistrationStatus -Roots $roots
+  }
   if ($RegistrationOnly) { return $registration }
-  foreach ($line in $registration.Lines) { Write-Host $line }
-  foreach ($line in $registration.Warnings) { Write-Host $line -ForegroundColor Yellow }
+  foreach ($view in $registration) {
+    foreach ($line in $view.Lines) { Write-Host $line }
+    foreach ($line in $view.Warnings) { Write-Host $line -ForegroundColor Yellow }
+  }
   if ($RegistrationRoot) { return } # scratch registration checks never inventory running processes
   $hosts = @(Get-VerifiedHosts)
   if ($hosts.Count -eq 0) {

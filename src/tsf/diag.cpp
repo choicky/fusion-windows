@@ -96,7 +96,8 @@ void ensure_open_locked(LogState &state, bool detail) {
       }
       wchar_t image[1024]{};
       const DWORD n = GetModuleFileNameW(nullptr, image, static_cast<DWORD>(std::size(image)));
-      const auto fields = image_field + image_name(n < std::size(image) ? image : L"");
+      const auto fields = image_field + image_name(n < std::size(image) ? image : L"") +
+                          (sizeof(void *) == 4 ? " arch=x86" : " arch=x64");
       if (!has_content("PROCESS", fields) && state.summary.open(target))
         state.summary.append("PROCESS", fields.c_str());
     } catch (...) {

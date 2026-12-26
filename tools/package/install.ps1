@@ -82,6 +82,37 @@ function Write-StaleTsfHolders {
   }
 }
 
+# Keep the order and the postcondition together. Only x64 owns shared TSF
+# state. Always repeat both steps so an interrupted installation is repairable.
+function Install-FusionTipClasses([string]$Directory, [string]$Base = '') {
+  $targets = [ordered]@{
+    x86 = Join-Path $Directory 'bin32\FusionTsf.dll'
+    x64 = Join-Path $Directory 'bin\FusionTsf.dll'
+  }
+  foreach ($arch in $targets.Keys) {
+    $script:currentStep = "register-$arch"
+    Write-Step $script:currentStep
+    $registration = Invoke-PackageScript -ScriptPath (Join-Path $Directory 'tools\register.ps1') `
+      -Parameters @{ DllPath = $targets[$arch]; Arch = $arch }
+    if (!$registration.Ok) { throw "register-$arch failed: $($registration.Error)" }
+  }
+  foreach ($arch in $targets.Keys) {
+    $script:currentStep = "registration-check-$arch"
+    Write-Step $script:currentStep
+    $roots = Get-FusionRegistrationRoots -Base $Base -Arch $arch
+    $effective = Get-FusionEffectiveDll -Roots $roots
+    Write-Host ("  {0}: HKLM={1}; HKCU={2}; effective={3} (from {4})" -f $arch,
+      $effective.HklmDll, $(if ($effective.HkcuKey) { $effective.HkcuDll } else { 'none' }),
+      $effective.EffectiveDll, $effective.Source)
+    if ($effective.HklmDll -ne $targets[$arch]) {
+      throw "registration-check-$arch failed: machine class must name $($targets[$arch])"
+    }
+    if ($effective.EffectiveDll -ne $targets[$arch]) {
+      throw "registration-check-$arch failed: per-user COM class shadows the installed DLL. Left untouched. See fusion-controller docs/windows-daily-use.md#1-install-upgrade-uninstall"
+    }
+  }
+}
+
 $transcriptStarted = $false
 if ($TranscriptPath) {
   try {
@@ -128,6 +159,9 @@ try {
   Write-Step 'verifying package integrity'
   $bad = @()
   $entries = @($manifest.files)
+  foreach ($required in 'bin/FusionTsf.dll','bin32/FusionTsf.dll') {
+    if ($entries.path -notcontains $required) { throw "Missing manifest entry: $required" }
+  }
   foreach ($entry in $entries) {
     $path = Join-Path $PackageDir ($entry.path -replace '/', '\')
     if (-not (Test-Path -LiteralPath $path)) { $bad += "$($entry.path) (missing)"; continue }
@@ -190,30 +224,8 @@ try {
     $copy.Copied, $copy.Skipped, $copy.Files)
 
   $currentStep = 'register'
-  Write-Step 'registering the TIP from the installed directory'
-  $registration = Invoke-PackageScript -ScriptPath (Join-Path $versionDir 'tools\register.ps1') `
-    -Parameters @{ DllPath = $tsfDll }
-  if (-not $registration.Ok) {
-    throw ("register.ps1 did not succeed{0}" -f $(if ($registration.Error) { ": $($registration.Error)" } else { '' }))
-  }
-
-  # The post-install check must look at the DLL a normal desktop process resolves,
-  # not at HKLM alone: an HKCU class shadows the machine registration. The product
-  # never writes one (src/tsf/register.cpp writes HKLM only), so such a key can only
-  # come from an old or development build; it is reported, not removed, because only
-  # the account that has it can remove it.
-  $currentStep = 'registration-check'
-  Write-Step 'checking the registration a desktop process resolves'
+  Install-FusionTipClasses $versionDir
   $effective = Get-FusionEffectiveDll
-  if (-not $effective.EffectiveDll -or
-      -not $effective.EffectiveDll.Equals($tsfDll, [StringComparison]::OrdinalIgnoreCase)) {
-    throw ("the DLL a desktop process resolves is {0} (from {1}), expected the installed {2}; this installer does not change the per-user COM class - the signed-in user must back that key up and delete it, then sign out and back in (fusion-controller docs/windows-daily-use.md#1-install-upgrade-uninstall)" -f
-      $(if ($effective.EffectiveDll) { $effective.EffectiveDll } else { '(none)' }), $effective.Source, $tsfDll)
-  }
-  Write-Host ("  HKLM={0}; HKCU={1}; effective={2} (from {3})" -f
-    $(if ($effective.HklmDll) { $effective.HklmDll } else { '(none)' }),
-    $(if ($effective.HkcuKey) { $effective.HkcuDll } else { 'none' }),
-    $effective.EffectiveDll, $effective.Source)
 
   $currentStep = 'registration-cleanup'
   $guidance = @(Invoke-FusionRegistrationCleanup -Installed $tsfDll -Effective $effective.EffectiveDll)
@@ -381,19 +393,21 @@ try {
 
   $currentStep = 'cleanup'
   Write-Step 'removing older version directories that are not in use'
-  $registered = Get-FusionRegisteredDll
+  $registered = foreach ($arch in 'x86','x64') {
+    Get-FusionRegisteredDll -Roots (Get-FusionRegistrationRoots -Arch $arch)
+  }
   # One fresh snapshot for this cleanup pass, taken only if a directory can be removed.
   $cleanupInventory = $null
   foreach ($directory in @(Get-ChildItem -LiteralPath $installRoot -Directory)) {
     if ($directory.FullName -eq $versionDir) { continue }
-    if ($registered -and $registered.StartsWith($directory.FullName, [StringComparison]::OrdinalIgnoreCase)) {
+    if ($registered | Where-Object { $_ -and $_.StartsWith(($directory.FullName + '\'), [StringComparison]::OrdinalIgnoreCase) }) {
       Write-Host "  kept $($directory.Name): still the registered directory"
       continue
     }
     if ($null -eq $cleanupInventory) { $cleanupInventory = Get-FusionLoadedModuleInventory }
-    $inUse = Test-DirectoryInUse -Path $directory.FullName -Inventory $cleanupInventory
+    $inUse = Test-DirectoryInUse -Path $directory.FullName -Inventory $cleanupInventory -BeforeRemoval
     if ($inUse.InUse) {
-      Write-Host ("  kept {0}: in use by {1}" -f $directory.Name, ($inUse.Names -join ', ')) -ForegroundColor Yellow
+      Write-Host ("  kept {0}: in use by {1}" -f $directory.Name, $(if ($inUse.Names.Count) { $inUse.Names -join ', ' } else { 'TIP file unavailable for exclusive access' })) -ForegroundColor Yellow
       continue
     }
     try {

@@ -38,8 +38,7 @@ function Get-ProfileFileMetadata([string]$Root) {
   return [ordered]@{ Path = $Root; Exists = $true; Files = $files; Bytes = $bytes }
 }
 
-$registration = & (Join-Path $packageTools 'host-diagnostics.ps1') -RegistrationOnly
-if ($LASTEXITCODE -ne 0 -or !$registration) { throw 'Registration snapshot failed.' }
+$registration = Get-FusionRegistrationSnapshot
 $installRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Fcitx5 Fusion'
 $versions = @(
   if (Test-Path -LiteralPath $installRoot) {
@@ -49,12 +48,12 @@ $versions = @(
 $inputState = Get-FusionUserInputState
 
 [ordered]@{
-  Registration = @(Get-FusionRegistrationState)
+  Registration = $registration.Registration
   LanguageInventory = $inputState.LanguageList
   DefaultOverride = $inputState.Override
   UserProfiles = $inputState.Store
   EffectiveDll = $registration.EffectiveDll
-  DllSource = $registration.Source
+  DllSource = $registration.DllSource
   InstallRoot = $installRoot
   VersionDirectories = $versions
   FusionTip = $inputState.FusionTip

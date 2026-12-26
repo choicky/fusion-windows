@@ -18,6 +18,34 @@
 
 Set-StrictMode -Version 2.0
 
+# Inspect bytes and resources without loading code into the build process.
+function Assert-FusionTipBinary {
+  param([string]$Path, [ValidateSet('x86','x64')][string]$Arch, [string]$Version, [string]$Commit)
+  if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Missing $Arch TIP: $Path" }
+  $bytes = [IO.File]::ReadAllBytes($Path)
+  $pe = [BitConverter]::ToInt32($bytes, 60)
+  $machine = if ($Arch -eq 'x86') { 0x14c } else { 0x8664 }
+  if ([BitConverter]::ToUInt16($bytes, 0) -ne 0x5a4d -or
+      [BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550 -or
+      [BitConverter]::ToUInt16($bytes, $pe+4) -ne $machine -or
+      !([BitConverter]::ToUInt16($bytes, $pe+22) -band 0x2000)) {
+    throw "Wrong machine or DLL type for $Arch TIP"
+  }
+  $image = [Text.Encoding]::ASCII.GetString($bytes)
+  # Import and delay-import names are NUL-terminated ASCII. Reject their
+  # presence anywhere, even if an import is later resolved dynamically.
+  if ($Arch -eq 'x86' -and $image -match '(?i)(?:msvcp140|vcruntime140|api-ms-win-crt-|ucrtbase)[\w.-]*\.dll\x00') {
+    throw "Dynamic runtime in x86 TIP: $($Matches[0].TrimEnd([char]0))"
+  }
+  $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+  $build = "$Version+$($Commit.Substring(0,7))"
+  # The diagnostic identity is the full ASCII SHA. A matching short suffix alone is insufficient.
+  if ($info.FileVersion -cne "$Version.0" -or $info.ProductVersion -cne $build -or
+      $info.FileDescription -cne 'Fusion Text Service' -or !$image.Contains($Commit + [char]0)) {
+    throw "Wrong version or source identity for $Arch TIP, expected $build ($Commit)"
+  }
+}
+
 # Returns each distinct spelling of the given paths: the path as given and with
 # forward slashes, trimmed of trailing separators, in no particular order.
 function Get-FusionBuildPathVariants {

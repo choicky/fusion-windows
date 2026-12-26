@@ -17,7 +17,7 @@ bool enabled() noexcept;
 // FUSION_TSF_LOG environment variable (exact file path) and otherwise defaults
 // to %LOCALAPPDATA%\fusion-tsf\fusion-tsf-<pid>.log.
 // Opt-in fusion-summary-tsf-<pid>.log (override: sibling fusion-summary-<basename>
-// with .log added if missing) starts with PROCESS exe=<sanitized basename>.
+// with .log added if missing) starts with PROCESS exe=<sanitized basename> arch=<x86|x64>.
 // Collisions use the first free numeric suffix starting at -2 before .log.
 // Only detail recreates. No TIP pruning. Delete both after measurement.
 void event(const char *name, const char *details);
