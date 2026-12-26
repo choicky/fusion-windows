@@ -196,6 +196,12 @@ ContextEntry *ContextRegistry::resolve(ITfContext *pic, ITfThreadMgr *thread_mgr
   entries_.push_back(std::move(entry));
   diag::diagf("ENTRY_CREATE", "cid=%" PRIu64 " ctx=%p dim=%p entries=%zu", raw->semantic.context_id(),
         static_cast<void *>(pic), static_cast<void *>(dim), entries_.size());
+#ifdef FUSION_WITH_FCITX5
+  // Keep the entry for the next key. A failed cold bind already spent
+  // this callback's request budget, so do not reconnect in prepare_entry.
+  if (!raw->semantic.semantic_ready())
+    return nullptr;
+#endif
   return raw;
 }
 

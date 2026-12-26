@@ -37,6 +37,8 @@ struct ContextEntry {
   ComRef<IUnknown> cleanup_identity;
   bool cleanup_preserves_text = false;
   SelfEnd self_end;
+  bool entry_needed = true;
+  bool keyboard_closed = false;
   bool async_in_flight = false;
   // The current selection's TSF InputScope classification. Sensitive scopes
   // are never sent to Fcitx; unknown metadata preserves ordinary-field

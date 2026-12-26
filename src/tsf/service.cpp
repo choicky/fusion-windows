@@ -850,6 +850,8 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
   } catch (...) {
     input_indicator_.activate(nullptr);
   }
+  foreground_ = true;
+  request_entry();
   refresh_input_indicator();
   diag::diagf("ACTIVATE", "tid=%lu", static_cast<unsigned long>(tid));
   return S_OK;
@@ -964,9 +966,15 @@ STDMETHODIMP TextService::OnSetFocus(BOOL fForeground) {
   // candidate page we show, but keep the projected page and every semantic
   // record intact so a later dispatch can re-present it.
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::ThreadForeground);
+  foreground_ = fForeground != FALSE;
+  if (foreground_)
+    request_entry();
+  else
+    entry_work_.cancel();
   if (!fForeground) {
     registry_.visit([&](ContextEntry &entry) {
       hide_candidate_page(entry);
+      entry.semantic.document_changed();
       return false;
     });
   }
@@ -987,7 +995,7 @@ struct RefreshOnExit {
 
 STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lparam,
                                         BOOL *pfEaten) {
-  // Eligibility only: no engine consumption prediction or dispatch in T.
+  // T can settle a pending entry, but never dispatches the key.
   // An application that consults T must receive TRUE to route the key to K, so T
   // claims what the engine is ready to receive — except a key the engine would only
   // hand back, which the application handles itself. A claim made here cannot be
@@ -1033,12 +1041,20 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
   // The application may deliver only T or only K, so both record the press a
   // modifier-only release could settle; a key-down of anything else ends it.
   entry->semantic.observe_key_down(action);
-  bool mapped = entry->semantic.routes_key(action) && entry->semantic.engine_has_work_for(action);
-  const bool allowed = hard_policy_allows(*entry);
+  const auto hold = hold_entry(entry);
+  const bool routes = entry->semantic.routes_key(action);
+  const bool pending = entry->entry_needed || entry_work_.due() ||
+                       entry->semantic.backend_reset_pending() || !entry->semantic.semantic_ready();
+  // A focus exchange needs its own policy check. On the warm path only a
+  // possible T claim requests a synchronous scope probe. Native keys still
+  // check the compartments and the scope observed at focus/admission.
+  const bool probe = pending || (routes && entry->semantic.engine_has_work_for(action));
+  const bool allowed = hard_policy_allows(*entry, probe) && prepare_input(*entry, true);
+  const bool mapped = routes && entry->semantic.engine_has_work_for(action);
   *pfEaten = KeyRecovery::blocks_pass(entry->semantic, entry->cleanup.pending()) ||
              (mapped && allowed);
   if (!allowed)
-    entry->semantic.blocked_input();
+    entry->semantic.blocked_input(entry->keyboard_closed);
   else if (!*pfEaten)
     entry->semantic.application_handled(action);
   // R53 measurement: the sequence number pairs this line with the `KEY_ARRIVAL` line of the
@@ -1219,9 +1235,9 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
   }
   auto lifetime_guard = hold_entry(entry);
   handling_key_ = true;
-  const bool policy_allows = hard_policy_allows(*entry);
+  const bool policy_allows = hard_policy_allows(*entry) && prepare_input(*entry, true);
   if (!policy_allows)
-    entry->semantic.blocked_input();
+    entry->semantic.blocked_input(entry->keyboard_closed);
   const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
   const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
   const bool win = (GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0;
@@ -1415,22 +1431,18 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *pdimFocus, ITfDocumentMgr *
     registry_.visit_document(pdimPrevFocus, [&](ContextEntry &entry) {
       hide_candidate_page(entry);
       entry.semantic.document_changed();
-      // R51: a separate, narrower obligation than the page above, and not what it looks
-      // like. Focus leaving the document is not the application ending this input: the
-      // composition may well live on behind the lost focus, and then nothing was armed, so
-      // this call issues no reset, logs nothing and changes nothing. What it does run is only
-      // the intent `note_composition_terminated()` already armed — `flush_backend_reset`
-      // answers that flag and clears it, so this door is here to keep an armed intent from
-      // outliving the typing that made it. It runs directly, rather than being posted,
-      // because this callback carries no edit cookie and is already on the thread the reset
-      // belongs to; when it gets there first, the wake-up it beat drains to an empty intent
-      // and the reset still happens exactly once.
-      flush_backend_reset(entry, ResetSource::FocusOut);
+      // Only an already terminated composition owes a reset. Defer even
+      // that one: focus callbacks must never wait on the Host.
+      request_backend_reset(entry, ResetSource::FocusOut);
       if (entry.cleanup.pending())
         schedule_cleanup(entry);
       schedule_async_pump(entry);
     });
   }
+  if (pdimFocus)
+    request_entry();
+  else
+    entry_work_.cancel();
   refresh_input_indicator(); // re-evaluate destination context's own sample; no engine query
   return S_OK;
 }
@@ -1461,6 +1473,7 @@ STDMETHODIMP TextService::OnPushContext(ITfContext *pic) {
     // is the moment its layout notifications have to start arriving. Idempotent.
     advise_layout_sink(*entry);
   }
+  request_entry();
   refresh_input_indicator(); // stack push changes focused top context
   return S_OK;
 }
@@ -1907,7 +1920,9 @@ bool TextService::release_admissible(ContextEntry &entry, const KeyAction &actio
          !entry.cleanup.pending() && entry.semantic.pending().empty();
 }
 
-bool TextService::hard_policy_allows(ContextEntry &entry) {
+bool TextService::hard_policy_allows(ContextEntry &entry, bool probe_scope) {
+  entry.keyboard_closed = false;
+  bool closed = false;
   // Minimal Windows hard policy (D072 §10): keyboard open/close on the thread
   // manager, keyboard-disabled and empty-context on the context. A
   // failed read does not fabricate a policy verdict (treated as allowed and
@@ -1922,13 +1937,14 @@ bool TextService::hard_policy_allows(ContextEntry &entry) {
         // An unreadable compartment is not a policy verdict: only a compartment that does say
         // "closed" blocks the key, exactly as before this reading was shared with the sink.
         if (const auto state = read_openclose(compartment.get()); state && !*state) {
+          closed = true;
           diag::diagf("HARD_POLICY", "openclose=closed");
-          return false;
         }
       }
     }
   }
-  refresh_input_scope(*this, entry);
+  if (probe_scope)
+    refresh_input_scope(*this, entry);
   if (entry.input_scope == InputScopeClass::Sensitive) {
     diag::diagf("SENSITIVE_SCOPE", "admission=blocked");
     return false;
@@ -1955,7 +1971,8 @@ bool TextService::hard_policy_allows(ContextEntry &entry) {
       }
     }
   }
-  return true;
+  entry.keyboard_closed = closed;
+  return !closed;
 }
 
 fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCookie ec,
@@ -2322,6 +2339,7 @@ LRESULT CALLBACK TextService::deferred_reset_proc(HWND hwnd, UINT message, WPARA
   auto *service = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (message == deferred_reset_message && service != nullptr) {
     service->drain_deferred_resets();
+    service->drain_entry();
     return 0;
   }
   // WM_NCDESTROY is the point after which nothing may name this service any more; the window is
@@ -2361,6 +2379,7 @@ void TextService::close_deferred_reset_window() {
   // with the queue, so nothing can hold a context alive after its teardown door has run, and a
   // wake-up that arrives afterwards has no window to be delivered to. DestroyWindow runs
   // WM_NCDESTROY synchronously, which is what clears this service out of the window's USERDATA.
+  entry_work_ = {};
   deferred_resets_.take_all();
   if (deferred_reset_window_ == nullptr)
     return;
@@ -2384,7 +2403,7 @@ bool TextService::post_deferred_reset_wakeup() {
 }
 
 void TextService::request_backend_reset(ContextEntry &entry, ResetSource source) {
-  // Called with an edit cookie in hand, so nothing may be asked of the Host here: the call would
+  // Called from focus or with an edit cookie, so never ask the Host here: the call would
   // re-enter the document that is mid-callback and would hold the session open for the length of
   // a pipe round trip. Arm and hand the wake-up to this thread's message loop instead.
   if (!entry.semantic.backend_reset_pending())
@@ -2392,6 +2411,62 @@ void TextService::request_backend_reset(ContextEntry &entry, ResetSource source)
   if (!deferred_resets_.request(hold_entry(&entry), entry.generation, source))
     return; // a wake-up for this batch is already in flight
   (void)post_deferred_reset_wakeup();
+}
+
+void TextService::request_entry() {
+#ifdef FUSION_WITH_FCITX5
+  if (foreground_)
+    entry_work_.request([&] { return post_deferred_reset_wakeup(); });
+#endif
+}
+
+bool TextService::prepare_input(ContextEntry &entry, bool from_key) {
+  auto &controller = entry.semantic;
+  if (!controller.real_frontend())
+    return true;
+  // The entry itself carries the reset intent even if the window or post
+  // failed. Both T and K reach this gate before consulting cached admission.
+  if (!entry.entry_needed && !entry_work_.due() && controller.semantic_ready() &&
+      !controller.backend_reset_pending())
+    return true;
+  const auto generation = entry_work_.generation();
+  ComRef<ITfContextView> view;
+  HWND window = nullptr;
+  if (entry.context && SUCCEEDED(entry.context->GetActiveView(view.out())) && view)
+    view->GetWnd(&window);
+  wchar_t type[64]{};
+  if (window)
+    GetClassNameW(GetAncestor(window, GA_ROOT), type, 64);
+  const bool folder = wcscmp(type, L"CabinetWClass") == 0 || wcscmp(type, L"ExploreWClass") == 0;
+  const bool ok = controller.prepare_entry({folder, entry.composition || entry.cleanup.pending()},
+                                           from_key);
+  entry.entry_needed = !ok;
+  entry_work_.consume(generation);
+  return ok;
+}
+
+void TextService::drain_entry() {
+#ifdef FUSION_WITH_FCITX5
+  if (!entry_work_.wake() || !foreground_ || !thread_mgr_ || !backend_ || !backend_->healthy())
+    return;
+  if (handling_key_) {
+    request_entry();
+    return;
+  }
+  ComRef<ITfDocumentMgr> document;
+  ComRef<ITfContext> top;
+  if (FAILED(thread_mgr_->GetFocus(document.out())) || !document ||
+      FAILED(document->GetTop(top.out())) || !top)
+    return;
+  if (auto *entry = resolve_or_create_entry(top.get())) {
+    const auto hold = hold_entry(entry);
+    if (hard_policy_allows(*entry))
+      prepare_input(*entry, false);
+    else
+      entry->semantic.blocked_input();
+  }
+  refresh_input_indicator();
+#endif
 }
 
 void TextService::drain_deferred_resets() {

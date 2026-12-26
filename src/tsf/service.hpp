@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tsf/entry_work.hpp"
+
 // Stage 2.5 real TSF text service (development proof slice).
 //
 // Thin native TSF/COM shell per D072 §1-§3: Windows hard policy, key ownership,
@@ -132,7 +134,7 @@ public:
   ContextEntry *find_entry(ITfContext *pic);
   std::shared_ptr<ContextEntry> hold_entry(ContextEntry *entry);
   ContextEntry *find_entry_alive(void *entry, std::uint64_t generation);
-  bool hard_policy_allows(ContextEntry &entry);
+  bool hard_policy_allows(ContextEntry &entry, bool probe_scope = true);
 
   // The one answer both key-up callbacks use: may this release be relayed at all, and does
   // this context have the resources to settle it. T claims a key-up only when this is true,
@@ -220,6 +222,11 @@ private:
   bool post_deferred_reset_wakeup();
   void close_deferred_reset_window();
   void drain_deferred_resets();
+  void request_entry();
+  void drain_entry();
+  bool prepare_input(ContextEntry &entry, bool from_key);
+  EntryWork entry_work_;
+  bool foreground_ = true;
   static constexpr UINT deferred_reset_message = WM_APP + 2;
   static LRESULT CALLBACK deferred_reset_proc(HWND, UINT, WPARAM, LPARAM);
   static bool register_deferred_reset_class();

@@ -235,6 +235,26 @@ bool SemanticController::semantic_ready() const {
          bound_connection_ == link.connection_generation;
 }
 
+bool SemanticController::prepare_entry(EntryFacts facts, bool from_key) {
+  if (!real_backend_)
+    return true;
+  // Only a key can initiate recovery. A failed exchange cannot fall through
+  // into a second synchronous attempt in begin_real_key.
+  if (!semantic_ready() && (!from_key || !ensure_semantic_ready()))
+    return false;
+  if (const auto reset = flush_backend_reset(ResetSource::FocusOut); reset.issued && !reset.ok)
+    return false;
+  const auto link = link_status();
+  const auto epoch = mode_epoch_;
+  facts.pending |= !pending_.empty() || engine_has_composition_work();
+  const auto state = real_backend_->enter(core_.binding(), facts);
+  if (!state || epoch != mode_epoch_ || !semantic_ready())
+    return false;
+  cached_mode_ = CachedMode{state->active, link.host_incarnation, link.connection_generation};
+  record_bind_mode_sample(state->mode, link);
+  return true;
+}
+
 void SemanticController::fence_previous_incarnation() {
   stale_projection_ = true;
   // Host-provided semantic projection from the previous incarnation must never
@@ -786,7 +806,7 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   if (is_key_stimulus(stimulus.type)) {
     const LinkStatus link = real_backend_->link_status();
     if (link.state == LinkState::Established)
-      cached_mode_ = CachedMode{batch.context_was_active, link.host_incarnation,
+      cached_mode_ = CachedMode{batch.admission.value_or(batch.context_was_active), link.host_incarnation,
                                 link.connection_generation};
   }
   // R76: publish this dispatch's indicator mode sample only for the exact

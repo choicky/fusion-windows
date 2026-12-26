@@ -110,7 +110,9 @@ public:
   bool routes_key(const KeyAction &action) const;
   void application_handled(const KeyAction &action);
   void document_changed() { preceding_ = ApplicationInput::Other; }
-  void blocked_input() { preceding_ = ApplicationInput::None; }
+  void blocked_input(bool keyboard_closed = false) {
+    preceding_ = keyboard_closed ? ApplicationInput::Other : ApplicationInput::None;
+  }
 
   // Key-callback entry point: classification -> hard policy -> ownership
   // admission -> Mock Backend response -> routing. See SemanticDecision.
@@ -255,6 +257,7 @@ public:
   // protocol incarnation AND a context binding established for that same
   // incarnation and connection.
   bool semantic_ready() const;
+  bool prepare_entry(EntryFacts facts, bool from_key);
   // Current link identity, for observability and tests.
   LinkStatus link_status() const;
 
