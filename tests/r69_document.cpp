@@ -146,6 +146,7 @@ void pop_admission() {
   service.fixture_backend(std::move(backend));
   service.fixture_focus(&manager);
   auto claimed = [&] {
+    NeutralKeyboard keyboard;
     BOOL eaten = FALSE;
     service.OnTestKeyDown(document.member, 'A', 0, &eaten);
     return eaten != FALSE;
@@ -205,6 +206,7 @@ void lazy_focus(PrivateHost &host) {
     typing.unbind({id, 1, 1});
   auto &c = clients[0];
   auto &target = c.windows[7].context;
+  NeutralKeyboard keyboard;
   BOOL eaten = FALSE;
   c.manager.flag.open = false;
   for (int i = 0; i < 5; ++i)
