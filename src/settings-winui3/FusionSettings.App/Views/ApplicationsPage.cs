@@ -92,6 +92,13 @@ public sealed class ApplicationsPage : SettingsPageBase
         }
         rows.Add(AddRow(draft));
         PageChrome.AddSection(body, P.ApplicationList, null, rows);
+        var terminals = new SettingsRow();
+        terminals.SetExpandableContent(P.TerminalList, new TextBlock
+        {
+            Text = string.Join("、", draft.TerminalLabels),
+            TextWrapping = TextWrapping.Wrap
+        });
+        body.Children.Add(terminals);
 
         foreach (var item in Placements(P.PageInput, P.Applications))
         {

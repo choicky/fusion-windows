@@ -22,6 +22,25 @@ internal static class ApplicationTests
             !draft.Defaults.FirstOnly, "options and defaults from Host");
         Harness.Check(!draft.Names.Contains("conhost.exe") && draft.IsBuiltIn("CONHOST.EXE"),
             "unused terminals hidden, case-insensitive");
+        Harness.Check(draft.TerminalLabels.Count == 14 && draft.TerminalLabels.Contains("Xshell") &&
+            draft.TerminalLabels.Contains("ConEmu 和 Cmder") && draft.TerminalLabels.Contains("KiTTY"),
+            "terminal families are shown once, including unused entries");
+        foreach (var name in new[] { "XshellCore.exe", "ConEmu64.exe", "ConEmu.exe", "MobaXterm.exe",
+            "SecureCRT.exe", "Tabby.exe", "WindTerm.exe", "kitty.exe", "kitty_portable.exe", "Hyper.exe" })
+            Harness.Check(draft.IsBuiltIn(name) && draft.State(name) == ApplicationState.English &&
+                !draft.Names.Contains(name), "unused terminal defaults to English without an editable row");
+        Harness.Check(!draft.IsBuiltIn("conemu64.exe.bak") && !draft.IsBuiltIn("klink.exe"),
+            "exact executable names only");
+        workspace.SetApplication("XshellCore.exe", ApplicationState.Chinese);
+        await workspace.SaveAsync(token);
+        Harness.Check(await workspace.ReloadApplicationsAsync(token: token) &&
+            workspace.Applications!.State("XSHELLCORE.EXE") == ApplicationState.Chinese,
+            "explicit Chinese rule survives built-in default and reload");
+        workspace.SetApplication("XshellCore.exe", null);
+        await workspace.SaveAsync(token);
+        draft = workspace.Applications!;
+        Harness.Check(!workspace.HasChanges && draft.State("XshellCore.exe") == ApplicationState.English,
+            "removing the override restores the terminal default");
         var rows = P.RowsFor(P.PageInput, WorkspaceOption.Keys(workspace)).ToArray();
         var group = rows.Where(row => row.Placement.Section == "中英文状态")
             .OrderBy(row => row.Placement.Order).ToArray();

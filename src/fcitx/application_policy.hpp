@@ -10,7 +10,6 @@
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/instance.h>
 #include <algorithm>
-#include <array>
 #include <map>
 #include <set>
 #include <string>
@@ -21,8 +20,29 @@ namespace fusion::entry {
 inline constexpr char config_file[] = "conf/fusion-application-state.conf";
 inline constexpr char windows_default[] = "True";
 inline constexpr std::size_t recent_limit = 16;
-inline constexpr std::array terminals{"WindowsTerminal.exe", "conhost.exe", "wezterm-gui.exe",
-                                      "mintty.exe", "Xshell.exe", "putty.exe", "alacritty.exe"};
+struct Terminal {
+  const char *executable;
+  const char *label;
+};
+inline constexpr Terminal terminals[] = {
+    {"WindowsTerminal.exe", "Windows Terminal"},
+    {"conhost.exe", "命令提示符和 PowerShell（传统控制台）"},
+    {"wezterm-gui.exe", "WezTerm"},
+    {"mintty.exe", "Git Bash（mintty）"},
+    {"Xshell.exe", "Xshell"},
+    {"XshellCore.exe", "Xshell"},
+    {"ConEmu64.exe", "ConEmu 和 Cmder"},
+    {"ConEmu.exe", "ConEmu 和 Cmder"},
+    {"putty.exe", "PuTTY"},
+    {"alacritty.exe", "Alacritty"},
+    {"MobaXterm.exe", "MobaXterm"},
+    {"SecureCRT.exe", "SecureCRT"},
+    {"Tabby.exe", "Tabby"},
+    {"WindTerm.exe", "WindTerm"},
+    {"kitty.exe", "KiTTY"},
+    {"kitty_portable.exe", "KiTTY"},
+    {"Hyper.exe", "Hyper"},
+};
 
 inline std::wstring identity(const std::string &name) {
   if (name.empty() || name.size() > 4 * 255 ||
@@ -44,8 +64,8 @@ inline std::wstring identity(const std::string &name) {
 inline bool built_in(const std::wstring &key) {
   static const auto names = [] {
     std::set<std::wstring> result;
-    for (auto name : terminals)
-      result.insert(identity(name));
+    for (const auto &terminal : terminals)
+      result.insert(identity(terminal.executable));
     return result;
   }();
   return names.contains(key);
@@ -169,8 +189,11 @@ struct Policy {
       SettingsOptionDescription option{name, value.is_map ? "Map" : "Boolean", {}, value};
       if (name == "Rules") {
         auto &builtins = option.properties.entries["BuiltIn"] = SettingsValue::object();
-        for (auto terminal : terminals)
-          builtins.entries[terminal] = SettingsValue::string("English");
+        auto &labels = option.properties.entries["TerminalLabels"] = SettingsValue::object();
+        for (const auto &terminal : terminals) {
+          builtins.entries[terminal.executable] = SettingsValue::string("English");
+          labels.entries[terminal.executable] = SettingsValue::string(terminal.label);
+        }
       }
       type.options.push_back(std::move(option));
     }

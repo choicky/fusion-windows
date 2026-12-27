@@ -14,6 +14,7 @@ public sealed class ApplicationDraft
     public SettingsValue Baseline { get; }
     public ApplicationPolicy Defaults { get; }
     public IReadOnlyList<string> Recent { get; }
+    public IReadOnlyList<string> TerminalLabels { get; }
     public bool Enabled { get; internal set; }
     public bool FirstOnly { get; internal set; }
     public bool RequiresReload { get; internal set; }
@@ -40,6 +41,12 @@ public sealed class ApplicationDraft
         _initial = current;
         Defaults = defaults;
         _builtIn = builtIn;
+        // Older API 6 Hosts only supply the executable names.
+        var labels = snapshot.FindRootOption("Rules")!.Properties;
+        labels.TryGet("TerminalLabels", out var names);
+        TerminalLabels = builtIn.Keys.Select(key =>
+            names.TryGet(key, out var label) && label.Scalar.Length > 0 ? label.Scalar : key)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         Recent = recent;
         _rules = new(StringComparer.OrdinalIgnoreCase);
         Revert();

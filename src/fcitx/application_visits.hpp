@@ -58,8 +58,8 @@ public:
     };
     for (const auto &[key, rule] : next.overrides)
       remember(key);
-    for (const auto *name : terminals)
-      remember(identity(name));
+    for (const auto &terminal : terminals)
+      remember(identity(terminal.executable));
     for (auto &[id, context] : contexts) {
       const auto &client = context->client;
       auto target = next.lookup(client.key);

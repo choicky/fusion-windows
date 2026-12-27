@@ -59,7 +59,8 @@ These are the properties the presentation may rely on, each covered by a check:
 - **Only changed options are submitted**, and a no-change save sends no request at all.
   Application rules use the same save bar. API 6 compares the original rules with the
   live policy before replacing it. If the tray changed the policy, the page keeps the
-  draft until the user chooses to reload. The Host supplies built-ins and recent names.
+  draft until the user chooses to reload. The Host supplies built-ins, their display names and recent names.
+  The expandable terminal list includes unused defaults without adding editable rules.
   CJK Extension B waits for 保存. Catalog and imported dictionary switches apply immediately.
   The page InfoBar and the bottom status line share dictionary results, leaving the pending
   count and save confirmation intact. After a refused switch the page rereads the Host list
