@@ -8,6 +8,7 @@ using Fusion.Settings.Backup;
 using Fusion.Settings.Client;
 using Fusion.Settings.Ipc;
 using Fusion.Settings.Model;
+using Fusion.Settings.Workspace;
 using PipeHost = Fusion.Settings.Tests.FakeHost;
 using static Fusion.Settings.Tests.Harness;
 
@@ -18,6 +19,14 @@ internal static partial class BackupTests
     internal static async Task LiveTestsAsync()
     {
         Section("Manual backup without lifecycle control");
+        var workspace = new SettingsWorkspace(PipeHost.UniqueName());
+        await workspace.RunBackupAsync(() =>
+        {
+            workspace.Report("restore phase");
+            Check(workspace.IsBusy && workspace.StatusLineNotice == "restore phase",
+                "restore progress takes precedence over generic busy text");
+            return new BackupResult(Outcome.Done);
+        });
         string temp = Directory.CreateTempSubdirectory("fusion-live-").FullName;
         try
         {
