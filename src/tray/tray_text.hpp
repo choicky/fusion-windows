@@ -11,6 +11,7 @@ struct TrayText {
   const wchar_t *absent;
   const wchar_t *checking;
   const wchar_t *settings;
+  const wchar_t *traditional;
   const wchar_t *recent;
   const wchar_t *chinese;
   const wchar_t *english;
@@ -43,7 +44,7 @@ inline const TrayText &tray_text(LANGID language) {
       L"Fusion 输入法：未运行",
       L"Fusion 输入法：正在检查",
       L"设置",
-      L"最近使用的应用", L"中文", L"英文", L"不单独设置",
+      L"输出繁体中文", L"最近使用的应用", L"中文", L"英文", L"不单独设置",
       L"重启输入法后台",
       L"打开日志文件夹",
       L"退出托盘图标",
@@ -59,7 +60,7 @@ inline const TrayText &tray_text(LANGID language) {
       L"Fusion: Host not running",
       L"Fusion: checking the Host",
       L"Settings",
-      L"Most recent application", L"Chinese", L"English", L"No separate setting",
+      L"Traditional Chinese output", L"Most recent application", L"Chinese", L"English", L"No separate setting",
       L"Restart FusionHost",
       L"Open log folder",
       L"Exit Fusion tray",

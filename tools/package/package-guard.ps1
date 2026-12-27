@@ -260,7 +260,8 @@ function Get-FusionPackageBuildPathAllowanceSpec {
       @('bin/IMETable.dll', 2),
       @('bin/Fcitx5Core.dll', 7),
       @('bin/Fcitx5Utils.dll', 4),
-      @('bin/FusionFcitxHost.dll', 3))) {
+      # Only fcitx5 clipboard.cpp remains after mapping the static Chinese addons.
+      @('bin/FusionFcitxHost.dll', 1))) {
     foreach ($root in @('profile', 'work', 'upstream')) {
       & $addAllowance $pair[0] $root $false $pair[1] $reasonLogFile
     }

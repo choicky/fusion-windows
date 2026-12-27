@@ -4079,9 +4079,153 @@ SettingsStatus send_im_list(const std::wstring &device, const std::vector<std::s
   return status ? status->status : SettingsStatus::Error;
 }
 
+const char *profile_pipe() {
+  return std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+}
+
+void test_traditional(const std::string &mode, const std::string &profile) {
+  const char *pipe = profile_pipe();
+  require(pipe && std::string(pipe).starts_with("fusion-r68-"), "private R68 endpoint required");
+  const auto name = wide_from_utf8(pipe);
+  require(!logical_pipe_name(name).empty() && !is_production_endpoint(name), "test endpoint");
+  const auto device = std::wstring(pipe_device_path_prefix) + name;
+  auto read = [&] {
+    PipeClient client(device);
+    std::uint64_t id = 0;
+    SettingsStatus status = SettingsStatus::Error;
+    require(connect_settings_client(client, protocol_version, settings_api_version, id, status) &&
+                status == SettingsStatus::Ok, "output handshake");
+    auto frame = settings_request(client, MessageType::SettingsGetConfigRequest,
+                                  serialize_settings_get_request(traditional_uri), id);
+    require(frame.has_value(), "output response");
+    detail::Reader reader{frame->payload.data(), frame->payload.size()};
+    auto reply = deserialize_settings_status(reader);
+    SettingsSnapshot snapshot;
+    require(reply && reply->status == SettingsStatus::Ok &&
+                settings_detail::read_snapshot(reader, snapshot), "output snapshot");
+    return snapshot.values;
+  };
+  if (mode.starts_with("bench-")) {
+    if (mode == "bench-on") {
+      auto baseline = read();
+      auto next = SettingsValue::object();
+      next.entries["Enabled"] = SettingsValue::string("True");
+      next.entries["Profile"] = SettingsValue::string("0");
+      require(send_setting(device, traditional_uri, application_update(baseline, next)) ==
+                  SettingsStatus::Ok, "enable conversion for timing");
+    }
+    auto backend = make_ipc_backend(device, std::chrono::milliseconds(2000));
+    require(backend && backend->healthy(), "timing link");
+    SemanticController controller(912, 64, *backend);
+    using Clock = std::chrono::steady_clock;
+    std::vector<double> samples;
+    auto dispatch = [&](KeyAction action, bool measure) {
+      const auto start = Clock::now();
+      const auto d = controller.begin_key(action, true);
+      const auto elapsed = Clock::now() - start;
+      require(d.eaten && d.backend_session_id, "timing key reached engine");
+      if (measure)
+        samples.push_back(std::chrono::duration<double, std::micro>(elapsed).count());
+      for (const auto &work : d.frontend) {
+        require(work.operation.type != BackendOperation::Type::CommitText, "no commit in timing");
+        if (work.operation.type == BackendOperation::Type::SetPreedit)
+          controller.settle_state(work.key, EditResult::AppliedReadback);
+      }
+    };
+    for (int i = 0; i < 220; ++i) {
+      for (char c : std::string("hanzi"))
+        dispatch(physical(c), i >= 20);
+      require(controller.displayed_page().has_value(), "timing candidates");
+      dispatch(translate_key(0x1b, false, false, false), false);
+    }
+    std::sort(samples.begin(), samples.end());
+    std::cout << "us n=" << samples.size() << " median=" << samples.at(499)
+              << " p95=" << samples.at(949) << "\n";
+    return;
+  }
+  auto before = read();
+  auto &fields = before.entries;
+  if (mode == "damaged") {
+    require(!fields.at("Problem").scalar.empty() && fields.at("Enabled").scalar == "False",
+            "invalid conversion must stay disabled");
+    return;
+  }
+  const bool on = mode != "off";
+  require(fields.at("Problem").scalar.empty(), "conversion data admitted");
+  auto enable = [&] {
+    auto next = SettingsValue::object();
+    next.entries["Enabled"] = SettingsValue::string("True");
+    next.entries["Profile"] = SettingsValue::string(profile);
+    require(send_setting(device, traditional_uri, application_update(before, next)) ==
+                SettingsStatus::Ok, "change output");
+  };
+  if (mode == "prepare") {
+    enable();
+    return;
+  }
+  require(fields.at("Enabled").scalar == (mode == "restart" ? "True" : "False"),
+          "persisted switch");
+  if (mode == "restart")
+    require(fields.at("Profile").scalar == profile, "persisted standard");
+  auto backend = make_ipc_backend(device, std::chrono::milliseconds(2000));
+  require(backend && backend->healthy(), "output test backend");
+  SemanticController controller(911, 64, *backend);
+  auto settle = [&](const SemanticDecision &decision) {
+    std::string result;
+    for (const auto &work : decision.frontend) {
+      if (work.operation.type == BackendOperation::Type::SetPreedit)
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+      if (work.operation.type == BackendOperation::Type::CommitText) {
+        result += work.operation.text;
+        auto ticket = controller.open_effect(work.key);
+        require(ticket.has_value(), "output commit ticket");
+        controller.settle_effect(*ticket, EditResult::AppliedReadback);
+      }
+    }
+    return result;
+  };
+  auto type = [&](const std::string &keys) {
+    for (char c : keys)
+      require(settle(controller.begin_key(physical(c), true)).empty(), "no premature commit");
+  };
+  auto pick = [&](const std::string &expected, const char *label, const std::string &prefix = "") {
+    for (int page = 0; page < 8; ++page) {
+      auto shown = controller.displayed_page();
+      require(shown.has_value(), label);
+      for (std::size_t i = 0; i < shown->entries.size(); ++i) {
+        const auto &entry = shown->entries[i];
+        if (!entry.placeholder && entry.text == expected)
+          return settle(controller.begin_candidate_action(CandidateAction::Select,
+                         static_cast<std::int32_t>(i))) == prefix + entry.text;
+      }
+      if (!shown->has_next)
+        break;
+      settle(controller.begin_candidate_action(CandidateAction::PageNext, 0));
+    }
+    throw std::runtime_error(label);
+  };
+  type("han");
+  if (mode == "on")
+    enable();
+  type("zi");
+  require(pick(on ? "漢字" : "汉字", "ordinary"), "ordinary commit");
+  type("woxiangmaiiphone");
+  require(pick(on ? "我想買iPhone" : "我想买iPhone", "mixed"), "mixed commit");
+  type("cs");
+  require(pick(!on ? "软件内存" : profile == "3" ? "軟體記憶體" : "軟件內存", "custom"),
+          "custom commit");
+  type("[");
+  require(pick("【", "symbol"), "symbol commit");
+  type("iphone");
+  require(pick("iPhone", "English"), "English commit");
+  type("mamen");
+  require(!pick(on ? "馬" : "马", "prefix"), "prefix must not commit");
+  require(pick(on ? "門" : "门", "suffix", on ? "馬" : "马"), "compound commit");
+}
+
 void test_relocated_profile(const std::string &im, const std::string &profileValue,
                             const std::string &label) {
-  const char *configured = std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+  const char *configured = profile_pipe();
   if (configured == nullptr || *configured == '\0')
     throw std::runtime_error("relocated-profile: pipe not set");
   const std::wstring endpoint = wide_from_utf8(configured);
@@ -4602,6 +4746,10 @@ int main(int argc, char *argv[]) {
 #else
       std::fprintf(stderr, "relocated mode requires the FUSION_TIP_IPC build\n");
       return 1;
+#endif
+#ifdef FUSION_WITH_FCITX5
+    } else if (mode == "traditional" && argc == 4) {
+      test_traditional(argv[2], argv[3]);
 #endif
     } else if (mode == "relocated-profile") {
 #ifdef FUSION_WITH_FCITX5

@@ -17,6 +17,13 @@ internal static class ApplicationTests
         var workspace = new SettingsWorkspace(endpoint);
         Harness.Check(await workspace.InitializeAsync(token), "global schema loaded");
         Harness.Check(await workspace.ReloadApplicationsAsync(token: token), "application schema loaded");
+        await workspace.ReloadOutputAsync(token: token);
+        Harness.Check(workspace.Output is { Enabled: false, Problem.Length: 0 }, "output workspace loaded");
+        workspace.EditOutput(true, 1);
+        Harness.Check(workspace.PendingChangeCount == 2, "output switch and standard share Save");
+        workspace.Discard();
+        Harness.Check(!workspace.HasChanges && workspace.Output is { Enabled: false, Profile: 0 },
+            "discard restores both output fields");
         var draft = workspace.Applications!;
         Harness.Check(draft.Enabled && !draft.FirstOnly && draft.Defaults.Enabled &&
             !draft.Defaults.FirstOnly, "options and defaults from Host");

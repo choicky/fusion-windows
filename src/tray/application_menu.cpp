@@ -64,9 +64,13 @@ ApplicationMenu read_menu() {
 }
 
 constexpr UINT first = 20;
+constexpr UINT traditional = first + 3;
 constexpr UINT_PTR refresh_timer = 2;
 struct Read {
   ApplicationMenu result;
+  std::uint64_t host = 0;
+  SettingsSnapshot output;
+  std::optional<SettingsValue> toggle;
   std::atomic<bool> ready{false};
 };
 std::shared_ptr<Read> pending;
@@ -76,6 +80,12 @@ void CALLBACK refresh(HWND window, UINT, UINT_PTR timer, DWORD) {
   if (!pending || !pending->ready.load())
     return;
   KillTimer(window, timer);
+  if (pending->toggle) {
+    auto flags = MF_BYCOMMAND | MF_STRING;
+    if (pending->output.values.entries.at("Enabled").scalar == "True")
+      flags |= MF_CHECKED;
+    ModifyMenuW(parent, traditional, flags, traditional, tray_text(GetUserDefaultUILanguage()).traditional);
+  }
   const auto &item = pending->result;
   if (!item.available())
     return;
@@ -102,12 +112,15 @@ void CALLBACK refresh(HWND window, UINT, UINT_PTR timer, DWORD) {
 
 void begin_application_menu(HWND window, HMENU menu, bool running) {
   parent = menu;
+  AppendMenuW(menu, MF_STRING | MF_GRAYED, traditional, tray_text(GetUserDefaultUILanguage()).traditional);
   AppendMenuW(menu, MF_STRING | MF_GRAYED, first, tray_text(GetUserDefaultUILanguage()).recent);
   if (!running)
     return;
   pending = std::make_shared<Read>();
   std::thread([read = pending] {
     read->result = read_menu();
+    if (request(read->host, traditional_uri, read->output))
+      read->toggle = traditional_toggle(read->output.values);
     read->ready.store(true);
   }).detach();
   SetTimer(window, refresh_timer, 30, refresh);
@@ -117,7 +130,17 @@ void end_application_menu(HWND window, UINT command) {
   KillTimer(window, refresh_timer);
   parent = nullptr;
   auto read = std::move(pending);
-  if (!read || !read->ready.load() || command < first || command > first + 2)
+  if (!read || !read->ready.load())
+    return;
+  if (command == traditional && read->toggle) {
+    std::thread([read] {
+      SettingsSnapshot reply;
+      // The Host compares the complete displayed snapshot. Never replay a stale toggle.
+      request(read->host, traditional_uri, reply, &*read->toggle);
+    }).detach();
+    return;
+  }
+  if (command < first || command > first + 2)
     return;
   std::thread([read, command] {
     auto fresh = read_menu();

@@ -122,10 +122,12 @@ internal static partial class BackupTests
                     .Concat(next.Files.Where(pair => (PersonalFiles.Resolve(pair.Key).Group & groups) != 0)).ToArray();
                 Check(actual.Files.Count == expected.Length &&
                     expected.All(pair => actual.Files[pair.Key].SequenceEqual(pair.Value)), "whole selected group only");
+                Check(actual.Files.ContainsKey("config/fcitx5/conf/chttrans.conf") == (groups == Groups.Words),
+                    "older backup without conversion resets it only when restoring settings");
                 Check(File.Exists(Path.Combine(root, "pinyin/dictionaries/local.dict")), "dictionary left in place");
             }
 
-            Check(steps == 19, "automatic copy, publication, two staged files and fifteen renames");
+            Check(steps == 20, "automatic copy, publication, two staged files and sixteen renames including chttrans");
             string unrelated = Path.Combine(backups, "unrelated.zip");
             File.WriteAllText(unrelated, "untouched");
             for (int position = 1; position <= steps; position++)

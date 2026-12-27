@@ -22,7 +22,7 @@
 
 | 类别 | 功能 |
 |---|---|
-| 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文 |
+| 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文、繁体输出（设置或托盘切换） |
 | 中英混输 | 英文单词候选、中英混合候选、中英文之间自动加空格（可选） |
 | 候选窗口 | 三种布局、字体和字号、每页候选数、鼠标点选、长候选查看全文、深色模式、彩色表情、齿轮按钮直接打开设置 |
 | 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看词库来源与许可证，导入自己的词库，自动学习，忘记词语 |
@@ -39,7 +39,7 @@
 ## 暂不支持
 
 - 32 位应用程序，以及除任务栏搜索框以外的沙盒应用（部分应用商店应用）
-- 云拼音、简繁转换、搜狗 `.scel` 词库导入
+- 云拼音、搜狗 `.scel` 词库导入
 - 语音输入
 - 把含 Ctrl、Alt 或 Win 的组合键设为输入法快捷键
 
@@ -112,7 +112,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 
 | Area | Features |
 |---|---|
-| Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English |
+| Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English, Traditional Chinese output from Settings or the tray |
 | Mixed input | English word candidates, mixed Chinese–English candidates, optional automatic spacing |
 | Candidate window | Three layouts, font and size, candidates per page, mouse selection, full text for long candidates, dark mode, colour emoji, a gear button that opens Settings |
 | Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own, learning, forget a word |
@@ -129,7 +129,7 @@ The [roadmap](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMA
 ## Not supported yet
 
 - 32-bit applications, and sandboxed apps (some Microsoft Store apps) other than the taskbar search box
-- Cloud Pinyin, Simplified–Traditional conversion and Sogou `.scel` import
+- Cloud Pinyin and Sogou `.scel` import
 - Voice input
 - Input method shortcuts that include Ctrl, Alt or Win
 

@@ -54,6 +54,7 @@
 #include "busy_holder.hpp"
 #include "application_visits.hpp"
 #include "temporary_switch.hpp"
+#include "traditional.hpp"
 
 namespace fcitx {
 extern FCITXUTILS_EXPORT HINSTANCE mainInstanceHandle;
@@ -62,6 +63,7 @@ namespace fusion {
 namespace {
 FCITX_DEFINE_STATIC_ADDON_REGISTRY(registry);
 FCITX_IMPORT_ADDON_FACTORY(registry, pinyin);
+FCITX_IMPORT_ADDON_FACTORY(registry, chttrans);
 FCITX_IMPORT_ADDON_FACTORY(registry, punctuation);
 FCITX_IMPORT_ADDON_FACTORY(registry, pinyinhelper);
 FCITX_IMPORT_ADDON_FACTORY(registry, quickphrase);
@@ -1117,6 +1119,8 @@ public:
 
   SettingsStatus settings_get_config(const std::string &uri, SettingsSnapshot &snapshot,
                                      std::string &error) override {
+    if (uri == ipc::traditional_uri)
+      return traditional_config(nullptr, snapshot, error);
     if (ipc::application_request(uri))
       return application_config(uri, nullptr, snapshot, error);
     if (is_global_config_uri(uri)) {
@@ -1175,6 +1179,8 @@ public:
 
   SettingsStatus settings_set_config(const std::string &uri, const SettingsValue &submitted,
                                      SettingsSnapshot &snapshot, std::string &error) override {
+    if (uri == ipc::traditional_uri)
+      return traditional_config(&submitted, snapshot, error);
     if (ipc::application_request(uri))
       return application_config(uri, &submitted, snapshot, error);
     if (!submitted.is_map) {
@@ -2172,6 +2178,24 @@ private:
     return owner == owners_.end() ? 0 : owner->second.client_context;
   }
 
+  SettingsStatus traditional_config(const SettingsValue *submitted, SettingsSnapshot &snapshot,
+                                    std::string &error) {
+    auto values = std::make_shared<SettingsValue>();
+    auto update = submitted ? std::make_shared<SettingsValue>(*submitted) : nullptr;
+    auto status = invoke_settings([this, update, values](std::string &message) {
+      if (update) {
+        auto result = traditional_.update(instance_->addonManager(), *update, message);
+        if (result != SettingsStatus::Ok)
+          return result;
+      }
+      *values = traditional_.state;
+      return SettingsStatus::Ok;
+    }, error, submitted ? SettingsStatus::Indeterminate : SettingsStatus::Timeout);
+    if (status == SettingsStatus::Ok)
+      snapshot.values = std::move(*values);
+    return status;
+  }
+
   SettingsStatus application_config(const std::string &uri, const SettingsValue *submitted,
                                     SettingsSnapshot &snapshot, std::string &error) {
     const bool recent = uri == ipc::recent_uri;
@@ -2888,8 +2912,10 @@ private:
         fcitx::setEnvironment("SKIP_FCITX_SYSTEM_PATH", "1");
       });
       char program[] = "fusion-host", disable[] = "--disable=all";
-      char enable[] = "--enable=pinyin,punctuation,pinyinhelper,quickphrase,spell,clipboard";
-      char *argv[] = {program, disable, enable};
+      std::string enable = "--enable=pinyin,punctuation,pinyinhelper,quickphrase,spell,clipboard";
+      if (traditional_.start())
+        enable += ",chttrans";
+      char *argv[] = {program, disable, enable.data()};
       runtime = std::make_unique<fcitx::Instance>(3, argv);
       auto &instance = *runtime;
       instance.addonManager().registerDefaultLoader(&registry());
@@ -3078,6 +3104,7 @@ private:
   // for the projection, so no code reads the file or the schema on a keystroke.
   CandidatePresentationConfig presentation_config_;
   entry::Visits visits_;
+  traditional::Output traditional_;
   // The stored preference itself, not a derived layout: AutoScroll and Horizontal both
   // resolve to a horizontal row, and the difference between them is the arrangement, so
   // keeping the preference is what stops the two from being confused after a load.
