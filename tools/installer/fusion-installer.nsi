@@ -162,7 +162,7 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
   File /r "${PAYLOAD_DIR}\*.*"
 
   DetailPrint "运行安装流程（校验、停止 Host、复制、登记、启动）…"
-  DetailPrint "日志：$InstallLog"
+  DetailPrint "日志：%LOCALAPPDATA%\fusion-installer\install-${PRODUCT_VERSION}.log"
   ; The working directory must not be $PLUGINSDIR: NSIS extracts its own plug-ins
   ; there, and one of them is a native System.dll. Add-Type in host-state.ps1 compiles
   ; C# and resolves the default reference "System.dll" against the working directory
@@ -170,7 +170,8 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
   ; dies with "not a valid assembly" (SOURCE_CODE_ERROR) before install.ps1 writes a
   ; single line. A dedicated empty directory has nothing a reference can collide with.
   SetOutPath "$PLUGINSDIR\run"
-  nsExec::ExecToLog '"${SHELL}" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\payload\install.ps1" -PackageDir "$PLUGINSDIR\payload" -TranscriptPath "$InstallLog" -${STALE_TSF_REPORT_PARAMETER} "${STALE_TSF_REPORT}"'
+  ; Keep identity and process paths in the transcript only.
+  nsExec::Exec '"${SHELL}" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\payload\install.ps1" -PackageDir "$PLUGINSDIR\payload" -TranscriptPath "$InstallLog" -${STALE_TSF_REPORT_PARAMETER} "${STALE_TSF_REPORT}"'
   Pop $0
   ; The scripts are done with the payload tree, so the working directory leaves it now: a
   ; directory cannot be removed while it is the process's current one (measured:
@@ -180,9 +181,33 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
   ; directory left inside the tree, that cleanup left the whole payload in %TEMP%.
   SetOutPath "$TEMP"
   ${If} $0 != "0"
-    ; install.ps1 names the step it failed at on the details page and in the log;
+    ; install.ps1 names the step it failed at in the log;
     ; the installer must not finish as if it had succeeded.
-    MessageBox MB_ICONSTOP "安装未完成（退出代码 $0）。$\r$\n$\r$\n产品可能没有被安装，或只安装了一部分；失败发生在哪一步，写在下面这份日志里：$\r$\n$InstallLog$\r$\n$\r$\n再次运行本安装程序可以重试。"
+    StrCpy $R0 ""
+    ClearErrors
+    FileOpen $1 "${STALE_TSF_REPORT}.recovery" r
+    ${IfNot} ${Errors}
+      FileRead $1 $R0
+      FileClose $1
+    ${EndIf}
+    ${If} $R0 == "stop-unknown"
+      StrCpy $R1 "正在运行的输入法或托盘程序未能及时关闭。没有更改安装文件。无法确认旧版已恢复运行。"
+    ${ElseIf} $R0 == "unknown"
+      StrCpy $R1 "没有更改安装文件。无法确认旧版已恢复运行。"
+    ${ElseIf} $R0 == "running"
+      StrCpy $R1 "没有更改安装文件。升级前运行的旧版组件已恢复运行。"
+    ${ElseIf} $R0 == "idle"
+      StrCpy $R1 "没有更改安装文件。未检测到需要恢复的旧版组件。"
+    ${Else}
+      StrCpy $R1 "产品可能没有被安装，或只安装了一部分。"
+    ${EndIf}
+    ${If} $R0 == "stop-unknown"
+    ${OrIf} $R0 == "unknown"
+      StrCpy $R1 "$R1请保存工作，注销后重新登录，再运行安装程序。"
+    ${Else}
+      StrCpy $R1 "$R1请再次运行安装程序。"
+    ${EndIf}
+    MessageBox MB_ICONSTOP "安装未完成（退出代码 $0）。$\r$\n$\r$\n$R1$\r$\n$\r$\n日志：%LOCALAPPDATA%\fusion-installer\install-${PRODUCT_VERSION}.log"
     Abort
   ${EndIf}
 

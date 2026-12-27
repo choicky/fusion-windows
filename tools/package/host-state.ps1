@@ -962,7 +962,8 @@ function Copy-FusionPackageFiles {
   param(
     [Parameter(Mandatory = $true)][string]$PackageDir,
     [Parameter(Mandatory = $true)][string]$VersionDir,
-    [Parameter(Mandatory = $true)]$Entries
+    [Parameter(Mandatory = $true)]$Entries,
+    [ref]$CopyStarted
   )
   $result = [pscustomobject]@{ Copied = 0; Skipped = 0; Files = 0; Failure = $null }
   $expected = @{}
@@ -979,6 +980,8 @@ function Copy-FusionPackageFiles {
       New-Item -ItemType Directory -Force $parent | Out-Null
     }
     try {
+      # Even the first failed copy may have written part of a file.
+      if ($CopyStarted) { $CopyStarted.Value = $true }
       Copy-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop
       $result.Copied++
     } catch {
@@ -996,6 +999,7 @@ function Copy-FusionPackageFiles {
   # package.json is the manifest itself and is therefore not in its own file list.
   $manifest = Join-Path $PackageDir 'package.json'
   if (Test-Path -LiteralPath $manifest) {
+    if ($CopyStarted) { $CopyStarted.Value = $true }
     Copy-Item -LiteralPath $manifest -Destination $VersionDir -Force
   }
   $result.Files = @(Get-ChildItem -LiteralPath $VersionDir -Recurse -File).Count

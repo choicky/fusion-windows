@@ -10,7 +10,9 @@ if ($null -eq $ast.ScriptRequirements -or
     $ast.ScriptRequirements.RequiredPSEditions -notcontains 'Desktop') {
   throw 'The installer entry script must require Windows PowerShell 5.1 (Desktop).'
 }
-Write-Host 'PASS installer entry requires Windows PowerShell 5.1 (Desktop).'
+# Include the injected upgrade cases in this installer entry check.
+& (Join-Path $PSScriptRoot 'upgrade.tests.ps1')
+Write-Host 'PASS installer entry requires Windows PowerShell 5.1 (Desktop) and upgrade cases passed.'
 
 # Prove that both elevated step-f actions are dominated by the opt-in and the
 # explicit confirmation. Parse the walkthrough without loading or running it.
