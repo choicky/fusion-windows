@@ -21,7 +21,7 @@ internal enum RestoreStep { Stopping, Saving, Replacing, Starting }
 internal enum Outcome
 {
     Done, Pending, PendingStopped, StopFailedRunning, StopFailedRestarted, StopFailedStopped,
-    StartFailed, FileFailed, RolledBack, TooLarge, InvalidFile, Kept, SaveFailed,
+    StartFailed, FileFailed, RolledBack, TooLarge, InvalidFile, Kept, SaveFailed, InUse,
 }
 
 internal sealed record BackupResult(Outcome Status, string? AutomaticCopy = null,
@@ -31,6 +31,24 @@ internal sealed class BackupOperation(string root, string folder, string version
     Action<string>? checkpoint = null, IProgress<RestoreStep>? progress = null)
 {
     private readonly RestoreJournal journal = new(root, folder, version, checkpoint);
+
+    // Hold one lease across snapshot, inventory and publication, or across
+    // the entire lifecycle worker. A restore can create and clear its journal
+    // between two reads, so checking for a pending journal alone is insufficient.
+    internal static BackupResult Exclusive(string folder, Func<BackupResult> operation)
+    {
+        FileStream lease;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            lease = new FileStream(PersonalFiles.CheckedPath(folder, "manual.lock"),
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+        }
+        catch (IOException error) when ((error.HResult & 0xffff) == 32) { return new(Outcome.InUse); }
+        catch (Exception error) when (FileFailure(error)) { return new(Outcome.FileFailed); }
+        using (lease)
+            return operation();
+    }
 
     internal bool CanKeep() => journal.CanKeep() && host.Healthy();
 

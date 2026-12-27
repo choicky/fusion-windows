@@ -13,16 +13,15 @@ internal sealed class LiveBackup(string root, string folder, string version, Set
     internal const string Backups = "fusion-settings/backups";
     internal const string Snapshot = "learned";
 
-    internal BackupResult Export(string destination, Func<DictionaryNote[]> inventory)
+    internal BackupResult Export(string destination, Func<DictionaryNote[]> inventory) =>
+        BackupOperation.Exclusive(folder, () => ExportLocked(destination, inventory));
+
+    private BackupResult ExportLocked(string destination, Func<DictionaryNote[]> inventory)
     {
         try
         {
             if (RestoreJournal.IsPending(folder))
                 return new(Outcome.Pending);
-            Directory.CreateDirectory(folder);
-            // Serialize Settings instances for the lifetime of the fixed snapshot.
-            using var lease = new FileStream(PersonalFiles.CheckedPath(folder, "manual.lock"),
-                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
             string snapshot = PersonalFiles.CheckedPath(folder, Snapshot);
             if (Path.GetFullPath(destination).StartsWith(snapshot + Path.DirectorySeparatorChar,
                     StringComparison.OrdinalIgnoreCase))

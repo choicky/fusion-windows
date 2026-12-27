@@ -118,10 +118,7 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
                     workspace.Report("请选择 ZIP 文件。");
                     return;
                 }
-                var confirm = Dialog("备份个人数据？", "取消", PageChrome.Note(Privacy + "\n" + path));
-                confirm.PrimaryButtonText = "备份";
-                if (await confirm.ShowAsync() == ContentDialogResult.Primary)
-                    await ApplyAsync(data, destination: path);
+                await ApplyAsync(data, destination: path);
             }
             else
             {
@@ -223,6 +220,7 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
                 SettingsStatus.Timeout or SettingsStatus.Indeterminate => "输入法未及时确认保存，未生成备份。请稍后重试。",
                 _ => "输入法未能保存学习数据。请检查文件权限和可用空间后重试。",
             },
+            Outcome.InUse => "另一个设置窗口正在备份或恢复，请稍后重试。",
             Outcome.Kept => "已保留恢复后的数据。",
             Outcome.PendingStopped => "未能完成撤销，输入法已停止或未能确认启动。已保留备份，请在“备份与恢复”中选择“恢复”继续撤销。",
             Outcome.StopFailedRunning => "未能正常停止，未更改文件。输入法仍在运行。",

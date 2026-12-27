@@ -78,6 +78,23 @@ internal static partial class BackupTests
             Check(!Directory.EnumerateFiles(snapshot).Any(), "delete copies after success");
 
             Prepare();
+            string backups = Path.Combine(temp, "undo");
+            var worker = new FakeHost();
+            var restore = new BackupOperation(root, backups, Version, worker);
+            var live = new LiveBackup(root, backups, Version, new SettingsClient(ok.Name));
+            BackupResult AttemptRestore() => BackupOperation.Exclusive(backups,
+                () => restore.Restore(baseline, Groups.Both, Catalog));
+            var concurrent = live.Export(file, () =>
+            {
+                // A second Settings instance tries to finish a restore after the
+                // first Host reply but before the remaining files are read.
+                Check(Task.Run(AttemptRestore).GetAwaiter().GetResult().Status == Outcome.InUse &&
+                    worker.Stops == 0, "restore excluded during manual backup");
+                return Catalog;
+            });
+            Check(concurrent.Status == Outcome.Done, "backup completes with a coherent set");
+            Check(AttemptRestore().Status == Outcome.Done, "restore can run after backup releases the lease");
+            Prepare();
             File.Delete(Copy(PersonalFiles.English));
             Check(Run(ok.Name).Status == Outcome.Done, "failed first English write can leave no English file");
             using (var input = File.OpenRead(file))
@@ -120,10 +137,23 @@ internal static partial class BackupTests
         Check(PersonalFiles.Learned.All(name => File.Exists(Copy(name))), "abandoned snapshot");
         using (File.Open(Copy(PersonalFiles.History), FileMode.Open, FileAccess.Read, FileShare.Read))
             Check(Save() == SettingsStatus.Error, "locked leftover must fail");
+        // Send the same switch update as the tray, immediately before export.
+        var current = client.GetConfigAsync(TraditionalOutput.Uri, CancellationToken.None).GetAwaiter().GetResult();
+        var output = TraditionalOutput.Read(current.Value!.Values)!;
+        output.Enabled = true;
+        var enabled = client.SetConfigAsync(TraditionalOutput.Uri, output.Update(), CancellationToken.None)
+            .GetAwaiter().GetResult();
+        Check(enabled.IsOk && TraditionalOutput.Read(enabled.Value!.Values) is { Enabled: true },
+            "tray conversion switch enabled");
         var export = new LiveBackup(root, backups, Version, client);
         Check(export.Export(file, () => []).Status == Outcome.Done, "back up after learning without restart");
         using var input = File.OpenRead(file);
         var image = PersonalArchive.Read(input, Version);
+        const string conversion = "config/fcitx5/conf/chttrans.conf";
+        Check(image.Files.TryGetValue(conversion, out var config) &&
+            config.SequenceEqual(File.ReadAllBytes(PersonalFiles.Target(root, conversion))) &&
+            Encoding.UTF8.GetString(config).Contains("=pinyin", StringComparison.Ordinal),
+            "archive includes the just-enabled conversion settings");
         Check(Encoding.UTF8.GetString(image.Files[PersonalFiles.English]).Contains("iphone", StringComparison.OrdinalIgnoreCase),
             "queued English write reached the backup");
         Check(Encoding.UTF8.GetString(image.Files[PersonalFiles.English]).Contains("chatgpt", StringComparison.OrdinalIgnoreCase),

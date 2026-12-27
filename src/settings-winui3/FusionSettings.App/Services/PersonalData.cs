@@ -94,6 +94,12 @@ internal sealed class PersonalData
         if (destination != null)
             return new LiveBackup(root, backups, version, client).Export(destination, Inventory);
 
+        return BackupOperation.Exclusive(backups, () => Restore(client, recover, keep, image, groups, progress));
+    }
+
+    private BackupResult Restore(SettingsClient client, bool recover, bool keep, PersonalArchive? image, Groups groups,
+        IProgress<RestoreStep> progress)
+    {
         if (!keep)
             progress.Report(RestoreStep.Stopping);
         using var host = new InstalledBackupHost(client);
