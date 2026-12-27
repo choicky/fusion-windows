@@ -681,7 +681,7 @@ function Get-FusionCleanupBlockers($Stores, $Languages, $Override, $SameUser, $E
   }
   if ($Override -eq 'LegacyFusion') {
     '请在 Windows 高级键盘设置中选择中文 Fusion 输入法作为默认输入法，再重新运行安装程序。'
-  } elseif ($Override -notin 'Absent','ChineseFusion','Other') {
+  } elseif ($Override -notin 'Absent','ChineseFusion','Other','NotNeeded') {
     '无法确认默认输入法，请检查 Windows 高级键盘设置，再重新运行安装程序。'
   }
 }
@@ -723,8 +723,11 @@ function Invoke-FusionRegistrationCleanup([string]$Installed, [string]$Effective
       return
     }
     $list = Get-FusionLanguageState
-    $override = Get-FusionOverrideState
     $extras = @(Get-FusionExtras $stores)
+    # The override protects profiles from removal. All general setup checks still apply.
+    $override = if (!$extras.Count -and $stores.Machine.Status -eq 'Present' -and $stores.User.Status -eq 'Present') {
+      'NotNeeded'
+    } else { Get-FusionOverrideState }
     Write-Host ("Fusion profiles: machine={0} user={1} extra={2} list={3} override={4}" -f
       $stores.Machine.Status,$stores.User.Status,($extras -join ','),$list.Status,$override)
     Get-FusionListWarnings $list

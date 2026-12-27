@@ -385,6 +385,18 @@ try {
   Assert-Equal (Read-Unrelated) $initial 'other profiles and list unchanged'
   Assert-Equal (Invoke-Fixture) '' 'second run silent'
   Assert-Equal $script:attempts.Count 1 'repeat run zero writes'
+  $script:badSetting = $true
+  Assert-Equal (Invoke-Fixture) '' 'no extras: unreadable override needs no guidance'
+  $script:badSetting = $false
+  $script:stored = $legacy
+  Assert-Equal (Invoke-Fixture) '' 'no extras: legacy override needs no cleanup'
+  $script:stored = $null
+  $script:badList = $true
+  Assert-Match (Invoke-Fixture) '语言列表' 'no extras: unreadable list still reported'
+  $script:badList = $false
+  $tips.Add($legacy)
+  Assert-Match (Invoke-Fixture) '语言列表' 'no extras: legacy list token still reported'
+  $null = $tips.Remove($legacy)
   $script:mockList[0].LanguageTag = 'en-US'
   Assert-Match (Invoke-Fixture) 'Win\+Space' 'fresh install without Chinese'
   $script:mockList[0].LanguageTag = 'zh-Hans-CN'
