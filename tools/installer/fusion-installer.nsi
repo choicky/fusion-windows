@@ -84,6 +84,9 @@ BrandingText "${PRODUCT_NAME} ${PRODUCT_VERSION}"
 OutFile "${OUT_FILE}"
 InstallDir "${INSTALL_ROOT}"
 RequestExecutionLevel admin
+; PowerShell details include process paths and account names. Keep the
+; transcript for diagnostics, without exposing the details pane in setup.
+ShowInstDetails nevershow
 XPStyle on
 
 VIProductVersion "${PRODUCT_NUMERIC_VERSION}"
@@ -170,8 +173,7 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
   ; dies with "not a valid assembly" (SOURCE_CODE_ERROR) before install.ps1 writes a
   ; single line. A dedicated empty directory has nothing a reference can collide with.
   SetOutPath "$PLUGINSDIR\run"
-  ; Keep identity and process paths in the transcript only.
-  nsExec::Exec '"${SHELL}" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\payload\install.ps1" -PackageDir "$PLUGINSDIR\payload" -TranscriptPath "$InstallLog" -${STALE_TSF_REPORT_PARAMETER} "${STALE_TSF_REPORT}"'
+  nsExec::ExecToLog '"${SHELL}" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\payload\install.ps1" -PackageDir "$PLUGINSDIR\payload" -TranscriptPath "$InstallLog" -${STALE_TSF_REPORT_PARAMETER} "${STALE_TSF_REPORT}"'
   Pop $0
   ; The scripts are done with the payload tree, so the working directory leaves it now: a
   ; directory cannot be removed while it is the process's current one (measured:
