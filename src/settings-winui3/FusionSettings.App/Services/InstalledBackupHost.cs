@@ -93,7 +93,8 @@ internal sealed class InstalledBackupHost : IBackupHost, IDisposable
                 if (status is not ("running" or "started"))
                     return Startup.Unknown;
             }
-            Thread.Sleep(250);
+            // Private start plus health took 145–175 ms. Poll within that window.
+            Thread.Sleep(100);
         } while (watch.Elapsed < TimeSpan.FromSeconds(25));
         return Startup.Failed;
     }
@@ -179,6 +180,7 @@ internal sealed class InstalledBackupHost : IBackupHost, IDisposable
             } finally { $process.Dispose() }
         }
         function StartTask {
+            $pollMs = 100 # Same cadence as orderly process exit.
             $until = [DateTime]::UtcNow.AddSeconds(10)
             do {
                 $state = CheckTask
@@ -186,7 +188,7 @@ internal sealed class InstalledBackupHost : IBackupHost, IDisposable
                 if ($mine.Count -eq 1) { return 'running' }
                 if ($mine.Count -gt 1) { return 'unknown' }
                 if ($state -eq 'Ready') { break }
-                Start-Sleep -Milliseconds 250
+                Start-Sleep -Milliseconds $pollMs
             } while ([DateTime]::UtcNow -lt $until)
             if ($state -ne 'Ready') { return 'failed' }
             try { Start-ScheduledTask -TaskName FusionHost }
@@ -195,7 +197,7 @@ internal sealed class InstalledBackupHost : IBackupHost, IDisposable
             do {
                 $mine = @(CheckedHosts)
                 if ($mine.Count -eq 1) { return 'started' }
-                Start-Sleep -Milliseconds 250
+                Start-Sleep -Milliseconds $pollMs
             } while ([DateTime]::UtcNow -lt $until)
             return 'unknown'
         }

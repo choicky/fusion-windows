@@ -26,11 +26,15 @@ does not download or install the update. Tests use a fake HTTP handler.
 
 ## Personal backup and restore
 
-Save or discard drafts first. Under **备份与恢复**, choose a local folder for an
+Save or discard drafts first. Under **备份与恢复**, choose where to save an
 unencrypted ZIP or review one before replacing either group. The archive contains personal
 words and application names. Dictionaries are listed only. A verified catalog match supplies
-the version, otherwise the version is unknown. Finish typing first because the orderly stop
-discards unfinished input.
+the version, otherwise the version is unknown. Backup asks the running Host to save and copy learned data on the engine
+thread. Settings reads those copies under `%LOCALAPPDATA%\fusion-settings\backups\learned`
+and removes them after use. The Host clears leftovers before the next backup. English learning uses the last file
+written by the engine, so a previous failed English write can leave recent words out.
+A failed backup leaves the previous ZIP intact. Finish typing before a restore because
+its orderly stop discards unfinished input.
 
 `FusionSettings.Core/Backup/PersonalFiles.cs` maps the allowed Roaming files. The format-1
 `fusion.json` lists their sizes, hashes and dates. Validation runs before stopping the Host.

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using Fusion.Settings.Model;
 
 namespace Fusion.Settings.Backup;
 
@@ -15,17 +16,19 @@ internal interface IBackupHost
     bool Healthy();
 }
 
+internal enum RestoreStep { Stopping, Saving, Replacing, Starting }
+
 internal enum Outcome
 {
     Done, Pending, PendingStopped, StopFailedRunning, StopFailedRestarted, StopFailedStopped,
-    StartFailed, FileFailed, RolledBack, TooLarge, InvalidFile, Kept,
+    StartFailed, FileFailed, RolledBack, TooLarge, InvalidFile, Kept, SaveFailed,
 }
 
 internal sealed record BackupResult(Outcome Status, string? AutomaticCopy = null,
-    string? FileKind = null, string? UndoDigest = null);
+    string? FileKind = null, string? UndoDigest = null, SettingsStatus? SaveStatus = null);
 
 internal sealed class BackupOperation(string root, string folder, string version, IBackupHost host,
-    Action<string>? checkpoint = null)
+    Action<string>? checkpoint = null, IProgress<RestoreStep>? progress = null)
 {
     private readonly RestoreJournal journal = new(root, folder, version, checkpoint);
 
@@ -54,39 +57,23 @@ internal sealed class BackupOperation(string root, string folder, string version
         });
     }
 
-    internal BackupResult Export(string path, DictionaryNote[] dictionaries)
-    {
-        if (journal.HasPending)
-            return new(Outcome.Pending);
-        if (!host.Stop(false))
-            return StopFailed(false);
-        BackupResult result;
-        Startup state;
-        try
-        {
-            PersonalArchive.Capture(root, version, dictionaries).Save(path);
-            result = new(Outcome.Done);
-        }
-        catch (DamagedFileException error) { result = new(Outcome.InvalidFile, FileKind: error.Kind); }
-        catch (BackupLimitException) { result = new(Outcome.TooLarge); }
-        catch (Exception error) when (FileFailure(error)) { result = new(Outcome.FileFailed); }
-        finally { state = host.Start(); }
-        return state is Startup.Healthy or Startup.AlreadyRunning ? result : new(Outcome.StartFailed);
-    }
-
     internal BackupResult Restore(PersonalArchive image, Groups groups, DictionaryNote[] dictionaries)
     {
         if (journal.HasPending)
             return new(Outcome.Pending);
+        progress?.Report(RestoreStep.Stopping);
         if (!host.Stop(false))
             return StopFailed(false);
         string? automatic = null;
         bool starting = false;
         try
         {
+            progress?.Report(RestoreStep.Saving);
             var before = PersonalArchive.Capture(root, version, dictionaries, undo: true);
             automatic = journal.Begin(before, groups, out string hash);
+            progress?.Report(RestoreStep.Replacing);
             journal.Replace(image, groups);
+            progress?.Report(RestoreStep.Starting);
             starting = true;
             var state = host.Start();
             if (state == Startup.Unknown)
@@ -134,7 +121,7 @@ internal sealed class BackupOperation(string root, string folder, string version
         return new(Outcome.RolledBack, automatic);
     }
 
-    private static bool FileFailure(Exception error) => error is IOException or UnauthorizedAccessException
+    internal static bool FileFailure(Exception error) => error is IOException or UnauthorizedAccessException
         or InvalidDataException or ArgumentException or JsonException or NotSupportedException
         or InvalidOperationException or FormatException;
 }

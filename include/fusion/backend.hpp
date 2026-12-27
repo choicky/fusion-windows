@@ -545,6 +545,11 @@ public:
     return SettingsStatus::Unsupported;
   }
 
+  virtual SettingsStatus settings_save_personal_data(std::string &error) {
+    error = "personal data save is not supported by this backend";
+    return SettingsStatus::Unsupported;
+  }
+
   // Pinyin dictionary management (settings_api_version 3). The list reads the two data
   // roots the engine itself searches for `pinyin/dictionaries/*.dict`; import converts a
   // text dictionary through libime and places the result in the per-user root; enable and

@@ -50,6 +50,8 @@ public enum MessageType : byte
     SettingsSetQuickPhraseSetEnabledResponse = 0x30,
     EntryRequest = 0x31,
     EntryResponse = 0x32,
+    SettingsSavePersonalDataRequest = 0x33,
+    SettingsSavePersonalDataResponse = 0x34,
 }
 
 /// <summary>
@@ -66,7 +68,8 @@ public static class WireLimits
     // Version 3 added dictionary management. Version 4 adds structured custom phrases.
     // Version 5 adds QuickPhrase set management.
     // Version 6 adds application input policy and recent applications.
-    public const uint SettingsApiVersion = 6;
+    // Version 7 saves personal data without stopping the Host.
+    public const uint SettingsApiVersion = 7;
     public const uint QuickPhraseApiVersion = 5;
     public const uint SettingsApiMinVersion = 1;
 

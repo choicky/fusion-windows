@@ -52,13 +52,18 @@ internal static class ProtocolVersionTests
         Harness.CheckEqual(WireLimits.ProtocolVersion, cpp,
             "WireLimits.ProtocolVersion matches fusion::ipc::protocol_version");
         Harness.CheckEqual(12u, cpp, "transport protocol literal is 12 at both ends");
-        Harness.CheckEqual(6u, WireLimits.SettingsApiVersion, "settings API version is 6");
+        Harness.CheckEqual(7u, WireLimits.SettingsApiVersion, "settings API version is 7");
 
         var settingsHeader = FindSource("include", "fusion", "settings_protocol.hpp");
         Harness.Check(settingsHeader is not null, "the C++ settings protocol header is reachable");
         if (settingsHeader is null)
             return;
 
+        var snapshot = File.ReadAllText(FindSource("src", "fcitx", "learned_snapshot.hpp")!);
+        Harness.Check(snapshot.Contains($"folder[] = L\"{Backup.LiveBackup.Backups}/{Backup.LiveBackup.Snapshot}\";"),
+            "Host and Settings use the same private snapshot folder");
+        foreach (string name in Backup.PersonalFiles.Learned)
+            Harness.Check(snapshot.Contains($"[] = L\"{Path.GetFileName(name)}\";"), "snapshot leaf " + name);
         var settings = File.ReadAllText(settingsHeader);
         CheckLiteral(settings, "settings_api_version", WireLimits.SettingsApiVersion);
         CheckLiteral(settings, "settings_api_min_version", WireLimits.SettingsApiMinVersion);
@@ -90,13 +95,14 @@ internal static class ProtocolVersionTests
             MessageType.SettingsRestoreQuickPhraseSetResponse,
             MessageType.SettingsSetQuickPhraseSetEnabledRequest,
             MessageType.SettingsSetQuickPhraseSetEnabledResponse, MessageType.EntryRequest,
-            MessageType.EntryResponse })
+            MessageType.EntryResponse, MessageType.SettingsSavePersonalDataRequest,
+            MessageType.SettingsSavePersonalDataResponse })
         {
             CheckLiteral(text, type.ToString(), (uint)type);
         }
 
-        Harness.Check(Regex.IsMatch(text, @"max_message_type\s*=\s*static_cast<std::uint8_t>\(MessageType::EntryResponse\)"),
-            "native frame ceiling includes the entry response");
+        Harness.Check(Regex.IsMatch(text, @"max_message_type\s*=\s*static_cast<std::uint8_t>\(MessageType::SettingsSavePersonalDataResponse\)"),
+            "native frame ceiling includes the personal save response");
         Harness.Check((uint)WireLimits.MaxQuickPhraseFramePayload > (uint)WireLimits.MaxQuickPhrasePayload,
             "the quick phrase payload bound fits inside its type-specific frame bound");
         var modelHeader = FindSource("include", "fusion", "settings.hpp");

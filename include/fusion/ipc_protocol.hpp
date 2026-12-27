@@ -170,13 +170,15 @@ enum class MessageType : std::uint8_t {
   SettingsSetQuickPhraseSetEnabledResponse = 0x30,
   EntryRequest = 0x31,
   EntryResponse = 0x32,
+  SettingsSavePersonalDataRequest = 0x33,
+  SettingsSavePersonalDataResponse = 0x34,
 };
 
 // The transport admits frames up to the last message type it defines. Adding a type
 // without raising this bound makes the frame unreadable ("invalid data") rather than
 // unknown, which is why the two move together.
 inline constexpr std::uint8_t max_message_type =
-    static_cast<std::uint8_t>(MessageType::EntryResponse);
+    static_cast<std::uint8_t>(MessageType::SettingsSavePersonalDataResponse);
 
 // The frame bound for the QuickPhrase messages that carry a whole set: the read reply,
 // the save request, and the save/restore replies, each of which carries the full

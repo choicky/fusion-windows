@@ -35,7 +35,7 @@ internal sealed class PersonalData
     }
 
     private static string BackupFolder() =>
-        PersonalFiles.CheckedPath(Known(Environment.SpecialFolder.LocalApplicationData), "fusion-settings/backups");
+        PersonalFiles.CheckedPath(Known(Environment.SpecialFolder.LocalApplicationData), LiveBackup.Backups);
 
     internal static bool Pending(SettingsWorkspace workspace) => workspace.IsProductionEndpoint &&
         RestoreJournal.IsPending(BackupFolder());
@@ -87,16 +87,21 @@ internal sealed class PersonalData
             (dictionaries.IsCatalogEntry(item.Name) ? "去词库页重新下载" : "从文件重新导入")));
     }
 
-    internal BackupResult Run(bool recover, bool keep, string? destination, PersonalArchive? image, Groups groups)
+    internal BackupResult Run(bool recover, bool keep, string? destination, PersonalArchive? image, Groups groups,
+        IProgress<RestoreStep> progress)
     {
-        using var host = new InstalledBackupHost(new SettingsClient(dictionaries.Client.Endpoint, TimeSpan.FromSeconds(3)));
-        var operation = new BackupOperation(root, backups, version, host);
+        var client = new SettingsClient(dictionaries.Client.Endpoint, TimeSpan.FromSeconds(3));
+        if (destination != null)
+            return new LiveBackup(root, backups, version, client).Export(destination, Inventory);
+
+        if (!keep)
+            progress.Report(RestoreStep.Stopping);
+        using var host = new InstalledBackupHost(client);
+        var operation = new BackupOperation(root, backups, version, host, progress: progress);
         if (keep)
             return operation.Keep();
         if (recover)
             return operation.Recover();
-        if (image != null)
-            return operation.Restore(image, groups, Inventory());
-        return operation.Export(destination!, Inventory());
+        return operation.Restore(image!, groups, Inventory());
     }
 }

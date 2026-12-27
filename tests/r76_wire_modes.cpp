@@ -367,8 +367,8 @@ void test_protocol_codecs() {
     require(!deserialize_batch(bytes.data(), bytes.size()), "invalid admission refused");
   }
   require(protocol_version == 12, "protocol_version is 12");
-  require(settings_api_version == 6 && settings_quick_phrase_api_version == 5 && settings_api_min_version == 1,
-          "settings API version 6, QuickPhrase 5 with min 1");
+  require(settings_api_version == 7 && save_personal_data_api_version == 7 && settings_quick_phrase_api_version == 5 && settings_api_min_version == 1,
+          "settings API version 7, QuickPhrase 5 with min 1");
   require(max_message_payload == 65536 && max_payload_for(MessageType::SendResponse) == 65536,
           "general frame bound stays 65536");
 
@@ -815,7 +815,7 @@ void test_version_refusals() {
     }
 
     // Matching 12 with api 1, 5 and 6 all succeed and execute one settings read.
-    for (const std::uint32_t api_offer : {std::uint32_t(1), settings_quick_phrase_api_version, settings_api_version}) {
+    for (const std::uint32_t api_offer : {std::uint32_t(1), settings_quick_phrase_api_version, application_api_version, settings_api_version}) {
       PipeClient raw(pipe);
       require(connect_raw_pipe(raw), "matching settings client connected");
       require(raw.send_request(MessageType::SettingsHelloRequest,

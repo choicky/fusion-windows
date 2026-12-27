@@ -379,6 +379,7 @@ try {
 
     $profiles = @{
         CTest = New-Profile 'native'
+        Backup = New-Profile 'backup'
         Core = New-Profile 'core' -Core
         Package = New-Profile 'package-work'
         Relocated = New-Profile 'relocated-work'
@@ -397,7 +398,11 @@ try {
     $fusionBySuite.core[$contract.Fixtures.CorePipe] = $corePipe
     $fusionBySuite.core[$contract.Fixtures.CoreProfile] = Split-Path -Parent $profiles.Core.USERPROFILE
 
-    foreach ($name in @('CTest', 'Core', 'Package', 'Relocated')) {
+    $backupPipe = New-PrivatePipe 'backup'
+    $fusionBySuite['backup-input'] = @{ $contract.Fixtures.Stage4aPipe = $backupPipe }
+    $fusionBySuite['backup-export'] = @{ $contract.Fixtures.CorePipe = $backupPipe }
+
+    foreach ($name in @('CTest', 'Core', 'Backup', 'Package', 'Relocated')) {
         $probeArgs = $powerShellArgs + @((Join-Path $PSScriptRoot 'known-folders.ps1'), '-RunRoot', $runRoot)
         $probe = Invoke-Child "$name-known-folders" $winPS $probeArgs $profiles[$name]
         Write-RunLog "$name known folders"
@@ -504,11 +509,24 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo 'include') -Destination $runRoot -Recurse
         $sourceRoot = New-Item -ItemType Directory -Path (Join-Path $runRoot 'src')
         Copy-Item -LiteralPath (Join-Path $repo 'src\tsf') -Destination $sourceRoot.FullName -Recurse
+        $snapshotSource = New-Item -ItemType Directory -Path (Join-Path $sourceRoot.FullName 'fcitx')
+        Copy-Item -LiteralPath (Join-Path $repo 'src\fcitx\learned_snapshot.hpp') -Destination $snapshotSource.FullName
         $coreDll = Build-ManagedTarget 'core' $project 'FusionSettings.Core.Tests.dll' $profiles.Core
         $result = Invoke-WithHost 'Core' $profiles.Core $corePipe {
             Invoke-Child 'core' $DotnetExe @($coreDll) $profiles.Core -CheckSdk
         }
         Read-CoreResults $result
+        $export = Invoke-WithHost 'Backup' $profiles.Backup $backupPipe {
+            $typing = Invoke-Child 'backup-input' (Join-Path $mirror 'bin\stage4a.exe') @('live-backup') $profiles.Backup
+            Assert-ChildPassed $typing 'backup-input'
+            $privateHome = $profiles.Backup.USERPROFILE
+            $sentinel = New-Item -ItemType Directory -Path (Join-Path $privateHome 'sentinel')
+            $null = New-Item -ItemType Junction -Path (Join-Path $privateHome 'link') -Target $sentinel.FullName
+            Invoke-Child 'backup-export' $DotnetExe @($coreDll, '--live-backup', $profiles.Backup.USERPROFILE) $profiles.Backup -CheckSdk
+        }
+        Assert-ChildPassed $export 'backup-export'
+        if ($export.Out -notmatch '(?m)^PASS (\d+) checks\r?$') { throw 'Missing backup check count.' }
+        $summary.Add("Live backup passed=$($Matches[1])/$($Matches[1])")
     } catch {
         if ($sdkMarkerFailure) { throw }
         Add-Failure Core $_.Exception.Message 'Not Run'

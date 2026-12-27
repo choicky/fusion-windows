@@ -22,7 +22,9 @@ namespace fusion::ipc {
 // refuses a v4 Host with VersionMismatch); a v5 Host keeps serving v1-v4 messages and
 // serves the new ones only after a v5 handshake.
 // Version 6 adds application input policy and recent applications.
-inline constexpr std::uint32_t settings_api_version = 6;
+// Version 7 flushes personal data for a live backup.
+inline constexpr std::uint32_t settings_api_version = 7;
+inline constexpr std::uint32_t save_personal_data_api_version = settings_api_version;
 inline constexpr std::uint32_t application_api_version = 6;
 inline constexpr char application_uri[] = "fcitx://config/fusion/applications";
 inline constexpr char recent_uri[] = "fcitx://config/fusion/recent";
