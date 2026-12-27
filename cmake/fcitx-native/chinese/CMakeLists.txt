@@ -8,4 +8,7 @@ find_package(LibIMEPinyin CONFIG REQUIRED)
 set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)
 find_package(OpenCC CONFIG REQUIRED)
 include_directories("${OPENCC_INCLUDE_DIR}")
+# Keep absolute __FILE__ log strings out of the static addon objects.
+file(TO_NATIVE_PATH "${FUSION_UPSTREAM_DIR}/fcitx5-chinese-addons" addon_source)
+add_compile_options(/experimental:deterministic "/pathmap:${addon_source}=addons")
 add_subdirectory("${FUSION_UPSTREAM_DIR}/fcitx5-chinese-addons" chinese)
