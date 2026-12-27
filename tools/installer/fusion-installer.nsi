@@ -182,7 +182,31 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
   ${If} $0 != "0"
     ; install.ps1 names the step it failed at on the details page and in the log;
     ; the installer must not finish as if it had succeeded.
-    MessageBox MB_ICONSTOP "安装未完成（退出代码 $0）。$\r$\n$\r$\n产品可能没有被安装，或只安装了一部分；失败发生在哪一步，写在下面这份日志里：$\r$\n$InstallLog$\r$\n$\r$\n再次运行本安装程序可以重试。"
+    StrCpy $R0 ""
+    ClearErrors
+    FileOpen $1 "${STALE_TSF_REPORT}.recovery" r
+    ${IfNot} ${Errors}
+      FileRead $1 $R0
+      FileClose $1
+    ${EndIf}
+    ${If} $R0 == "stop-unknown"
+      StrCpy $R1 "正在运行的输入法或托盘程序未能及时关闭。没有更改安装文件。无法确认旧版已恢复运行。"
+    ${ElseIf} $R0 == "unknown"
+      StrCpy $R1 "没有更改安装文件。无法确认旧版已恢复运行。"
+    ${ElseIf} $R0 == "running"
+      StrCpy $R1 "没有更改安装文件。升级前运行的旧版组件已恢复运行。"
+    ${ElseIf} $R0 == "idle"
+      StrCpy $R1 "没有更改安装文件。未检测到需要恢复的旧版组件。"
+    ${Else}
+      StrCpy $R1 "产品可能没有被安装，或只安装了一部分。"
+    ${EndIf}
+    ${If} $R0 == "stop-unknown"
+    ${OrIf} $R0 == "unknown"
+      StrCpy $R1 "$R1请保存工作，注销后重新登录，再运行安装程序。"
+    ${Else}
+      StrCpy $R1 "$R1请再次运行安装程序。"
+    ${EndIf}
+    MessageBox MB_ICONSTOP "安装未完成（退出代码 $0）。$\r$\n$\r$\n$R1$\r$\n$\r$\n日志：%LOCALAPPDATA%\fusion-installer\install-${PRODUCT_VERSION}.log"
     Abort
   ${EndIf}
 

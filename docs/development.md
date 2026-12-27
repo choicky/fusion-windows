@@ -713,7 +713,13 @@ then checks both machine and effective registrations. Rerun setup to repair
 a partial registration. Per-user overrides are reported and left alone.
 Setup creates or
 updates the per-user Host logon task (interactive token, limited run level, normal priority at level 5, no execution time limit, no second instance)
-and starts the Host for the current user; an upgrade stops the old Host orderly, installs a new directory, re-points
+and starts the Host for the current user. An upgrade asks only this user's Host in this session
+under the product directory to exit, waiting up to 20 seconds without forcing it.
+Other Hosts and unreadable paths are logged and left alone. Before the first copy attempt,
+failure triggers recovery of just the components setup stopped, Host before tray, via
+their existing limited interactive tasks. If setup cannot confirm recovery, save work,
+sign out and back in and retry. Once copying begins there is no rollback. Retry setup
+to repair a partial installation. A successful upgrade installs a new directory, re-points
 registration and task, and leaves an old directory that is still locked by running applications for a later run.
 Uninstall removes the x86 class before x64 and shared state, only for machine
 registrations inside the install root. The cleanup checks both module types and

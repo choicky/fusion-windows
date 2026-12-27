@@ -113,6 +113,95 @@ function Install-FusionTipClasses([string]$Directory, [string]$Base = '') {
   }
 }
 
+function Get-UpgradeHost([switch]$LogIgnored) {
+  $prefix = $installRoot.TrimEnd('\') + '\'
+  foreach ($process in Get-FusionHostState) {
+    if ($process.User -eq $user -and $process.SessionId -eq $sessionId -and
+        $process.Path -and $process.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+      $process
+    } elseif ($LogIgnored) {
+      $path = if ($process.Path) { $process.Path } else { '<unreadable>' }
+      Write-Host "  left alone: Host pid=$($process.Id) path=$path"
+    }
+  }
+}
+
+function Test-UpgradeIntegrity($Id) { [FusionNative]::IntegrityLevel($Id) -eq 'medium' }
+
+# Never inherit setup's elevated token. Only the old, limited logon task
+# may launch the executable we actually stopped.
+function Restore-UpgradeProcess($Name, $Before, $StopRequested, $Targets) {
+  $deadline = (Get-Date).AddSeconds(10)
+  $started = $false
+  do {
+    $live = @(if ($Name -eq $taskName) { Get-UpgradeHost }
+              else { Get-FusionTrayState | Where-Object Verified })
+    if ($live.Count) {
+      foreach ($p in $live) { Write-Host "  $Name running: pid=$($p.Id) path=$($p.Path)" }
+      if ($live.Count -ne 1 -or $Before.Path -ne $live[0].Path) { return $false }
+      return (Test-UpgradeIntegrity $live[0].Id)
+    }
+    if (!$StopRequested -or $Targets -notcontains $Before.Id) { return $false }
+    if (!$started) {
+      $task = Get-ScheduledTask -TaskPath '\' -TaskName $Name -ErrorAction Stop
+      $owner = $task.Principal.UserId
+      if ($owner -notlike 'S-1-*') {
+        $owner = ([Security.Principal.NTAccount]$owner).Translate([Security.Principal.SecurityIdentifier]).Value
+      }
+      if ($owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -or
+          $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
+          @($task.Actions).Count -ne 1 -or $task.Actions[0].Arguments -or
+          $task.Actions[0].Execute.Trim('"') -ne $Before.Path) {
+        throw "Cannot verify the previous $Name task"
+      }
+      # Task Scheduler can still report Running just after the process exits.
+      if ($task.State -eq 'Ready') {
+        Start-ScheduledTask -TaskPath '\' -TaskName $Name -ErrorAction Stop
+        $started = $true
+      }
+    }
+    Start-Sleep -Milliseconds 200
+  } while ((Get-Date) -lt $deadline)
+  return $false
+}
+
+function Restore-Upgrade {
+  $result = 'idle'
+  foreach ($name in $taskName, $trayTaskName) {
+    try {
+      if ($name -eq $taskName) {
+        $before = $oldHosts
+        $requested = $stop -and $stop.Signalled
+        $targets = if ($stop) { $stop.Pids }
+      } else {
+        $before = $oldTrays
+        $requested = $tray -and ($tray.Requested -or $tray.Forced)
+        $targets = if ($tray) { $tray.Pids }
+      }
+      if (!$before.Count) { continue }
+      if ($before.Count -ne 1 -or !(Restore-UpgradeProcess $name $before[0] $requested $targets)) {
+        throw "Cannot confirm the previous $name"
+      }
+      if ($result -eq 'idle') { $result = 'running' }
+    } catch {
+      Write-Host "  $name recovery: $($_.Exception.Message)"
+      $result = 'unknown'
+    }
+  }
+  if ($currentStep -ne 'copy' -and $result -eq 'idle') { $result = 'unknown' }
+  if (($stop -and !$stop.Exited) -or ($tray -and !$tray.Exited)) {
+    # A process still handling a stop request can disappear after our check.
+    $result = 'stop-unknown'
+  }
+  Write-Host "  upgrade recovery: $result"
+  if ($StaleTsfReportPath) {
+    [IO.File]::WriteAllText("$StaleTsfReportPath.recovery", $result, [Text.Encoding]::ASCII)
+  }
+}
+
+$copyStarted = $false
+$oldHosts = $oldTrays = @()
+$stop = $tray = $null
 $transcriptStarted = $false
 if ($TranscriptPath) {
   try {
@@ -186,6 +275,7 @@ try {
   # releases the old version directory.
   $currentStep = 'tray'
   Write-Step 'closing a running Fusion tray'
+  $oldTrays = @(Get-FusionTrayState | Where-Object Verified)
   $tray = Stop-FusionTray -TimeoutMs 5000
   if ($tray.Found) {
     Write-Host ("  pid(s) {0}: asked={1} exited={2} after {3} ms{4}" -f ($tray.Pids -join ','),
@@ -197,18 +287,26 @@ try {
     # Not this user's tray, this session's, or the product's: reported, never signalled.
     Write-Host ("  left alone (identity not verified): pid(s) {0}" -f ($tray.Untouched -join ',')) -ForegroundColor Yellow
   }
-  if (-not $tray.Exited) { throw 'a running Fusion tray did not exit; use its Exit command and re-run the installer' }
+  if (-not $tray.Exited) {
+    foreach ($p in $oldTrays) { Write-Host "  tray stop target: pid=$($p.Id) path=$($p.Path)" }
+    throw 'a running Fusion tray did not exit; use its Exit command and re-run the installer'
+  }
   $restartMarker = Start-FusionRestartMarker
   Write-Host "  restart marker: $restartMarker"
 
   $currentStep = 'stop'
   Write-Step 'asking a running Host for an orderly stop'
-  $stop = Stop-FusionHostOrderly
-  if ($stop.Found) {
+  $oldHosts = @(Get-UpgradeHost -LogIgnored)
+  # An empty PID filter means all processes, so never pass one.
+  if ($oldHosts.Count) {
+    $stop = Stop-FusionHostOrderly -InstallRoot ($installRoot.TrimEnd('\') + '\') -Pids $oldHosts.Id
+  }
+  if ($stop -and $stop.Found) {
     Write-Host "  Host pid(s) $($stop.Pids -join ','); stop event $($stop.EventName)"
     Write-Host "  signalled=$($stop.Signalled) exited=$($stop.Exited) after $($stop.WaitedMs) ms"
     if ($stop.Error) { Write-Host "  $($stop.Error)" -ForegroundColor Yellow }
     if (-not $stop.Exited) {
+      foreach ($p in $oldHosts) { Write-Host "  Host stop target: pid=$($p.Id) path=$($p.Path)" }
       throw 'the running Host did not stop within the bound; refusing to replace its files (stop it from its own console and re-run the installer)'
     }
   } else {
@@ -218,7 +316,7 @@ try {
   $currentStep = 'copy'
   Write-Step "installing files into $versionDir"
   New-Item -ItemType Directory -Force $versionDir | Out-Null
-  $copy = Copy-FusionPackageFiles -PackageDir $PackageDir -VersionDir $versionDir -Entries $entries
+  $copy = Copy-FusionPackageFiles -PackageDir $PackageDir -VersionDir $versionDir -Entries $entries -CopyStarted ([ref]$copyStarted)
   if ($copy.Failure) { throw $copy.Failure }
   Write-Host ("  {0} copied, {1} unchanged (identical SHA-256); {2} files present" -f
     $copy.Copied, $copy.Skipped, $copy.Files)
@@ -426,6 +524,9 @@ try {
   Write-Host ''
   Write-Host ("INSTALL FAILED at step '{0}': {1}" -f $currentStep, $failure.Exception.Message) -ForegroundColor Red
   if ($failure.InvocationInfo) { Write-Host $failure.InvocationInfo.PositionMessage -ForegroundColor Red }
+  if (!$copyStarted -and $currentStep -in 'tray','stop','copy') {
+    try { Restore-Upgrade } catch { Write-Host "  recovery unconfirmed: $($_.Exception.Message)" }
+  }
   exit 1
 } finally {
   # The restart marker covers this run only; a stale one must never silence a
