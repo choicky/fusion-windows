@@ -764,6 +764,8 @@ installer is a 32-bit process, so `$SYSDIR` is redirected to SysWOW64 and would 
 `Program Files (x86)`, the WOW64 registry view and the 32-bit `regsvr32`). The Host, tray and Settings stay x64.
 The installer refuses 32-bit Windows. After a successful uninstall the uninstaller
 deletes itself from the install root and then removes that root only if it is empty.
+When the folder remains, it shows the path for manual cleanup after a restart.
+Nothing is scheduled for deletion, so a reinstall before restart is safe.
 
 Both halves also set the **working directory to an empty directory** before starting PowerShell, never `$PLUGINSDIR`:
 NSIS unpacks its own plug-ins there, including a native `System.dll`, and `Add-Type` in `host-state.ps1` resolves the

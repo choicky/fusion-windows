@@ -404,5 +404,8 @@ fusion_entry_missing:
   DeleteRegKey HKLM "${UNINST_KEY}"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
+  ${If} ${FileExists} "$INSTDIR\*.*"
+    MessageBox MB_OK|MB_ICONINFORMATION "部分程序文件仍被占用，留在 $INSTDIR，重启电脑后可以手动删除。" /SD IDOK
+  ${EndIf}
 
 SectionEnd
