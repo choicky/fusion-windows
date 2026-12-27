@@ -14,8 +14,34 @@ if ($null -eq $ast.ScriptRequirements -or
 & (Join-Path $PSScriptRoot 'upgrade.tests.ps1')
 Write-Host 'PASS installer entry requires Windows PowerShell 5.1 (Desktop) and upgrade cases passed.'
 
-# Work only with ordinary files in a private folder, never the user's Start menu.
 . (Join-Path $PSScriptRoot '..\host-state.ps1')
+# Use real shortcuts in private folders, including a path outside code page 936.
+$shell = New-Object -ComObject WScript.Shell
+$version = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))).FullName
+$unicodeMenu = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("menu-🦉-" + [guid]::NewGuid()))).FullName
+$paths = Get-FusionShortcuts $unicodeMenu
+foreach ($target in "$env:SystemRoot\System32\notepad.exe","$env:SystemRoot\System32\cmd.exe") {
+  foreach ($path in $paths.Settings,$paths.Restart) {
+    $arguments = if ($path -eq $paths.Restart) { '-NoProfile -File "test path"' } else { '' }
+    Save-FusionShortcut $shell $path $version $target $arguments 'fixture'
+    # The shell reader also needs an ANSI path.
+    $copy = Join-Path $version 'read.lnk'
+    [IO.File]::Copy($path, $copy)
+    $link = $shell.CreateShortcut($copy)
+    if ($link.TargetPath -ne $target -or $link.Arguments -ne $arguments -or
+        $link.WorkingDirectory -ne $version -or $link.Description -ne 'fixture') { throw 'Wrong shortcut' }
+    [IO.File]::Delete($copy)
+  }
+  if (@(Get-ChildItem -Force $version).Count -or @(Get-ChildItem -Force $unicodeMenu).Count -ne 2) {
+    throw 'Unexpected shortcut residue'
+  }
+  Write-Host "PASS real Unicode links and arguments for $target"
+}
+$failed = $false
+try { Save-FusionShortcut $shell $unicodeMenu $version $target '' 'fixture' } catch { $failed = $true }
+if (!$failed -or @(Get-ChildItem -Force $version).Count) { throw 'Expected clean failure' }
+Write-Host 'PASS failed shortcut move leaves no temporary files'
+
 $menu = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
 $links = Get-FusionShortcuts $menu.FullName
 function Assert-Menu([string[]]$Expected) {

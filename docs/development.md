@@ -760,6 +760,10 @@ the entry in place for a retry. Re-running the EXE is the repair path; it recogn
 re-applies it or upgrades through the existing stop-then-install order.
 Setup creates **Fusion 设置** and **重启输入法后台** in the Fusion Start menu folder before
 removing the two former English links. Uninstall recognizes both sets and leaves unrelated files alone.
+The shell writes an ASCII staging name under the version directory so the menu names
+do not depend on the system code page. Run the standalone NSIS notice checks separately
+from the isolated runner in Windows PowerShell 5.1 with
+`tools/package/tests/installer-notices.tests.ps1 -WorkRoot $env:TEMP -MakeNsis 'C:\Program Files (x86)\NSIS\makensis.exe'`.
 
 Both halves run those scripts through the **native 64-bit Windows PowerShell** (`$WINDIR\Sysnative\…`; an NSIS
 installer is a 32-bit process, so `$SYSDIR` is redirected to SysWOW64 and would give the 32-bit shell, hence

@@ -145,9 +145,7 @@ public static string SessionField(int field) {
 '@
 }
 
-# The stop-event name the product Host creates: per user SID x session, in Local\.
-# The elevated scripts compute it from their own token, which under UAC is the same
-# user and session as the Host they must stop.
+# Both setup and uninstall use these exact menu paths.
 function Get-FusionShortcuts([string]$Folder) {
   @{
     Settings = Join-Path $Folder 'Fusion 设置.lnk'
@@ -156,6 +154,34 @@ function Get-FusionShortcuts([string]$Folder) {
   }
 }
 
+# WScript.Shell saves through the ANSI code page. Stage in the protected version
+# directory outside the menu, then publish the Unicode name with .NET.
+function Save-FusionShortcut($Shell, $Path, $VersionDir, $Target, $Arguments, $Description) {
+  $stage = [IO.Directory]::CreateDirectory((Join-Path $VersionDir ([guid]::NewGuid().ToString('N'))))
+  $temp = Join-Path $stage.FullName 'shortcut.lnk'
+  try {
+    $link = $Shell.CreateShortcut($temp)
+    $link.TargetPath = $Target
+    $link.Arguments = $Arguments
+    $link.WorkingDirectory = $VersionDir
+    $link.IconLocation = "$Target,0"
+    $link.Description = $Description
+    $link.Save()
+    if (![IO.File]::Exists($Path)) {
+      [IO.File]::Move($temp, $Path)
+    } elseif ([IO.Path]::GetPathRoot($Path) -eq [IO.Path]::GetPathRoot($temp)) {
+      [IO.File]::Replace($temp, $Path, [System.Management.Automation.Language.NullString]::Value)
+    } else {
+      # A redirected menu can be on another volume.
+      [IO.File]::Copy($temp, $Path, $true)
+    }
+  } finally {
+    [IO.File]::Delete($temp)
+    $stage.Delete()
+  }
+}
+
+# Delete only the named Fusion links, retaining current names on upgrade.
 function Remove-FusionShortcuts([string]$Folder, [switch]$LegacyOnly) {
   $links = Get-FusionShortcuts $Folder
   $paths = $links.Legacy
@@ -168,6 +194,9 @@ function Remove-FusionShortcuts([string]$Folder, [switch]$LegacyOnly) {
   }
 }
 
+# The stop-event name the product Host creates: per user SID x session, in Local\.
+# The elevated scripts compute it from their own token, which under UAC is the same
+# user and session as the Host they must stop.
 function Get-FusionStopEventName {
   $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $session = (Get-Process -Id $PID).SessionId
