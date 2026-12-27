@@ -81,8 +81,13 @@ internal static class Program
                                               punctuationExpectation).ConfigureAwait(false);
         }
 
-        BackupTests.Run();
+        if (args is not ["--updates-only"])
+            BackupTests.Run();
         if (args is ["--backup-only"])
+            return Harness.Report();
+
+        await UpdateCheckTests.RunAsync().ConfigureAwait(false);
+        if (args is ["--updates-only"])
             return Harness.Report();
 
         await DictionaryCatalogTests.RunAsync().ConfigureAwait(false);

@@ -1,7 +1,9 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Net.Http;
 using System.Reflection;
+using System.Threading;
 using Fusion.Settings.App.Controls;
 using Fusion.Settings.Presentation;
 using Fusion.Settings.Workspace;
@@ -12,6 +14,53 @@ namespace Fusion.Settings.App.Views;
 
 public sealed class AboutPage : SettingsPageBase
 {
+    private static readonly HttpClient Releases = new(new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+    });
+
+    private static SettingsRow VersionRow(string assemblyVersion)
+    {
+        string build = BuildVersion.Read(AppContext.BaseDirectory, string.Empty);
+        var button = new Button { Content = "检查更新" };
+        var row = new SettingsRow
+        {
+            Header = "版本",
+            Description = build.Length == 0 ? assemblyVersion : build,
+            Actions = button,
+        };
+        var check = new UpdateCheck(Releases);
+        CancellationTokenSource? active = null;
+        row.Unloaded += (_, _) => active?.Cancel();
+        button.Click += async (_, _) =>
+        {
+            if (active != null)
+                return;
+            using var lifetime = new CancellationTokenSource();
+            active = lifetime;
+            button.IsEnabled = false;
+            row.Details = null;
+            row.Secondary = "正在检查更新…";
+            try
+            {
+                var result = await check.RunAsync(build, lifetime.Token);
+                if (lifetime.IsCancellationRequested || result == null)
+                    return;
+                row.Secondary = result.Message;
+                if (result.Release != null)
+                    row.Details = new HyperlinkButton { Content = "查看发布页面", NavigateUri = result.Release };
+            }
+            finally
+            {
+                active = null;
+                if (!lifetime.IsCancellationRequested)
+                    button.IsEnabled = true;
+            }
+        };
+        return row;
+    }
+
     protected override UIElement BuildContent()
     {
         var page = PageChrome.Create("关于", "版本、备份与诊断", out var body);
@@ -19,7 +68,7 @@ public sealed class AboutPage : SettingsPageBase
             ?.InformationalVersion ?? "未知";
         PageChrome.AddSection(body, "版本", null,
         [
-            new SettingsRow { Header = "版本", Description = BuildVersion.Read(AppContext.BaseDirectory, assemblyVersion) },
+            VersionRow(assemblyVersion),
             new SettingsRow { Header = "输入法后台", Description = Workspace.IsConnected ? "已连接" : "未连接" },
         ]);
 
