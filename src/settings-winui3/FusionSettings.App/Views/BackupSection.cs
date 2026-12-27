@@ -27,7 +27,7 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
         export.Click += async (_, _) => await OpenAsync(true);
         restore.Click += async (_, _) => await OpenAsync(false);
         export.IsEnabled = restore.IsEnabled = workspace.IsProductionEndpoint;
-        PageChrome.AddSection(body, "备份与恢复", Privacy,
+        PageChrome.AddSection(body, "个人数据", Privacy,
         [
             new SettingsRow
             {
@@ -195,9 +195,9 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
         {
             Outcome.Done when restored => "恢复完成。恢复前的数据已自动备份，可从以下文件撤销：\n" + result.AutomaticCopy,
             Outcome.Done => "备份已保存：\n" + destination,
-            Outcome.Pending => Recovery + " 请在“关于”中选择“恢复”。",
+            Outcome.Pending => Recovery + " 请在“备份与恢复”中选择“恢复”。",
             Outcome.Kept => "已保留恢复后的数据。",
-            Outcome.PendingStopped => "未能完成撤销，输入法已停止或未能确认启动。已保留备份，请在“关于”中选择“恢复”继续撤销。",
+            Outcome.PendingStopped => "未能完成撤销，输入法已停止或未能确认启动。已保留备份，请在“备份与恢复”中选择“恢复”继续撤销。",
             Outcome.StopFailedRunning => "未能正常停止，未更改文件。输入法仍在运行。",
             Outcome.StopFailedRestarted => "未能正常停止，未更改文件。输入法已重新启动。",
             Outcome.StopFailedStopped => "未更改文件。输入法已停止或未能确认启动，请从托盘重新启动输入法。",

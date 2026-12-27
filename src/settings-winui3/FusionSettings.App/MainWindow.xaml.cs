@@ -190,6 +190,7 @@ public sealed partial class MainWindow : Window
                 "punctuation" => new PunctuationPage(),
                 CustomPhrasesPage.PageTag => new CustomPhrasesPage(),
                 QuickPhrasesPage.PageTag => new QuickPhrasesPage(),
+                PresentationMap.PageBackup => new BackupPage(),
                 "about" => new AboutPage(),
                 _ => (SettingsPageBase)new InputPage(),
             };

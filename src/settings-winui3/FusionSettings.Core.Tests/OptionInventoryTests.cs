@@ -96,7 +96,7 @@ internal static class OptionInventoryTests
         {
             PresentationMap.PageInput, PresentationMap.PageAppearance, PresentationMap.PageMixed,
             PresentationMap.PageAuxiliary, PresentationMap.PageDictionaries, PresentationMap.PagePhrases,
-            PresentationMap.PageKeys, PresentationMap.PageAbout,
+            PresentationMap.PageKeys, PresentationMap.PageBackup, PresentationMap.PageAbout,
         };
         var rendered = pageNames.SelectMany(page => PresentationMap.RowsFor(page, keys)).ToLookup(row => row.Key);
         foreach (var keyFromHost in keys)

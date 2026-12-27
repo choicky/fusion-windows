@@ -22,6 +22,7 @@ public static partial class PresentationMap
     public const string PageDictionaries = "dictionaries";
     public const string PagePhrases = "phrases";
     public const string PageKeys = "keys";
+    public const string PageBackup = "backup";
     public const string PageAbout = "about";
 
     public const string Advanced = "高级";
@@ -53,7 +54,7 @@ public static partial class PresentationMap
 
     private static readonly PresentationRegistry Registry = new(
         new[] { PageInput, PageAppearance, PageMixed, PageAuxiliary,
-                PageDictionaries, PagePhrases, PageKeys, PageAbout },
+                PageDictionaries, PagePhrases, PageKeys, PageBackup, PageAbout },
         InputPlacements().Concat(AppearancePlacements()).Concat(MixedPlacements())
             .Concat(AuxiliaryPlacements()).Concat(DictionaryPlacements()).Concat(PhrasePlacements())
             .Concat(KeyPlacements()),
