@@ -9,6 +9,20 @@
 namespace fusion::tray {
 enum class Choice { Chinese, English, Unlisted };
 
+inline std::optional<SettingsValue> traditional_toggle(const SettingsValue &current) {
+  const auto &fields = current.entries;
+  if (!fields.contains("Problem") || !fields.at("Problem").scalar.empty() ||
+      !fields.contains("Profile") || !fields.contains("Enabled"))
+    return {};
+  const auto &flag = fields.at("Enabled").scalar;
+  if (flag != "True" && flag != "False")
+    return {};
+  auto next = SettingsValue::object();
+  next.entries["Enabled"] = SettingsValue::string(flag == "True" ? "False" : "True");
+  next.entries["Profile"] = fields.at("Profile");
+  return ipc::application_update(current, next);
+}
+
 inline std::wstring program_name(const std::string &value) {
   wchar_t name[256];
   const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.c_str(), -1, name, 256);

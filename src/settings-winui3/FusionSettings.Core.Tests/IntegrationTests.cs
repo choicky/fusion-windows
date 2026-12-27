@@ -22,6 +22,36 @@ namespace Fusion.Settings.Tests;
 /// </remarks>
 internal static class IntegrationTests
 {
+    private static async Task CheckTraditionalAsync(SettingsClient client, CancellationToken token)
+    {
+        var output = await client.GetConfigAsync(TraditionalOutput.Uri, token);
+        var baseline = output.IsOk ? TraditionalOutput.Read(output.Value!.Values) : null;
+        Harness.Check(baseline is { Enabled: false, Profile: 0, Problem.Length: 0, Profiles.Length: 4 },
+            "traditional output defaults and package data");
+        if (baseline is { Problem.Length: 0 })
+        {
+            var current = baseline;
+            for (int index = 0; index < current.Profiles.Length; index++)
+            {
+                current.Enabled = true;
+                current.Profile = index;
+                var reply = await client.SetConfigAsync(TraditionalOutput.Uri, current.Update(), token);
+                Harness.Check(reply.IsOk && TraditionalOutput.Read(reply.Value!.Values) is
+                    { Enabled: true, Problem.Length: 0 } saved && saved.Profile == index,
+                    "packaged standard validates and activates");
+                if (!reply.IsOk)
+                    break;
+                current = TraditionalOutput.Read(reply.Value!.Values)!;
+            }
+            var stale = await client.SetConfigAsync(TraditionalOutput.Uri, baseline.Update(), token);
+            Harness.Check(stale.Status == SettingsStatus.Conflict, "stale traditional switch cannot overwrite");
+            current.Enabled = false;
+            current.Profile = 0;
+            var reset = await client.SetConfigAsync(TraditionalOutput.Uri, current.Update(), token);
+            Harness.Check(reset.IsOk && reset.Value!.Values.Equals(output.Value!.Values), "restore output defaults");
+        }
+    }
+
     public static async Task RunAsync()
     {
         var configured = Environment.GetEnvironmentVariable("FUSION_SETTINGS_TEST_PIPE");
@@ -48,6 +78,7 @@ internal static class IntegrationTests
         var client = new SettingsClient(endpoint, TimeSpan.FromSeconds(10));
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 
+        await CheckTraditionalAsync(client, cancellation.Token);
         var apps = await client.GetConfigAsync(ApplicationCodec.PolicyUri, cancellation.Token)
             .ConfigureAwait(false);
         Harness.Check(apps.IsOk && ApplicationCodec.TryPolicy(apps.Value!.Values, out var initial)

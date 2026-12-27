@@ -22,7 +22,7 @@ internal static partial class BackupTests
         try
         {
             var original = Seed(root);
-            CheckEqual(14, original.Files.Count, "all listed paths, no dictionary, download or log");
+            CheckEqual(15, original.Files.Count, "all listed paths, no dictionary, download or log");
             using var zip = new MemoryStream();
             original.Write(zip);
             var copy = PersonalArchive.Read(zip, Version);
@@ -93,7 +93,7 @@ internal static partial class BackupTests
         }
 
         foreach (string path in new[] { "config", "profile", "conf/pinyin.conf", "conf/punctuation.conf",
-            "conf/candidate-presentation.conf", "conf/fusion-application-state.conf" })
+            "conf/candidate-presentation.conf", "conf/fusion-application-state.conf", "conf/chttrans.conf" })
             Put("config/fcitx5/" + path, "a=b\n"u8.ToArray());
         Put(PersonalFiles.Dictionary, [0, 15, 198, 19, 0, 0, 0, 2, 1]);
         Put(PersonalFiles.History, [0, 15, 195, 21, 0, 0, 0, 4, 2]);

@@ -60,6 +60,7 @@ foreach ($required in @(
     (Join-Path $binDir 'FusionTray.exe'),
     (Join-Path $binDir 'FusionTsf.dll'),
     (Join-Path $binDir 'FusionFcitxHost.dll'),
+    (Join-Path $binDir 'opencc.dll'),
     (Join-Path $binDir 'Fcitx5Core.dll'),
     (Join-Path $binDir 'Fcitx5Utils.dll'),
     (Join-Path $dataDir 'fcitx5\addon\pinyin.conf'),
@@ -177,6 +178,7 @@ try {
   # These vcpkg ports provide the native dependency DLLs staged beside the Host.
   $vcpkgNotices = Join-Path $stage 'licenses\runtime\vcpkg'
   New-Item -ItemType Directory -Force $vcpkgNotices | Out-Null
+  Copy-Item (Join-Path $BuildDir 'opencc-notices\*.txt') $vcpkgNotices -Force
   foreach ($port in @('boost-container', 'boost-iostreams', 'boost-random', 'libiconv',
       'getopt-win32', 'gettext-libintl', 'pkgconf', 'pthreads', 'libuv', 'zstd')) {
     $copyright = Join-Path $VcpkgRoot "installed\x64-windows\share\$port\copyright"

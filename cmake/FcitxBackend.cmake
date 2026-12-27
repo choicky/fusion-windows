@@ -11,6 +11,7 @@ list(PREPEND CMAKE_PREFIX_PATH "${FUSION_FCITX5_ROOT}")
 find_package(Fcitx5Core CONFIG REQUIRED)
 find_package(LibIMEPinyin CONFIG REQUIRED)
 find_package(PThreads4W CONFIG REQUIRED)
+find_package(OpenCC CONFIG REQUIRED)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_library(FusionFcitxHost SHARED
@@ -31,8 +32,8 @@ target_compile_definitions(FusionFcitxHost PRIVATE FUSION_FCITX_HOST_BUILD NOMIN
   _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
 target_compile_options(FusionFcitxHost PRIVATE /W4 /WX /utf-8 /Zc:preprocessor /Zc:__cplusplus
   "/FI${CMAKE_CURRENT_SOURCE_DIR}/cmake/fcitx-native/compat/unistd.h")
-target_link_libraries(FusionFcitxHost PRIVATE Fcitx5::Core LibIME::Pinyin PThreads4W::PThreads4W bcrypt)
-foreach(addon pinyin pinyinhelper punctuation spell quickphrase clipboard)
+target_link_libraries(FusionFcitxHost PRIVATE Fcitx5::Core LibIME::Pinyin PThreads4W::PThreads4W bcrypt OpenCC::OpenCC)
+foreach(addon chttrans pinyin pinyinhelper punctuation spell quickphrase clipboard)
   add_library(FusionAddon_${addon} STATIC IMPORTED)
   set_target_properties(FusionAddon_${addon} PROPERTIES
     IMPORTED_LOCATION "${FUSION_FCITX5_ROOT}/lib/fcitx5/${addon}.lib")
@@ -44,6 +45,7 @@ endforeach()
 file(GLOB FUSION_FCITX5_DLLS "${FUSION_FCITX5_ROOT}/bin/*.dll")
 add_custom_command(TARGET FusionFcitxHost POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${FUSION_FCITX5_DLLS} "$<TARGET_FILE_DIR:FusionFcitxHost>"
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory "${FUSION_FCITX5_ROOT}/share/opencc-notices" "${CMAKE_BINARY_DIR}/opencc-notices"
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${FUSION_FCITX5_ROOT}/data" "${CMAKE_BINARY_DIR}/data"
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${FUSION_FCITX5_ROOT}/share/locale" "${CMAKE_BINARY_DIR}/data/locale"
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${FUSION_FCITX5_ROOT}/lib/libime" "${CMAKE_BINARY_DIR}/lib/libime")

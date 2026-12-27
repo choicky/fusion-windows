@@ -14,6 +14,47 @@ public sealed class InputPage : SettingsPageBase
     private const string Entry = PresentationMap.PageInput;
     internal const string FuzzyTag = "fuzzy";
 
+    private void AddOutputRows(List<FrameworkElement> rows)
+    {
+        var draft = Workspace.Output;
+        var toggle = new ToggleSwitch
+        {
+            IsOn = draft?.Enabled == true, OnContent = "开", OffContent = "关",
+            IsEnabled = draft is { RequiresReload: false, Problem.Length: 0 }
+        };
+        var row = new SettingsRow { Header = PresentationMap.Traditional, Actions = toggle };
+        row.SetAttention(draft?.SwitchChanged == true ? "未保存" : "");
+        rows.Add(row);
+        if (Workspace.OutputNotice.Length != 0)
+            row.Caution = Workspace.OutputNotice;
+        if (draft is null || draft.RequiresReload)
+        {
+            var reload = new Button { Content = draft is null ? "重试" : PresentationMap.ReloadOutput };
+            reload.Click += async (_, _) =>
+            {
+                await Workspace.ReloadOutputAsync(discard: true);
+                Refresh();
+            };
+            row.Details = reload;
+            return;
+        }
+        toggle.Toggled += (_, _) =>
+        {
+            Workspace.EditOutput(toggle.IsOn, draft.Profile);
+            Refresh();
+        };
+        var profile = ApplicationsPage.Choice(draft.Profiles,
+            draft.Problem.Length > 0 && !draft.ProfileChanged ? -1 : draft.Profile, index =>
+            {
+                Workspace.EditOutput(draft.Enabled, index);
+                Refresh();
+            });
+        profile.PlaceholderText = "请选择";
+        var standard = new SettingsRow { Header = PresentationMap.Standard, Actions = profile };
+        standard.SetAttention(draft.ProfileChanged ? "未保存" : "");
+        rows.Add(standard);
+    }
+
     protected override UIElement BuildContent()
     {
         var page = PageChrome.Create("输入", "打字时怎么工作", out var body);
@@ -38,10 +79,13 @@ public sealed class InputPage : SettingsPageBase
         var rows = new List<FrameworkElement> { fullRow, doubleRow };
         foreach (var row in Placements(Entry, PresentationMap.InputMethods).Where(row => row != profile))
         {
+            if (row.Key.Name == "Chttrans")
+                continue;
             if (Setting(row) is { } setting)
                 rows.Add(setting);
         }
 
+        AddOutputRows(rows);
         PageChrome.AddSection(body, PresentationMap.InputMethods, "选择打字方式。双拼后面直接选方案。",
             rows);
         AddGroup(body, Entry, PresentationMap.InputCandidates);

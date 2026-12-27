@@ -26,6 +26,17 @@ void check_applications() {
   using namespace fusion;
   using namespace fusion::tray;
   using Value = SettingsValue;
+  auto output = Value::object();
+  output.entries["Enabled"] = Value::string("False");
+  output.entries["Profile"] = Value::string("2");
+  output.entries["Problem"] = Value::string("");
+  auto toggle = traditional_toggle(output);
+  expect(toggle && toggle->entries.at("Expected") == output &&
+             toggle->entries.at("Next").entries.at("Profile").scalar == "2" &&
+             toggle->entries.at("Next").entries.at("Enabled").scalar == "True",
+         "traditional switch preserves standard and checks displayed state");
+  output.entries["Problem"] = Value::string("unavailable");
+  expect(!traditional_toggle(output), "unavailable conversion is not offered");
   SettingsSnapshot config;
   Value recent = Value::object();
   auto &fields = config.values.entries;

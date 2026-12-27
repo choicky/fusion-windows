@@ -687,7 +687,7 @@ void HostServer::Connection::handle_settings_get_config(
     return;
   }
   const auto uri = deserialize_settings_get_request(payload.data(), payload.size());
-  if (!uri || (application_request(*uri) && settings_client_api < application_api_version)) {
+  if (!uri || ((application_request(*uri) || *uri == traditional_uri) && settings_client_api < application_api_version)) {
     pipe->disconnect_client();
     return;
   }
@@ -713,7 +713,7 @@ void HostServer::Connection::handle_settings_set_config(
   std::string uri;
   SettingsValue values;
   if (!deserialize_settings_set_request(payload.data(), payload.size(), uri, values) ||
-      (application_request(uri) && settings_client_api < application_api_version)) {
+      ((application_request(uri) || uri == traditional_uri) && settings_client_api < application_api_version)) {
     pipe->disconnect_client();
     return;
   }
