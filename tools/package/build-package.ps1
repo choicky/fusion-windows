@@ -83,7 +83,7 @@ try {
   New-Item -ItemType Directory (Join-Path $stage 'bin32') | Out-Null
   Copy-Item -LiteralPath $X86Tip -Destination (Join-Path $stage 'bin32\FusionTsf.dll')
 
-  # bin: the Host, the TSF DLL, the Host's own module and every runtime DLL. The
+  # bin: the Host, the SCEL converter, the TSF DLL, the Host's own module and every runtime DLL. The
   # post-build step already staged the runtime beside the binaries, so this is
   # exactly the set the Host resolves without any PATH change (A3). Test
   # executables and the development activation helper are not product files and
@@ -91,10 +91,10 @@ try {
   foreach ($file in Get-ChildItem -LiteralPath $binDir -File -Filter '*.dll') {
     Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $stage 'bin') -Force
   }
-  foreach ($name in @('FusionHost.exe', 'FusionTray.exe')) {
+  foreach ($name in @('FusionHost.exe', 'FusionTray.exe', 'scel2org5.exe')) {
     Copy-Item -LiteralPath (Join-Path $binDir $name) -Destination (Join-Path $stage 'bin') -Force
   }
-  foreach ($name in @('FusionHost.exe', 'FusionTray.exe', 'FusionTsf.dll', 'FusionFcitxHost.dll')) {
+  foreach ($name in @('FusionHost.exe', 'FusionTray.exe', 'scel2org5.exe', 'FusionTsf.dll', 'FusionFcitxHost.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $stage "bin\$name"))) {
       throw "Release build did not produce bin\$name"
     }

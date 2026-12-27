@@ -152,8 +152,8 @@ $taskMoqiTable=Get-PinnedDownload $WorkRoot 'moqima_gb18030.txt' $taskMoqiUrl $t
 $taskMoqiTargetDir=Join-Path $taskChineseBuild 'chinese\modules\pinyinhelper'
 New-Item -ItemType Directory -Force $taskMoqiTargetDir | Out-Null
 Copy-Item -LiteralPath $taskMoqiTable -Destination (Join-Path $taskMoqiTargetDir 'moqima_gb18030.txt') -Force
-Invoke-Native 'cmake' (@('-S',(Join-Path $taskSupport 'chinese'),'-B',$taskChineseBuild)+$taskCommon+@('-DENABLE_TEST=OFF','-DENABLE_GUI=OFF','-DENABLE_BROWSER=OFF','-DENABLE_OPENCC=ON','-DENABLE_CLOUDPINYIN=OFF','-DENABLE_DATA=OFF','-DENABLE_TOOLS=OFF','-DBUILD_SHARED_FCITX_ADDON=OFF'))
-Invoke-Native 'cmake' @('--build',$taskChineseBuild,'--parallel','8','--target','chttrans','chinese/modules/chttrans/chttrans.conf','pinyin','pinyinhelper','punctuation','py-stroke-extract','py-table-extract','chinese/im/pinyin/pinyin-addon.conf','chinese/im/pinyin/pinyin.conf','chinese/im/pinyin/shuangpin.conf','chinese/modules/punctuation/punctuation.conf','chinese/modules/pinyinhelper/pinyinhelper.conf')
+Invoke-Native 'cmake' (@('-S',(Join-Path $taskSupport 'chinese'),'-B',$taskChineseBuild)+$taskCommon+@('-DENABLE_TEST=OFF','-DENABLE_GUI=OFF','-DENABLE_BROWSER=OFF','-DENABLE_OPENCC=ON','-DENABLE_CLOUDPINYIN=OFF','-DENABLE_DATA=OFF','-DENABLE_TOOLS=ON','-DBUILD_SHARED_FCITX_ADDON=OFF'))
+Invoke-Native 'cmake' @('--build',$taskChineseBuild,'--parallel','8','--target','scel2org5','chttrans','chinese/modules/chttrans/chttrans.conf','pinyin','pinyinhelper','punctuation','py-stroke-extract','py-table-extract','chinese/im/pinyin/pinyin-addon.conf','chinese/im/pinyin/pinyin.conf','chinese/im/pinyin/shuangpin.conf','chinese/modules/punctuation/punctuation.conf','chinese/modules/pinyinhelper/pinyinhelper.conf')
 Write-Output '[4/5] Assembling the runtime tree'
 $taskData=Join-Path $taskPrefix 'data\fcitx5'
 foreach($taskDirectory in @($taskData,(Join-Path $taskData 'addon'),(Join-Path $taskData 'inputmethod'),(Join-Path $taskData 'pinyin'),(Join-Path $taskData 'pinyinhelper'),(Join-Path $taskData 'punctuation'),(Join-Path $taskPrefix 'data\libime'),(Join-Path $taskPrefix 'lib\libime'),(Join-Path $taskPrefix 'include\Fcitx5\Punctuation'))) {New-Item -ItemType Directory -Force $taskDirectory | Out-Null}
@@ -168,6 +168,7 @@ $taskPinyinHeaders=Join-Path $taskPrefix 'include\Fcitx5\Pinyin'
 New-Item -ItemType Directory -Force $taskPinyinHeaders | Out-Null
 Copy-Item (Join-Path $taskChinese 'im\pinyin\customphrase.h') $taskPinyinHeaders -Force
 Copy-Item (Join-Path $taskChinese 'im\pinyin\pinyin_public.h') $taskPinyinHeaders -Force
+Copy-Item (Join-Path $taskChineseBuild 'bin\scel2org5.exe') (Join-Path $taskPrefix 'bin') -Force
 Copy-Item (Join-Path $taskChineseBuild 'chinese\im\pinyin\pinyin-addon.conf') (Join-Path $taskData 'addon\pinyin.conf') -Force
 Copy-Item (Join-Path $taskChineseBuild 'chinese\im\pinyin\pinyin.conf') (Join-Path $taskData 'inputmethod\pinyin.conf') -Force
 # Shuangpin is a second input method of the same pinyin addon (upstream installs both

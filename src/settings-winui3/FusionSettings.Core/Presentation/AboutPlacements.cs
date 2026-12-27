@@ -16,7 +16,6 @@ public static partial class PresentationMap
         new("显示紧凑提示", NotificationsUnavailable, new(OptionDomain.Global, "Behavior/CompactInputMethodInformation")),
         new("显示第一个输入法的提示", NotificationsUnavailable, new(OptionDomain.Global, "Behavior/ShowFirstInputMethodInformation")),
         new("云拼音", "安装包未包含云拼音组件。"),
-        new("搜狗 .scel 导入", "安装包未包含搜狗词库转换工具。"),
         new("Ctrl/Alt/Win 组合与单按其他修饰键", ShortcutLimitations, Guide: LoneShiftGuide),
     ];
 

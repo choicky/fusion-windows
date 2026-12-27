@@ -1479,9 +1479,7 @@ public:
     const bool binary = extension == L".dict";
     if (!binary && extension != L".txt") {
       if (extension == L".scel") {
-        error = "Sogou .scel dictionaries are not supported in this build: converting one needs "
-                "the addon's scel2org5 tool, which this Windows runtime does not build. Import a "
-                "text dictionary or a .dict file instead.";
+        error = "Open the .scel file in Fusion Settings to convert it before import.";
         return SettingsStatus::Unsupported;
       }
       error = "Only Fcitx/LibIME .dict files and text dictionaries (.txt) can be imported.";

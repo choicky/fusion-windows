@@ -27,7 +27,7 @@
 | 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文、按应用设置默认中英文、数字后的标点保持半角、输出繁体中文（设置或托盘切换） |
 | 中英混输 | 英文单词候选、中英混合候选、中英文之间自动加空格（可选） |
 | 候选窗口 | 三种布局、字体和字号、每页候选数、鼠标点选、长候选查看全文、深色模式、彩色表情、齿轮按钮直接打开设置 |
-| 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看词库来源与许可证，导入自己的词库，自动学习，忘记词语。在“学过的词”里按汉字或拼音查找、添加词、改拼音、批量删除和导出 |
+| 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看词库来源与许可证，导入自己的词库（开发版也支持搜狗 `.scel` 文件），自动学习，忘记词语。在“学过的词”里按汉字或拼音查找、添加词、改拼音、批量删除和导出 |
 | 筛选 | 笔画或墨奇辅助码筛选（可选） |
 | 短语与符号 | 自定义短语、快捷短语、中文标点映射、符号和表情候选 |
 | 数据 | 把设置、学过的词和短语备份成一个 ZIP 文件，并从中恢复。备份文件没有加密 |
@@ -35,7 +35,6 @@
 
 ## 接下来
 
-- **搜狗 `.scel` 词库导入**。
 - **成对符号**：输入一对引号或括号后，光标停在中间。
 
 顺序和最新进度以[路线图](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next)为准。
@@ -121,7 +120,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 | Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English, a default language per application, half-width punctuation after numbers, Traditional Chinese output from Settings or the tray |
 | Mixed input | English word candidates, mixed Chinese–English candidates, optional automatic spacing |
 | Candidate window | Three layouts, font and size, candidates per page, mouse selection, full text for long candidates, dark mode, colour emoji, a gear button that opens Settings |
-| Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own, learning, forget a word. Use 学过的词 to search by characters or pinyin, add words, correct readings, delete several words and export the list |
+| Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own (including local Sogou `.scel` files in the development build), learning, forget a word. Use 学过的词 to search by characters or pinyin, add words, correct readings, delete several words and export the list |
 | Filtering | Optional stroke or MoQi auxiliary-code filtering |
 | Phrases and symbols | Custom phrases, quick phrases, punctuation mapping, symbol and emoji candidates |
 | Data | Back up settings, learned words and phrases to one ZIP file and restore them. The file is not encrypted |
@@ -129,7 +128,6 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 
 ## Next
 
-- **Sogou `.scel` dictionary import.**
 - **Paired symbols.** The caret stays between a pair of quotation marks or brackets.
 
 The [roadmap](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next) has the order and latest status.

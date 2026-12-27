@@ -54,6 +54,16 @@ internal static class Program
             return Harness.Report();
         }
 
+        if (args is ["--with-scel" or "--scel-only", var package, var lookup])
+        {
+            if (!TryIsolatedEndpoint(out var isolated) ||
+                Environment.GetEnvironmentVariable("FUSION_SETTINGS_GLOBAL_PROFILE") is not { Length: > 0 } homeRoot)
+                return 2;
+            await ScelTests.RunAsync(isolated, homeRoot, package, lookup).ConfigureAwait(false);
+            if (args[0] == "--scel-only")
+                return Harness.Report();
+        }
+
         if (args is ["--dictionary-only"])
         {
             if (!TryIsolatedEndpoint(out _) ||

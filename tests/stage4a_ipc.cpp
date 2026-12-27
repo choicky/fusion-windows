@@ -3960,6 +3960,28 @@ SettingsStatus send_setting(const std::wstring &device, const std::string &uri,
   return status ? status->status : SettingsStatus::Error;
 }
 
+void test_scel_lookup() {
+  const char *pipe = writable_test_pipe();
+  require(pipe && std::string_view(pipe).starts_with("fusion-r68-core-") &&
+              !is_production_endpoint(wide_from_utf8(pipe)), "requires the isolated Core Host");
+  auto backend = make_ipc_backend(std::wstring(pipe_device_path_prefix) + wide_from_utf8(pipe),
+                                  std::chrono::milliseconds(2000));
+  require(backend && backend->healthy(), "SCEL lookup connected");
+  SemanticController controller(985, 64, *backend);
+  for (char c : std::string_view("babababababa")) {
+    auto decision = controller.begin_key(physical(c), true);
+    for (const auto &work : decision.frontend) {
+      if (work.operation.type == BackendOperation::Type::SetPreedit)
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+    }
+  }
+  const auto page = controller.displayed_page();
+  require(page && std::ranges::any_of(page->entries, [](const auto &entry) {
+            return !entry.placeholder && entry.text == "叭巴叭巴叭巴";
+          }), "converted entry missing");
+  controller.destroy();
+}
+
 void test_live_backup(const std::string &mode) {
   const bool words = mode != "live-backup";
   const char *configured = writable_test_pipe();
@@ -4794,6 +4816,8 @@ int main(int argc, char *argv[]) {
       return 1;
 #endif
 #ifdef FUSION_WITH_FCITX5
+    } else if (mode == "scel-lookup") {
+      test_scel_lookup();
     } else if (mode == "live-backup" || mode == "word-timing" || mode == "word-prediction") {
       test_live_backup(mode);
 #endif

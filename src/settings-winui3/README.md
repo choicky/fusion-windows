@@ -66,6 +66,12 @@ These are the properties the presentation may rely on, each covered by a check:
   draft until the user chooses to reload. The Host supplies built-ins, their display names and recent names.
   The expandable terminal list includes unused defaults without adding editable rules.
   CJK Extension B waits for 保存. Catalog and imported dictionary switches apply immediately.
+  In 词库 → 导入词库, Settings accepts local `.dict`, `.txt` and Sogou `.scel` files.
+  For SCEL, Core runs the packaged converter in a private dictionary-cache folder
+  (32 MiB source, 64 MiB output, 45 seconds). It discards both console streams.
+  A successful conversion uses the original stem for the existing text import and
+  reuses the file for a confirmed overwrite. The converter can skip individual invalid
+  records. Empty output or a dictionary without usable entries cannot replace one.
   Opening 词库 → 学过的词 requests the first page. Each edit takes effect immediately, including
   each confirmed deletion in a batch. The first failure stops the batch and the page shows
   the confirmed count. Export writes all words as UTF-8 text, one word and its tab-separated

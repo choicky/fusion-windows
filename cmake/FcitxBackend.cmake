@@ -44,7 +44,7 @@ endforeach()
 # Same-directory staging is a reversible local fixture, not release packaging.
 file(GLOB FUSION_FCITX5_DLLS "${FUSION_FCITX5_ROOT}/bin/*.dll")
 add_custom_command(TARGET FusionFcitxHost POST_BUILD
-  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${FUSION_FCITX5_DLLS} "$<TARGET_FILE_DIR:FusionFcitxHost>"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${FUSION_FCITX5_DLLS} "${FUSION_FCITX5_ROOT}/bin/scel2org5.exe" "$<TARGET_FILE_DIR:FusionFcitxHost>"
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${FUSION_FCITX5_ROOT}/share/opencc-notices" "${CMAKE_BINARY_DIR}/opencc-notices"
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${FUSION_FCITX5_ROOT}/data" "${CMAKE_BINARY_DIR}/data"
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${FUSION_FCITX5_ROOT}/share/locale" "${CMAKE_BINARY_DIR}/data/locale"
