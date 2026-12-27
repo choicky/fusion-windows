@@ -119,6 +119,8 @@ Var Entry
 Var DataFlag
 
 Function .onInit
+  ; Best effort for all threads before the first UI. Other processes may still hold the TIP.
+  System::Call 'imm32::ImmDisableIME(i -1)i'
   ; The product is x64 only (its TIP is a 64-bit DLL), so a 32-bit Windows cannot run
   ; it and is refused here rather than failing part-way through an install.
   ${IfNot} ${RunningX64}
@@ -317,6 +319,8 @@ FunctionEnd
 
 ; ---- uninstall --------------------------------------------------------------
 Function un.onInit
+  ; Best effort for all threads before the first UI. Other processes may still hold the TIP.
+  System::Call 'imm32::ImmDisableIME(i -1)i'
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "${PRODUCT_NAME} 只能在 64 位 Windows 上卸载：它的输入法组件是 64 位 DLL。"
     Abort

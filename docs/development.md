@@ -764,6 +764,8 @@ removing the two former English links. Uninstall recognizes both sets and leaves
 Both halves run those scripts through the **native 64-bit Windows PowerShell** (`$WINDIR\Sysnative\…`; an NSIS
 installer is a 32-bit process, so `$SYSDIR` is redirected to SysWOW64 and would give the 32-bit shell, hence
 `Program Files (x86)`, the WOW64 registry view and the 32-bit `regsvr32`). The Host, tray and Settings stay x64.
+Both NSIS startup callbacks call `ImmDisableIME(-1)` before showing any UI to avoid loading
+the x86 TIP in setup itself. This is best effort and does not affect other applications.
 The installer refuses 32-bit Windows. After a successful uninstall the uninstaller
 deletes itself from the install root and then removes that root only if it is empty.
 When the folder remains, it shows the path for manual cleanup after a restart.
