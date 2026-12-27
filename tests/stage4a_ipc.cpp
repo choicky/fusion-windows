@@ -3956,26 +3956,6 @@ SettingsStatus send_setting(const std::wstring &device, const std::string &uri,
   return status ? status->status : SettingsStatus::Error;
 }
 
-SettingsStatus send_im_list(const std::wstring &device, const std::vector<std::string> &enabled) {
-  PipeClient client(device);
-  std::uint64_t incarnation = 0;
-  SettingsStatus handshake = SettingsStatus::Error;
-  if (!connect_settings_client(client, protocol_version, settings_api_version, incarnation,
-                               handshake) ||
-      handshake != SettingsStatus::Ok)
-    return SettingsStatus::Error;
-  auto payload = serialize_settings_set_im_list_request(enabled);
-  if (payload.empty())
-    return SettingsStatus::Invalid;
-  auto reply =
-      settings_request(client, MessageType::SettingsSetImListRequest, payload, incarnation);
-  if (!reply)
-    return SettingsStatus::Timeout;
-  detail::Reader reader{reply->payload.data(), reply->payload.size()};
-  auto status = deserialize_settings_status(reader);
-  return status ? status->status : SettingsStatus::Error;
-}
-
 void test_live_backup() {
   const char *configured = std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
   require(configured && std::string(configured).starts_with("fusion-r68-backup-"),
@@ -4073,6 +4053,26 @@ void test_live_backup() {
   const auto response = settings_request(barrier, MessageType::SettingsGetConfigRequest,
       serialize_settings_get_request("fcitx://config/inputmethod/pinyin"), id);
   require(response && response->type == MessageType::SettingsGetConfigResponse, "English write barrier");
+}
+
+SettingsStatus send_im_list(const std::wstring &device, const std::vector<std::string> &enabled) {
+  PipeClient client(device);
+  std::uint64_t incarnation = 0;
+  SettingsStatus handshake = SettingsStatus::Error;
+  if (!connect_settings_client(client, protocol_version, settings_api_version, incarnation,
+                               handshake) ||
+      handshake != SettingsStatus::Ok)
+    return SettingsStatus::Error;
+  auto payload = serialize_settings_set_im_list_request(enabled);
+  if (payload.empty())
+    return SettingsStatus::Invalid;
+  auto reply =
+      settings_request(client, MessageType::SettingsSetImListRequest, payload, incarnation);
+  if (!reply)
+    return SettingsStatus::Timeout;
+  detail::Reader reader{reply->payload.data(), reply->payload.size()};
+  auto status = deserialize_settings_status(reader);
+  return status ? status->status : SettingsStatus::Error;
 }
 
 void test_relocated_profile(const std::string &im, const std::string &profileValue,
@@ -4588,16 +4588,16 @@ int main(int argc, char *argv[]) {
       std::fprintf(stderr, "custom-phrase-typing requires the FUSION_TIP_IPC build\n");
       return 1;
 #endif
+#ifdef FUSION_WITH_FCITX5
+    } else if (mode == "live-backup") {
+      test_live_backup();
+#endif
     } else if (mode == "relocated") {
 #ifdef FUSION_TIP_IPC
       test_relocated();
 #else
       std::fprintf(stderr, "relocated mode requires the FUSION_TIP_IPC build\n");
       return 1;
-#endif
-#ifdef FUSION_WITH_FCITX5
-    } else if (mode == "live-backup") {
-      test_live_backup();
 #endif
     } else if (mode == "relocated-profile") {
 #ifdef FUSION_WITH_FCITX5
