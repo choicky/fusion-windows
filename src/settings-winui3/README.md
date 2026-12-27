@@ -52,6 +52,12 @@ in Windows PowerShell for the worker's mock task, SID and restart checks. The Ap
 on a private pipe. For engine validation use a separate writable profile, private endpoint
 and matching private stop scope. Never use the installed task or marker for these checks.
 
+Settings writes startup events to `%LOCALAPPDATA%\fusion-settings\trace.log`.
+Startup keeps the last run as `trace.previous.log`. A process-local LOCALAPPDATA
+override takes precedence over the known folder, as for the dictionary cache.
+For exceptions the trace records the type, HResult and stack without the exception
+message or source file names. The global XAML handler only records the failure.
+
 ## Behaviour the core guarantees
 
 These are the properties the presentation may rely on, each covered by a check:
@@ -74,6 +80,8 @@ These are the properties the presentation may rely on, each covered by a check:
   the next conversion. Unmarked crash leftovers age for an hour, and active conversions
   are protected while waiting for confirmation. The converter can skip individual invalid
   records. Empty output or a dictionary without usable entries cannot replace one.
+  If a dictionary operation fails unexpectedly, Settings reports the error and
+  releases the busy state. Use 重新加载 to check what the Host actually applied.
   Opening 词库 → 学过的词 requests the first page. Each edit takes effect immediately, including
   each confirmed deletion in a batch. The first failure stops the batch and the page shows
   the confirmed count. Export writes all words as UTF-8 text, one word and its tab-separated

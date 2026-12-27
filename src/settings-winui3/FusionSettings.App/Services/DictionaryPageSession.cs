@@ -75,17 +75,26 @@ internal sealed class DictionaryPageSession
         Busy = true;
         try
         {
-            Changed?.Invoke();
-            await action();
+            try
+            {
+                Changed?.Invoke();
+                await action();
+            }
+            finally
+            {
+                Busy = false;
+                Changed?.Invoke();
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Report(ex.Message, InfoBarSeverity.Error);
         }
-        finally
+        catch (Exception ex)
         {
-            Busy = false;
-            Changed?.Invoke();
+            // The Host may already have applied part of the request.
+            Trace.WriteFailure("dictionary operation", ex);
+            Report("操作时出错了。请点“重新加载”查看词库的实际状态。", InfoBarSeverity.Error);
         }
     }
 
