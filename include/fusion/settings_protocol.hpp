@@ -25,6 +25,7 @@ namespace fusion::ipc {
 inline constexpr std::uint32_t settings_api_version = 6;
 inline constexpr std::uint32_t application_api_version = 6;
 inline constexpr char application_uri[] = "fcitx://config/fusion/applications";
+inline constexpr char traditional_uri[] = "fcitx://config/addon/chttrans";
 inline constexpr char recent_uri[] = "fcitx://config/fusion/recent";
 
 inline SettingsValue application_update(const SettingsValue &expected, const SettingsValue &next) {
