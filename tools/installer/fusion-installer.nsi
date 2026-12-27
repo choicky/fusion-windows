@@ -103,7 +103,7 @@ VIAddVersionKey "LegalCopyright" "Fusion Windows"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "${PRODUCT_NAME} ${PRODUCT_VERSION} 安装完成"
-!define MUI_FINISHPAGE_TEXT "${PRODUCT_NAME} ${PRODUCT_VERSION} 已安装，Host 已在本会话中以普通权限启动。$\r$\n$\r$\n开始菜单的 Fusion 组里有 Fusion Settings 和 Restart FusionHost；托盘图标提供同样的入口。$\r$\n$\r$\n安装已启用本输入法，但不会强行把它设为当前输入法——请在 Windows 语言栏中选择 Fusion。"
+!define MUI_FINISHPAGE_TEXT "${PRODUCT_NAME} ${PRODUCT_VERSION} 已安装，Host 已在本会话中以普通权限启动。$\r$\n$\r$\n开始菜单的 Fusion 组里有 Fusion 设置和重启输入法后台；托盘图标提供同样的入口。$\r$\n$\r$\n安装已启用本输入法，但不会强行把它设为当前输入法——请在 Windows 语言栏中选择 Fusion。"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -119,6 +119,8 @@ Var Entry
 Var DataFlag
 
 Function .onInit
+  ; Best effort for all threads before the first UI. Other processes may still hold the TIP.
+  System::Call 'imm32::ImmDisableIME(i -1)i'
   ; The product is x64 only (its TIP is a 64-bit DLL), so a 32-bit Windows cannot run
   ; it and is refused here rather than failing part-way through an install.
   ${IfNot} ${RunningX64}
@@ -304,7 +306,10 @@ Function ShowStaleTsfReport
       ${If} $5 > 10
         StrCpy $6 "$6$\r$\n  等 $5 个"
       ${EndIf}
-      StrCpy $R0 "$R0$\r$\n以下应用仍在使用旧版输入法，重启这些应用前可能只能输入英文：$6$\r$\n$\r$\n注销后重新登录（或重启电脑）即可一次恢复。详见《日常使用指南》第 1 节。"
+      ${If} $R0 != ""
+        StrCpy $R0 "$R0$\r$\n"
+      ${EndIf}
+      StrCpy $R0 "$R0以下应用仍在使用旧版输入法，重启这些应用前可能只能输入英文：$6$\r$\n$\r$\n注销后重新登录（或重启电脑）即可一次恢复。详见《日常使用指南》第 1 节。"
     ${EndIf}
   stale_done:
     ${If} $R0 != ""
@@ -314,6 +319,8 @@ FunctionEnd
 
 ; ---- uninstall --------------------------------------------------------------
 Function un.onInit
+  ; Best effort for all threads before the first UI. Other processes may still hold the TIP.
+  System::Call 'imm32::ImmDisableIME(i -1)i'
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "${PRODUCT_NAME} 只能在 64 位 Windows 上卸载：它的输入法组件是 64 位 DLL。"
     Abort
@@ -404,5 +411,8 @@ fusion_entry_missing:
   DeleteRegKey HKLM "${UNINST_KEY}"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
+  ${If} ${FileExists} "$INSTDIR\*.*"
+    MessageBox MB_OK|MB_ICONINFORMATION "部分程序文件仍被占用，留在 $INSTDIR，重启电脑后可以手动删除。" /SD IDOK
+  ${EndIf}
 
 SectionEnd

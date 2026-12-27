@@ -145,6 +145,55 @@ public static string SessionField(int field) {
 '@
 }
 
+# Both setup and uninstall use these exact menu paths.
+function Get-FusionShortcuts([string]$Folder) {
+  @{
+    Settings = Join-Path $Folder 'Fusion 设置.lnk'
+    Restart = Join-Path $Folder '重启输入法后台.lnk'
+    Legacy = @((Join-Path $Folder 'Fusion Settings.lnk'), (Join-Path $Folder 'Restart FusionHost.lnk'))
+  }
+}
+
+# WScript.Shell saves through the ANSI code page. Stage in the protected version
+# directory outside the menu, then publish the Unicode name with .NET.
+function Save-FusionShortcut($Shell, $Path, $VersionDir, $Target, $Arguments, $Description) {
+  $stage = [IO.Directory]::CreateDirectory((Join-Path $VersionDir ([guid]::NewGuid().ToString('N'))))
+  $temp = Join-Path $stage.FullName 'shortcut.lnk'
+  try {
+    $link = $Shell.CreateShortcut($temp)
+    $link.TargetPath = $Target
+    $link.Arguments = $Arguments
+    $link.WorkingDirectory = $VersionDir
+    $link.IconLocation = "$Target,0"
+    $link.Description = $Description
+    $link.Save()
+    if (![IO.File]::Exists($Path)) {
+      [IO.File]::Move($temp, $Path)
+    } elseif ([IO.Path]::GetPathRoot($Path) -eq [IO.Path]::GetPathRoot($temp)) {
+      [IO.File]::Replace($temp, $Path, [System.Management.Automation.Language.NullString]::Value)
+    } else {
+      # A redirected menu can be on another volume.
+      [IO.File]::Copy($temp, $Path, $true)
+    }
+  } finally {
+    [IO.File]::Delete($temp)
+    $stage.Delete()
+  }
+}
+
+# Delete only the named Fusion links, retaining current names on upgrade.
+function Remove-FusionShortcuts([string]$Folder, [switch]$LegacyOnly) {
+  $links = Get-FusionShortcuts $Folder
+  $paths = $links.Legacy
+  if (!$LegacyOnly) { $paths += $links.Settings, $links.Restart }
+  foreach ($path in $paths) {
+    if ([IO.File]::Exists($path)) {
+      [IO.File]::Delete($path)
+      Write-Host "  removed $path"
+    }
+  }
+}
+
 # The stop-event name the product Host creates: per user SID x session, in Local\.
 # The elevated scripts compute it from their own token, which under UAC is the same
 # user and session as the Host they must stop.
@@ -661,7 +710,7 @@ function Get-FusionCleanupBlockers($Stores, $Languages, $Override, $SameUser, $E
   }
   if ($Override -eq 'LegacyFusion') {
     '请在 Windows 高级键盘设置中选择中文 Fusion 输入法作为默认输入法，再重新运行安装程序。'
-  } elseif ($Override -notin 'Absent','ChineseFusion','Other') {
+  } elseif ($Override -notin 'Absent','ChineseFusion','Other','NotNeeded') {
     '无法确认默认输入法，请检查 Windows 高级键盘设置，再重新运行安装程序。'
   }
 }
@@ -703,8 +752,11 @@ function Invoke-FusionRegistrationCleanup([string]$Installed, [string]$Effective
       return
     }
     $list = Get-FusionLanguageState
-    $override = Get-FusionOverrideState
     $extras = @(Get-FusionExtras $stores)
+    # The override protects profiles from removal. All general setup checks still apply.
+    $override = if (!$extras.Count -and $stores.Machine.Status -eq 'Present' -and $stores.User.Status -eq 'Present') {
+      'NotNeeded'
+    } else { Get-FusionOverrideState }
     Write-Host ("Fusion profiles: machine={0} user={1} extra={2} list={3} override={4}" -f
       $stores.Machine.Status,$stores.User.Status,($extras -join ','),$list.Status,$override)
     Get-FusionListWarnings $list

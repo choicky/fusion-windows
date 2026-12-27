@@ -758,12 +758,22 @@ installer's administrator token. Both halves report failure as failure: a non-ze
 wizard with the exit code and the transcript path (`%LOCALAPPDATA%\fusion-installer\`), and a failed uninstall leaves
 the entry in place for a retry. Re-running the EXE is the repair path; it recognises an installed version and either
 re-applies it or upgrades through the existing stop-then-install order.
+Setup creates **Fusion 设置** and **重启输入法后台** in the Fusion Start menu folder before
+removing the two former English links. Uninstall recognizes both sets and leaves unrelated files alone.
+The shell writes an ASCII staging name under the version directory so the menu names
+do not depend on the system code page. Run the standalone NSIS notice checks separately
+from the isolated runner in Windows PowerShell 5.1 with
+`tools/package/tests/installer-notices.tests.ps1 -WorkRoot $env:TEMP -MakeNsis 'C:\Program Files (x86)\NSIS\makensis.exe'`.
 
 Both halves run those scripts through the **native 64-bit Windows PowerShell** (`$WINDIR\Sysnative\…`; an NSIS
 installer is a 32-bit process, so `$SYSDIR` is redirected to SysWOW64 and would give the 32-bit shell, hence
 `Program Files (x86)`, the WOW64 registry view and the 32-bit `regsvr32`). The Host, tray and Settings stay x64.
+Both NSIS startup callbacks call `ImmDisableIME(-1)` before showing any UI to avoid loading
+the x86 TIP in setup itself. This is best effort and does not affect other applications.
 The installer refuses 32-bit Windows. After a successful uninstall the uninstaller
 deletes itself from the install root and then removes that root only if it is empty.
+When the folder remains, it shows the path for manual cleanup after a restart.
+Nothing is scheduled for deletion, so a reinstall before restart is safe.
 
 Both halves also set the **working directory to an empty directory** before starting PowerShell, never `$PLUGINSDIR`:
 NSIS unpacks its own plug-ins there, including a native `System.dll`, and `Add-Type` in `host-state.ps1` resolves the

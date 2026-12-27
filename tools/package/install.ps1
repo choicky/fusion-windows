@@ -406,18 +406,15 @@ try {
   }
   $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Fusion'
   New-Item -ItemType Directory -Force $startMenu | Out-Null
-  $shortcutPath = Join-Path $startMenu 'Restart FusionHost.lnk'
+  $links = Get-FusionShortcuts $startMenu
+  $shortcutPath = $links.Restart
   $powershellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $shell = New-Object -ComObject WScript.Shell
-  $shortcut = $shell.CreateShortcut($shortcutPath)
-  $shortcut.TargetPath = $powershellExe
-  $shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$restartScript`" -Pause"
-  $shortcut.WorkingDirectory = $versionDir
-  $shortcut.IconLocation = "$powershellExe,0"
-  $shortcut.Description = 'Restart the Fusion Host for this user and session'
-  $shortcut.Save()
+  $restartArguments = "-NoProfile -ExecutionPolicy Bypass -File `"$restartScript`" -Pause"
+  Save-FusionShortcut $shell $shortcutPath $versionDir $powershellExe $restartArguments `
+    'Restart the Fusion Host for this user and session'
   Write-Host "  $shortcutPath"
-  Write-Host "  -> $powershellExe $($shortcut.Arguments)"
+  Write-Host "  -> $powershellExe $restartArguments"
 
   $currentStep = 'settings-shortcut'
   Write-Step 'creating the Start Menu shortcut for Fusion Settings'
@@ -427,14 +424,10 @@ try {
   if (-not (Test-Path -LiteralPath $settingsExe)) {
     throw "the package does not contain bin\settings\FusionSettings.exe ($settingsExe)"
   }
-  $settingsShortcutPath = Join-Path $startMenu 'Fusion Settings.lnk'
-  $settingsShortcut = $shell.CreateShortcut($settingsShortcutPath)
-  $settingsShortcut.TargetPath = $settingsExe
-  $settingsShortcut.Arguments = ''
-  $settingsShortcut.WorkingDirectory = $versionDir
-  $settingsShortcut.IconLocation = "$settingsExe,0"
-  $settingsShortcut.Description = 'Configure Pinyin and Shuangpin through FusionHost'
-  $settingsShortcut.Save()
+  $settingsShortcutPath = $links.Settings
+  Save-FusionShortcut $shell $settingsShortcutPath $versionDir $settingsExe '' `
+    'Configure Pinyin and Shuangpin through FusionHost'
+  Remove-FusionShortcuts $startMenu -LegacyOnly
   Write-Host "  $settingsShortcutPath"
   Write-Host "  -> $settingsExe"
 
