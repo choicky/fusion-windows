@@ -110,7 +110,8 @@ if($taskCmakeVersion -match '4\.3\.1') {
   foreach($taskTool in $taskToolData.tools) {if($taskTool.name -eq 'cmake' -and $taskTool.os -eq 'windows') {$taskTool.version='4.3.1'}}
   $taskToolData | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $taskTools -Encoding UTF8
 }
-Invoke-Native (Join-Path $taskVcpkg 'vcpkg.exe') @('install','libuv:x64-windows','pthreads:x64-windows','gettext[tools]:x64-windows','ecm:x64-windows','boost-iostreams[core]:x64-windows','zstd:x64-windows','pkgconf:x64-windows','getopt-win32:x64-windows','dirent:x64-windows','boost-ptr-container:x64-windows','boost-bimap:x64-windows','boost-multi-index:x64-windows','boost-unordered:x64-windows','boost-container:x64-windows','--disable-metrics')
+Invoke-Native (Join-Path $taskVcpkg 'vcpkg.exe') @('install','libuv:x64-windows','pthreads:x64-windows','gettext[tools]:x64-windows','ecm:x64-windows','boost-iostreams[core]:x64-windows','zstd:x64-windows','pkgconf:x64-windows','getopt-win32:x64-windows','dirent:x64-windows','boost-ptr-container:x64-windows','boost-bimap:x64-windows','boost-multi-index:x64-windows','boost-unordered:x64-windows','boost-container:x64-windows',
+  'opencc:x64-windows','nlohmann-json:x64-windows',('--overlay-triplets='+(Join-Path $taskSupport 'triplets')),'--disable-metrics')
 $taskSuffix=$Configuration.ToLowerInvariant()
 $taskPrefix=Join-Path $WorkRoot ('runtime-'+$taskSuffix)
 $taskBuildRoot=Join-Path $WorkRoot ('native-build\'+$Configuration)

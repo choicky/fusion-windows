@@ -59,3 +59,41 @@ index 07bef4e..7e277b3 100644
  
      // Architecture A: English system/user lexicon + Chinese arc oracle +
      // Han resolver + orchestrator. Loaded once at addon init; a missing
+diff --git a/modules/chttrans/chttrans-opencc.cpp b/modules/chttrans/chttrans-opencc.cpp
+index 1204621..a3192f8 100644
+--- a/modules/chttrans/chttrans-opencc.cpp
++++ b/modules/chttrans/chttrans-opencc.cpp
+@@ -24,3 +24,7 @@ std::string OpenCCBackend::locateProfile(const std::string &profile) {
+         openCCStandardPath().locate(StandardPathsType::PkgData, profile);
+-    return profilePath.empty() ? profile : profilePath.string();
++    if (profilePath.empty()) {
++        return profile;
++    }
++    const auto bytes = profilePath.u8string();
++    return {bytes.begin(), bytes.end()};
+ }
+diff --git a/modules/chttrans/chttrans.cpp b/modules/chttrans/chttrans.cpp
+index f0d4b8c..ce49b9e 100644
+--- a/modules/chttrans/chttrans.cpp
++++ b/modules/chttrans/chttrans.cpp
+@@ -270,2 +270,4 @@ const Configuration *Chttrans::getConfig() const {
+     for (const auto &file : files) {
++        const auto bytes = file.first.u8string();
++        const std::string filename(bytes.begin(), bytes.end());
+         try {
+@@ -275,3 +277,4 @@ const Configuration *Chttrans::getConfig() const {
+             auto name = jv.at("name").get<std::string>();
+-            std::string description = file.first.stem();
++            const auto stem = file.first.stem().u8string();
++            std::string description(stem.begin(), stem.end());
+             if (!name.empty()) {
+@@ -280,6 +283,6 @@ const Configuration *Chttrans::getConfig() const {
+             }
+-            profiles.emplace_back(file.first, std::move(description));
++            profiles.emplace_back(filename, std::move(description));
+         } catch (const std::exception &e) {
+-            FCITX_WARN() << "Failed to parse " << file.first;
+-            profiles.emplace_back(file.first, file.first);
++            FCITX_WARN() << "Failed to parse " << filename;
++            profiles.emplace_back(filename, filename);
+         }
