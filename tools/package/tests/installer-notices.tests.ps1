@@ -15,6 +15,17 @@ Section
   StrCpy $0 0
 @ROOT@
   SetErrorLevel $0
+  StrCpy $6 "fixture"
+  StrCpy $R0 ""
+@MESSAGE@
+  StrCpy $1 $R0 4
+  StrCmp $1 "以下应用" +2
+    SetErrorLevel 2
+  StrCpy $R0 "info"
+@MESSAGE@
+  StrCpy $1 $R0 10
+  StrCmp $1 "info$\r$\n以下应用" +2
+    SetErrorLevel 3
 SectionEnd
 '@
 $start = $source.LastIndexOf('  RMDir "$INSTDIR"')
@@ -22,6 +33,9 @@ $block = $source.Substring($start, $source.IndexOf('SectionEnd', $start) - $star
 $box = 'MessageBox MB_OK|MB_ICONINFORMATION "部分程序文件仍被占用，留在 $INSTDIR，重启电脑后可以手动删除。" /SD IDOK'
 if (!$block.Contains($box)) { throw 'Missing leftover notice or silent default' }
 $probe = $probe.Replace('@ROOT@', $block.Replace($box, 'StrCpy $0 1'))
+$start = $source.LastIndexOf('      ${If} $R0 != ""')
+$end = $source.LastIndexOf('    ${EndIf}', $source.IndexOf('  stale_done:'))
+$probe = $probe.Replace('@MESSAGE@', $source.Substring($start, $end - $start))
 $file = Join-Path $dir.FullName 'notice.nsi'
 Set-Content -LiteralPath $file -Value $probe -Encoding UTF8
 & $MakeNsis /V2 $file
@@ -38,3 +52,4 @@ foreach ($expected in 0,1) {
   }
   Write-Host "PASS remaining directory = $expected"
 }
+Write-Host 'PASS stale holder text with and without guidance'
