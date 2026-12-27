@@ -34,8 +34,9 @@ diff --git a/im/pinyin/pinyin.h b/im/pinyin/pinyin.h
 index 07bef4e..7e277b3 100644
 --- a/im/pinyin/pinyin.h
 +++ b/im/pinyin/pinyin.h
-@@ -10,10 +10,11 @@
+@@ -10,11 +10,12 @@
  #include "customphrase.h"
+ #include "pinyin_public.h"
  #include "symboldictionary.h"
  #include "workerthread.h"
  #include <cstddef>

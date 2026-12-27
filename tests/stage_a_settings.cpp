@@ -101,7 +101,7 @@ void test_protocol() {
   // settings API 5 the QuickPhrase types and protocol 12 the entry exchange. API 7 adds save.
   static_assert(fusion::ipc::max_message_type ==
                 static_cast<std::uint8_t>(
-                    fusion::ipc::MessageType::SettingsSavePersonalDataResponse));
+                    fusion::ipc::MessageType::SettingsEditWordResponse));
 }
 
 void test_bounds() {

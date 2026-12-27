@@ -66,6 +66,10 @@ These are the properties the presentation may rely on, each covered by a check:
   draft until the user chooses to reload. The Host supplies built-ins, their display names and recent names.
   The expandable terminal list includes unused defaults without adding editable rules.
   CJK Extension B waits for 保存. Catalog and imported dictionary switches apply immediately.
+  Opening 词库 → 学过的词 requests the first page. Each edit takes effect immediately, including
+  each confirmed deletion in a batch. The first failure stops the batch and the page shows
+  the confirmed count. Export writes all words as UTF-8 text, one word and its tab-separated
+  reading per line. A changed result set interrupts export before replacing the selected file.
   The page InfoBar and the bottom status line share dictionary results, leaving the pending
   count and save confirmation intact. After a refused switch the page rereads the Host list
   and falls back to the last reported state if the list is unavailable.

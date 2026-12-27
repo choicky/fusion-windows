@@ -564,6 +564,51 @@ void HostServer::Connection::run() {
         pipe->disconnect_client();
       }
       break;
+    case MessageType::SettingsSearchWordsRequest:
+    case MessageType::SettingsEditWordRequest: {
+      if (!settings_capable || settings_client_api < user_words_api_version ||
+          frame->payload.size() > max_settings_payload) {
+        pipe->disconnect_client();
+        break;
+      }
+      detail::Reader reader{frame->payload.data(), frame->payload.size()};
+      std::string error;
+      auto status = SettingsStatus::Invalid;
+      if (frame->type == MessageType::SettingsSearchWordsRequest) {
+        auto query = reader.read_string();
+        auto offset = reader.read_u32();
+        auto limit = reader.read_u32();
+        auto revision = reader.read_u64();
+        WordPage page;
+        if (query && offset && limit && *limit && revision && (!*offset || *revision) &&
+            reader.at_end()) {
+          status = backend.settings_search_words(*query, *offset, *limit, *revision, page, error);
+        }
+        auto response = serialize_settings_status(status, {});
+        if (status == SettingsStatus::Ok) {
+          detail::write_u32(response, page.total);
+          detail::write_u64(response, page.revision);
+          for (const auto &[reading, word] : page.rows) {
+            detail::write_string(response, reading);
+            detail::write_string(response, word);
+          }
+        }
+        send_response(MessageType::SettingsSearchWordsResponse, response);
+      } else {
+        auto action = reader.read_u8();
+        auto reading = reader.read_string();
+        auto word = reader.read_string();
+        auto replacement = reader.read_string();
+        if (action && *action <= static_cast<std::uint8_t>(WordAction::Remove) && reading &&
+            word && replacement && reader.at_end()) {
+          status = backend.settings_edit_word(
+              {static_cast<WordAction>(*action), *reading, *word, *replacement}, error);
+        }
+        send_response(MessageType::SettingsEditWordResponse, serialize_settings_status(status, error));
+      }
+      close_after_settings_request = true;
+      break;
+    }
     case MessageType::SettingsSavePersonalDataRequest: {
       if (!settings_capable || settings_client_api < save_personal_data_api_version ||
           !frame->payload.empty()) {

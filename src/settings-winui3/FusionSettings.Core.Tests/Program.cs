@@ -81,6 +81,13 @@ internal static class Program
                                               punctuationExpectation).ConfigureAwait(false);
         }
 
+        if (args is ["--words", var wordsHome, var step])
+        {
+            if (!TryIsolatedEndpoint(out var wordsEndpoint))
+                return 2;
+            await BackupTests.WordsAsync(wordsEndpoint, wordsHome, step).ConfigureAwait(false);
+            return Harness.Report();
+        }
         if (args is ["--live-backup", var home])
         {
             if (!TryIsolatedEndpoint(out var backupEndpoint))
@@ -91,6 +98,7 @@ internal static class Program
         if (args is not ["--updates-only"])
         {
             BackupTests.Run();
+            await BackupTests.WordClientAsync().ConfigureAwait(false);
             await BackupTests.LiveTestsAsync().ConfigureAwait(false);
         }
         if (args is ["--backup-only"])

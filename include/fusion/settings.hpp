@@ -155,6 +155,20 @@ struct QuickPhraseSnapshot {
   bool operator==(const QuickPhraseSnapshot &) const = default;
 };
 
+enum class WordAction : std::uint8_t { Add, Change, Remove };
+struct WordEdit {
+  WordAction action;
+  std::string reading;
+  std::string word;
+  std::string replacement;
+};
+
+struct WordPage {
+  std::uint32_t total = 0;
+  std::uint64_t revision = 0;
+  std::vector<std::pair<std::string, std::string>> rows;
+};
+
 enum class SettingsStatus : std::uint8_t {
   Ok = 0,
   Error = 1,

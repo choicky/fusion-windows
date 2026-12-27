@@ -1384,6 +1384,26 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
     private void NoteIfConnectionLost<T>(SettingsResult<T> result) =>
         MarkDisconnected(result.Status, result.Error);
 
+    internal bool EditingWords { get; private set; }
+
+    internal async Task RunWordOperationAsync(Func<Task> action)
+    {
+        if (IsBusy)
+            return;
+        EditingWords = true;
+        if (!TryBeginOperation())
+        {
+            EditingWords = false;
+            return;
+        }
+        try { await action().ConfigureAwait(true); }
+        finally
+        {
+            EditingWords = false;
+            EndOperation();
+        }
+    }
+
     private bool TryBeginOperation()
     {
         lock (_operationGate)
