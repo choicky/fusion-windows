@@ -24,6 +24,10 @@ try {
   . (Join-Path $tools 'package-guard.ps1')
   $package = [IO.Path]::GetFullPath((Join-Path $CatalogDir '..\..\..'))
   $manifest = Get-Content -LiteralPath (Join-Path $package 'package.json') -Raw | ConvertFrom-Json
+  foreach ($path in 'bin\scel2org5.exe','licenses\runtime\fcitx5-chinese-addons-LGPL-2.1-or-later.txt') {
+    if ((Get-Item -LiteralPath (Join-Path $package $path)).Length -le 0) { throw "Empty $path" }
+  }
+  Write-Host 'PASS packaged SCEL converter and Chinese addons notice'
   $tip = Join-Path $package 'bin32\FusionTsf.dll'
   $commit = $manifest.sourceCommit
   Assert-FusionTipBinary $tip x86 $productVersion $commit

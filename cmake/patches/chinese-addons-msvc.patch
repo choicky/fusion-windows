@@ -126,3 +126,35 @@ index 409d897..0b80123 100644
                           "default"};
 -#endif
  );
+diff --git a/tools/CMakeLists.txt b/tools/CMakeLists.txt
+index dae5322..4f0b8ad 100644
+--- a/tools/CMakeLists.txt
++++ b/tools/CMakeLists.txt
+@@ -2,3 +2,4 @@ add_executable(scel2org5 scel2org5.cpp)
+
+-target_link_libraries(scel2org5 Fcitx5::Utils)
++find_package(getopt CONFIG REQUIRED)
++target_link_libraries(scel2org5 Fcitx5::Utils getopt::getopt_shared)
+ install(TARGETS scel2org5 DESTINATION ${CMAKE_INSTALL_BINDIR})
+diff --git a/tools/scel2org5.cpp b/tools/scel2org5.cpp
+index 2bcdba7..8a48472 100644
+--- a/tools/scel2org5.cpp
++++ b/tools/scel2org5.cpp
+@@ -46,2 +46,5 @@
+ #define le32toh(x) OSSwapLittleToHostInt32(x)
++#elif defined(_WIN32)
++#define le16toh(x) (x)
++#define le32toh(x) (x)
+ #else
+@@ -543,3 +546,3 @@ int main(int argc, char **argv) {
+
+-    UnixFD fd = UnixFD::own(open(argv[optind], O_RDONLY));
++    UnixFD fd = UnixFD::own(_open(argv[optind], _O_RDONLY | _O_BINARY));
+     if (!fd.isValid()) {
+@@ -571,2 +574,6 @@ int main(int argc, char **argv) {
+
++    pout->flush();
++    if (!*pout) {
++        return 1;
++    }
+     return 0;

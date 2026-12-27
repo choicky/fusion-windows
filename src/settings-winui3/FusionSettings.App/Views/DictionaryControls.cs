@@ -60,7 +60,7 @@ internal static class DictionaryControls
     });
 
     public static async Task<bool> ConfirmAsync(XamlRoot? root, string title, string primary,
-        string close, object? content = null)
+        string close, object? content = null, System.Threading.CancellationToken cancellation = default)
     {
         if (root is null)
             return false;
@@ -73,6 +73,7 @@ internal static class DictionaryControls
             CloseButtonText = close,
             DefaultButton = ContentDialogButton.Close,
         };
+        using var registration = cancellation.Register(dialog.Hide);
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 

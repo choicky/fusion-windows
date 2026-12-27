@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
     private bool _initialised;
     private string? _currentTag;
     private bool _closeDialogOpen;
+    internal event Action<AppWindowClosingEventArgs>? ClosingDuringImport;
 
     public MainWindow(SettingsWorkspace workspace)
     {
@@ -443,6 +444,11 @@ public sealed partial class MainWindow : Window
     private async void OnClosing(Microsoft.UI.Windowing.AppWindow sender,
                                  Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
+        // Finish private file cleanup before opening a possible unsaved-edits dialog.
+        ClosingDuringImport?.Invoke(args);
+        if (args.Cancel)
+            return;
+
         // A save is waiting for the Host to be free. Closing stops the wait rather than refusing
         // the close; a request already sent is awaited, because abandoning it would leave the
         // Host performing a write whose outcome nobody recorded.

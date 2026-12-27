@@ -403,6 +403,7 @@ try {
         $fusionBySuite.ctest[$key] = $profiles.CTest.USERPROFILE
     }
     $fusionBySuite.core[$contract.Fixtures.CorePipe] = $corePipe
+    $fusionBySuite.core[$contract.Fixtures.Stage4aPipe] = $corePipe
     $fusionBySuite.core[$contract.Fixtures.CoreProfile] = Split-Path -Parent $profiles.Core.USERPROFILE
 
     $backupPipe = New-PrivatePipe 'backup'
@@ -526,7 +527,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo 'src\fcitx\learned_snapshot.hpp') -Destination $snapshotSource.FullName
         $coreDll = Build-ManagedTarget 'core' $project 'FusionSettings.Core.Tests.dll' $profiles.Core
         $result = Invoke-WithHost 'Core' $profiles.Core $corePipe {
-            Invoke-Child 'core' $DotnetExe @($coreDll) $profiles.Core -CheckSdk
+            Invoke-Child 'core' $DotnetExe @($coreDll, '--with-scel', $packageRoot, (Join-Path $mirror 'bin\stage4a.exe')) $profiles.Core -CheckSdk
         }
         Read-CoreResults $result
         $export = Invoke-WithHost 'Backup' $profiles.Backup $backupPipe {
@@ -577,7 +578,7 @@ try {
         @{ Name = 'package-guard'; Count = 30; Arguments = @() }
         @{ Name = 'registration-state'; Count = 131; Arguments = @() }
         @{ Name = 'installer-shell'; Count = 9; Arguments = @() }
-        @{ Name = 'package-resources'; Count = 12; Arguments = @() }
+        @{ Name = 'package-resources'; Count = 13; Arguments = @() }
         @{ Name = 'relocated-package'; Count = 2; Arguments = @() }
         @{ Name = 'uninstall-cleanup'; Count = 3; Arguments = @('-WorkRoot', $profiles.Package.USERPROFILE) }
     )

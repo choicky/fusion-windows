@@ -54,16 +54,21 @@ internal static class Program
             return Harness.Report();
         }
 
-        if (args is ["--dictionary-only"])
+        if (args is ["--dictionary-only"] or ["--with-scel" or "--scel-only", _, _])
         {
-            if (!TryIsolatedEndpoint(out _) ||
-                string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FUSION_SETTINGS_GLOBAL_PROFILE")))
+            if (!TryIsolatedEndpoint(out var isolated) ||
+                Environment.GetEnvironmentVariable("FUSION_SETTINGS_GLOBAL_PROFILE") is not { } homeRoot ||
+                string.IsNullOrWhiteSpace(homeRoot))
             {
                 Console.Error.WriteLine("Set the isolated dictionary Host endpoint and profile.");
                 return 2;
             }
-            await DictionarySectionAsync().ConfigureAwait(false);
-            return Harness.Report();
+            if (args[0] == "--dictionary-only")
+                await DictionarySectionAsync().ConfigureAwait(false);
+            else
+                await ScelTests.RunAsync(isolated, homeRoot, args[1], args[2]).ConfigureAwait(false);
+            if (args[0] != "--with-scel")
+                return Harness.Report();
         }
 
         // A post-restart check is a different run on purpose: the Host has been stopped and

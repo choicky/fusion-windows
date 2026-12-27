@@ -118,6 +118,11 @@ Packaging verifies the upstream checkout and records the built revision in
 
 The native build stages the pin-verified MoQi table, English lexicon and mixed
 phrase table, and builds the addons zh_CN catalog alongside the core catalogs.
+The Windows patch builds the pinned addons' `scel2org5.exe` with the existing getopt
+dependency, binary input and a final output-stream check. Rebuild the native runtime
+before packaging. The converter ships in `bin` beside its DLLs under the Chinese
+addons LGPL notice. Settings launches it for local files only. The isolated runner
+uses generated fixtures and verifies lookup through the packaged Host.
 It also stages the pinned OpenCC DLL, profile dictionaries and notices for chttrans.
 Use `-TraditionalMatrix` with the isolated runner to check packaged output and learning.
 A matching profile in the user's `opencc` directory takes precedence in Fcitx, so the

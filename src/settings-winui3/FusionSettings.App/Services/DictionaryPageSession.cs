@@ -51,6 +51,7 @@ internal sealed class DictionaryPageSession
     }
 
     public static string PackageRoot => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."));
+    public ScelConversion NewScelConversion() => new(PackageRoot, cacheRoot);
     public SettingsClient Client { get; }
     internal string? ReleaseTag { get; }
     public CatalogResult Catalog { get; }
