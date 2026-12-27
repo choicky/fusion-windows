@@ -841,7 +841,7 @@ void test_version_refusals() {
               "settings request executed for matching handshake");
       raw.disconnect();
     }
-    require(fake->settings_get_selection_calls() == 3, "exactly three allowed settings reads ran");
+    require(fake->settings_get_selection_calls() == 4, "exactly four allowed settings reads ran");
     host.stop_and_join();
   }
 }
