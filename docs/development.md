@@ -758,6 +758,8 @@ installer's administrator token. Both halves report failure as failure: a non-ze
 wizard with the exit code and the transcript path (`%LOCALAPPDATA%\fusion-installer\`), and a failed uninstall leaves
 the entry in place for a retry. Re-running the EXE is the repair path; it recognises an installed version and either
 re-applies it or upgrades through the existing stop-then-install order.
+Setup creates **Fusion 设置** and **重启输入法后台** in the Fusion Start menu folder before
+removing the two former English links. Uninstall recognizes both sets and leaves unrelated files alone.
 
 Both halves run those scripts through the **native 64-bit Windows PowerShell** (`$WINDIR\Sysnative\…`; an NSIS
 installer is a 32-bit process, so `$SYSDIR` is redirected to SysWOW64 and would give the 32-bit shell, hence

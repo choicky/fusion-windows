@@ -103,7 +103,7 @@ VIAddVersionKey "LegalCopyright" "Fusion Windows"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "${PRODUCT_NAME} ${PRODUCT_VERSION} 安装完成"
-!define MUI_FINISHPAGE_TEXT "${PRODUCT_NAME} ${PRODUCT_VERSION} 已安装，Host 已在本会话中以普通权限启动。$\r$\n$\r$\n开始菜单的 Fusion 组里有 Fusion Settings 和 Restart FusionHost；托盘图标提供同样的入口。$\r$\n$\r$\n安装已启用本输入法，但不会强行把它设为当前输入法——请在 Windows 语言栏中选择 Fusion。"
+!define MUI_FINISHPAGE_TEXT "${PRODUCT_NAME} ${PRODUCT_VERSION} 已安装，Host 已在本会话中以普通权限启动。$\r$\n$\r$\n开始菜单的 Fusion 组里有 Fusion 设置和重启输入法后台；托盘图标提供同样的入口。$\r$\n$\r$\n安装已启用本输入法，但不会强行把它设为当前输入法——请在 Windows 语言栏中选择 Fusion。"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM

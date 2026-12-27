@@ -148,6 +148,26 @@ public static string SessionField(int field) {
 # The stop-event name the product Host creates: per user SID x session, in Local\.
 # The elevated scripts compute it from their own token, which under UAC is the same
 # user and session as the Host they must stop.
+function Get-FusionShortcuts([string]$Folder) {
+  @{
+    Settings = Join-Path $Folder 'Fusion 设置.lnk'
+    Restart = Join-Path $Folder '重启输入法后台.lnk'
+    Legacy = @((Join-Path $Folder 'Fusion Settings.lnk'), (Join-Path $Folder 'Restart FusionHost.lnk'))
+  }
+}
+
+function Remove-FusionShortcuts([string]$Folder, [switch]$LegacyOnly) {
+  $links = Get-FusionShortcuts $Folder
+  $paths = $links.Legacy
+  if (!$LegacyOnly) { $paths += $links.Settings, $links.Restart }
+  foreach ($path in $paths) {
+    if ([IO.File]::Exists($path)) {
+      [IO.File]::Delete($path)
+      Write-Host "  removed $path"
+    }
+  }
+}
+
 function Get-FusionStopEventName {
   $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $session = (Get-Process -Id $PID).SessionId

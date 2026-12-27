@@ -406,7 +406,8 @@ try {
   }
   $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Fusion'
   New-Item -ItemType Directory -Force $startMenu | Out-Null
-  $shortcutPath = Join-Path $startMenu 'Restart FusionHost.lnk'
+  $links = Get-FusionShortcuts $startMenu
+  $shortcutPath = $links.Restart
   $powershellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $shell = New-Object -ComObject WScript.Shell
   $shortcut = $shell.CreateShortcut($shortcutPath)
@@ -427,7 +428,7 @@ try {
   if (-not (Test-Path -LiteralPath $settingsExe)) {
     throw "the package does not contain bin\settings\FusionSettings.exe ($settingsExe)"
   }
-  $settingsShortcutPath = Join-Path $startMenu 'Fusion Settings.lnk'
+  $settingsShortcutPath = $links.Settings
   $settingsShortcut = $shell.CreateShortcut($settingsShortcutPath)
   $settingsShortcut.TargetPath = $settingsExe
   $settingsShortcut.Arguments = ''
@@ -435,6 +436,7 @@ try {
   $settingsShortcut.IconLocation = "$settingsExe,0"
   $settingsShortcut.Description = 'Configure Pinyin and Shuangpin through FusionHost'
   $settingsShortcut.Save()
+  Remove-FusionShortcuts $startMenu -LegacyOnly
   Write-Host "  $settingsShortcutPath"
   Write-Host "  -> $settingsExe"
 
