@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Fusion.Settings.Client;
 using Fusion.Settings.Model;
+using Fusion.Settings.Presentation;
 
 namespace Fusion.Settings.Workspace;
 
@@ -376,7 +377,8 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         (PresentationDraft?.PendingPaths.Count ?? 0) +
         Math.Max(PunctuationRowsDirty ? 1 : 0, PunctuationDraft?.PendingPaths.Count ?? 0) +
         (Methods?.HasChanges == true ? 1 : 0) + (CustomPhrases?.HasChanges == true ? 1 : 0) +
-        (QuickPhrases?.HasChanges == true ? 1 : 0) + (Applications?.HasChanges == true ? 1 : 0);
+        (QuickPhrases?.HasChanges == true ? 1 : 0) + (Applications?.HasChanges == true ? 1 : 0) +
+        (Output?.SwitchChanged == true ? 1 : 0) + (Output?.ProfileChanged == true ? 1 : 0);
 
     public bool HasChanges => PendingChangeCount != 0;
 
@@ -447,6 +449,8 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
             StatusText = preserveEdits ? "正在重新读取 Host 配置…" : "正在重新加载…";
             var loaded = await LoadAllAsync(recreateDrafts: !preserveEdits, cancellationToken)
                 .ConfigureAwait(true);
+            if (loaded && Output is not null && (!preserveEdits || !Output.HasChanges))
+                await ReadOutputAsync(cancellationToken).ConfigureAwait(true);
             if (loaded && Applications is not null && (!preserveEdits || !Applications.HasChanges))
                 await ReadApplicationsAsync(cancellationToken).ConfigureAwait(true);
             if (loaded && CustomPhrases is not null && (!preserveEdits || !CustomPhrases.HasChanges))
@@ -768,6 +772,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         PunctuationDraft?.RevertAll();
         ResetPunctuationRowsFromDraft();
         Methods?.Revert();
+        Output?.Revert();
         Applications?.Revert();
         if (Applications?.RequiresReload != true)
             ApplicationNotice = string.Empty;
@@ -1015,6 +1020,9 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
                     cancellationToken).ConfigureAwait(true));
             }
         }
+
+        if (Wants(only, PresentationMap.Traditional) && Output is { HasChanges: true } output)
+            Record(reports, busy, PresentationMap.Traditional, await SaveOutputAsync(output, cancellationToken));
 
         if (Wants(only, ApplicationSavePage) && Applications is { HasChanges: true } applications)
             Record(reports, busy, ApplicationSavePage, await SaveApplicationsAsync(applications, cancellationToken));

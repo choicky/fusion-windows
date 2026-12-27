@@ -118,6 +118,10 @@ Packaging verifies the upstream checkout and records the built revision in
 
 The native build stages the pin-verified MoQi table, English lexicon and mixed
 phrase table, and builds the addons zh_CN catalog alongside the core catalogs.
+It also stages the pinned OpenCC DLL, profile dictionaries and notices for chttrans.
+Use `-TraditionalMatrix` with the isolated runner to check packaged output and learning.
+A matching profile in the user's `opencc` directory takes precedence in Fcitx, so the
+Host refuses conversion for that run and Settings explains how to resolve it.
 The product build copies that locale tree into its data folder for both local
 testing and packaging.
 

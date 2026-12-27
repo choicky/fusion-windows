@@ -24,7 +24,7 @@ internal static class PersonalFiles
     [
         Config + "config", Config + "profile", Config + "conf/pinyin.conf",
         Config + "conf/punctuation.conf", Config + "conf/candidate-presentation.conf",
-        Config + "conf/fusion-application-state.conf",
+        Config + "conf/fusion-application-state.conf", Config + "conf/chttrans.conf",
     ];
     private static readonly string[] Words =
         [Dictionary, History, English, Custom, Quick, "punctuation/punc.mb.zh_CN"];

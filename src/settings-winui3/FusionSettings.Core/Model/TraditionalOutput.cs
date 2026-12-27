@@ -14,7 +14,8 @@ public sealed class TraditionalOutput
     public bool Enabled { get; internal set; }
     public int Profile { get; internal set; }
     public bool SwitchChanged => Enabled != _enabled;
-    public bool ProfileChanged => Profile != _index;
+    internal bool Repair { get; set; }
+    public bool ProfileChanged => Repair || Profile != _index;
     public bool HasChanges => SwitchChanged || ProfileChanged;
     public bool RequiresReload { get; internal set; }
 
@@ -53,6 +54,7 @@ public sealed class TraditionalOutput
     internal void Revert()
     {
         Enabled = _enabled;
+        Repair = false;
         Profile = _index;
     }
 }

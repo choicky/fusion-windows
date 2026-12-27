@@ -4,10 +4,17 @@ namespace Fusion.Settings.Presentation;
 
 public static partial class PresentationMap
 {
+    public const string Traditional = "输出繁体中文";
+    public const string Standard = "繁体标准";
+    public const string OutputUnavailable = "无法使用繁体转换，请检查安装包中的转换数据。";
+    public const string OutputConflict = "繁体设置已在别处修改。草稿已保留，请重新加载。";
+    public const string ReloadOutput = "重新加载繁体设置（放弃本项修改）";
+
     private static PrimaryOptionPlacement[] InputPlacements() =>
     [
         Place(OptionDomain.Pinyin, "ShuangpinProfile", PageInput, InputMethods, 10, "双拼方案", "自然码、小鹤、微软等。", labels: new Dictionary<string, string> { ["Ziranma"] = "自然码", ["MS"] = "微软", ["Ziguang"] = "紫光", ["ABC"] = "智能ABC", ["Zhongwenzhixing"] = "中文之星", ["PinyinJiajia"] = "拼音加加", ["Xiaohe"] = "小鹤", ["GB"] = "国标", ["Custom"] = "自定义" }),
         Place(OptionDomain.Pinyin, "ShowShuangpinMode", PageInput, InputMethods, 20, "显示双拼提示", "在候选中提示双拼对应的全拼。"),
+        Place(OptionDomain.Pinyin, "Chttrans", PageInput, InputMethods, 30, Traditional, null),
         Place(OptionDomain.Pinyin, "Prediction", PageInput, InputCandidates, 20, "联想", "上屏后根据刚输入的词推荐下一个词。"),
         Place(OptionDomain.Pinyin, "PredictionSize", PageInput, InputCandidates, 30, "联想候选数量", null, dependency: PredictionOff()),
         Place(OptionDomain.Pinyin, "KeepCurrentContext", PageInput, InputCandidates, 40, "联想时保留已输入内容", null, dependency: PredictionOff()),

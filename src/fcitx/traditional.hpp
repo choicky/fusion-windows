@@ -33,8 +33,10 @@ inline std::string validate(const fcitx::RawConfig &raw, bool exists, std::size_
       return field ? *field : std::string{};
     };
     const auto file = value("OpenCCS2TProfile");
-    if (exists && (value("Engine") != "OpenCC" ||
-                   (value("OpenCCT2SProfile") != "default" && value("OpenCCT2SProfile") != reverse)))
+    // Upstream comments out options equal to their defaults on shutdown.
+    const auto backProfile = value("OpenCCT2SProfile");
+    if (exists && ((raw.valueByPath("Engine") && value("Engine") != "OpenCC") ||
+                   (!backProfile.empty() && backProfile != "default" && backProfile != reverse)))
       return invalid;
     if (auto keys = raw.get("Hotkey")) {
       for (const auto &key : keys->subItems())
@@ -42,7 +44,7 @@ inline std::string validate(const fcitx::RawConfig &raw, bool exists, std::size_
           return invalid;
     }
     index = 0;
-    if (exists && file != "default") {
+    if (exists && !file.empty() && file != "default") {
       while (index < std::size(profiles) && file != profiles[index].file)
         ++index;
       if (index == std::size(profiles)) {

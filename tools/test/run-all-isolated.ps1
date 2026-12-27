@@ -20,6 +20,10 @@ Parent directory for new run roots, logs and result files.
 Full path to the .NET SDK executable. An unavailable SDK fails its dependent suites.
 .PARAMETER ExpectedCommit
 Full release commit SHA. If supplied, any mismatch or dirty worktree refuses the run.
+.PARAMETER TraditionalBaseline
+Optional extracted baseline package for interleaved timings with TraditionalMatrix.
+.PARAMETER TraditionalMatrix
+Check all packaged output standards, restart, learning and damaged fixtures over private pipes.
 .PARAMETER FullKeyMatrix
 Run the existing full key matrix after the baseline.
 .PARAMETER Soak
@@ -46,6 +50,8 @@ param(
     [Parameter(Mandatory = $true)][string]$OutputRoot,
     [Parameter(Mandatory = $true)][string]$DotnetExe,
     [string]$ExpectedCommit = '',
+    [string]$TraditionalBaseline = '',
+    [switch]$TraditionalMatrix,
     [switch]$FullKeyMatrix,
     [switch]$Soak,
     [switch]$RelocatedMatrix
@@ -487,6 +493,12 @@ try {
         $names = @(($relocated.Out | ConvertFrom-Json).tests).name
         if (($names -join ',') -cne ($inventory.name -join ',')) { throw 'CTest run-root inventory changed.' }
         if (!$packageOK) { throw 'The CTest Host package is unavailable.' }
+        if ($TraditionalMatrix) {
+            try {
+                . (Join-Path $PSScriptRoot 'traditional.ps1')
+                Test-TraditionalMatrix
+            } catch { Add-Failure 'traditional' $_.Exception.Message }
+        }
         $ctestResult = Invoke-WithHost 'CTest' $profiles.CTest $ctestPipe {
             Invoke-Child 'ctest' $ctest @('--test-dir', $mirror, '-C', 'Release', '--parallel', '1',
                 '--output-on-failure', '--output-junit', (Join-Path $runRoot 'ctest.junit.xml')) $profiles.CTest

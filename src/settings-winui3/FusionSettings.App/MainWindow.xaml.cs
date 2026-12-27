@@ -107,7 +107,10 @@ public sealed partial class MainWindow : Window
 
         Trace.Write("load begin");
         if (await _workspace.InitializeAsync().ConfigureAwait(true))
+        {
             await _workspace.ReloadApplicationsAsync();
+            await _workspace.ReloadOutputAsync();
+        }
         Trace.Write("load end");
         await new BackupSection(_workspace, PageHost).CheckRecoveryAsync();
         RefreshCurrentPage();
@@ -335,8 +338,13 @@ public sealed partial class MainWindow : Window
     {
         // Reconnect through the workspace, which preserves pending edits when drafts exist and
         // creates them when the first load never succeeded.
-        if (await _workspace.RetryAsync().ConfigureAwait(true) && _workspace.Applications is null)
-            await _workspace.ReloadApplicationsAsync();
+        if (await _workspace.RetryAsync().ConfigureAwait(true))
+        {
+            if (_workspace.Applications is null)
+                await _workspace.ReloadApplicationsAsync();
+            if (_workspace.Output is null)
+                await _workspace.ReloadOutputAsync();
+        }
         UpdateStatus();
         RefreshCurrentPage();
     }
