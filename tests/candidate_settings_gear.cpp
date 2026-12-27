@@ -82,6 +82,7 @@ void TextService::on_candidate_hit(void *, std::uint64_t, CandidateAction, std::
   std::fprintf(stderr, "candidate_settings_gear: a gear click retargeted a candidate\n");
   std::abort();
 }
+void TextService::note_layout_change(void *, std::uint64_t) {}
 void TextService::place_candidate_from_anchor(void *, std::uint64_t) {}
 void TextService::note_candidate_capacity(void *, std::uint64_t, int) {}
 void TextService::on_candidate_settings_request(void *entry, std::uint64_t generation) {

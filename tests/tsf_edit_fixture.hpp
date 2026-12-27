@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <functional>
 #include <string_view>
 
 // The existing registry fixture supplies COM identity and context lifetime.
@@ -141,6 +142,7 @@ class ContextView final : public TestCom<ITfContextView> {
 public:
   RECT text_ext{100, 100, 160, 124};
   HWND window = nullptr;
+  std::function<void()> feedback;
   bool text_ext_ok = true;
   STDMETHODIMP GetRangeFromPoint(TfEditCookie, const POINT *, DWORD, ITfRange **out) override {
     if (out != nullptr)
@@ -154,6 +156,8 @@ public:
     if (!text_ext_ok)
       return E_FAIL;
     *rect = text_ext;
+    if (feedback)
+      feedback();
     return S_OK;
   }
   STDMETHODIMP GetScreenExt(RECT *rect) override {
@@ -171,6 +175,7 @@ public:
 };
 
 class EditingContext final : public Context,
+                             public ITfSource,
                              public ITfContextComposition,
                              public ITfInsertAtSelection,
                              public ITfCompartmentMgr {
@@ -194,9 +199,28 @@ public:
   unsigned write_async_requests = 0;
   unsigned read_async_requests = 0;
   unsigned insertions = 0;
+  ITfTextLayoutSink *layout_sink = nullptr;
+  STDMETHODIMP AdviseSink(REFIID iid, IUnknown *sink, DWORD *cookie) override {
+    if (iid != IID_ITfTextLayoutSink || layout_sink)
+      return E_NOINTERFACE;
+    *cookie = 1;
+    return sink->QueryInterface(IID_PPV_ARGS(&layout_sink));
+  }
+  STDMETHODIMP UnadviseSink(DWORD) override {
+    if (layout_sink)
+      layout_sink->Release();
+    layout_sink = nullptr;
+    return S_OK;
+  }
+  void layout() {
+    if (layout_sink)
+      layout_sink->OnLayoutChange(this, TF_LC_CHANGE, &view);
+  }
 
   STDMETHODIMP QueryInterface(REFIID iid, void **out) override {
-    if (iid == __uuidof(ITfContextComposition))
+    if (iid == IID_ITfSource)
+      *out = static_cast<ITfSource *>(this);
+    else if (iid == __uuidof(ITfContextComposition))
       *out = static_cast<ITfContextComposition *>(this);
     else if (iid == __uuidof(ITfInsertAtSelection))
       *out = static_cast<ITfInsertAtSelection *>(this);

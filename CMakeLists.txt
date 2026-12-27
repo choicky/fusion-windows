@@ -311,7 +311,7 @@ if(BUILD_TESTING)
       target_link_libraries(candidate_refresh PRIVATE MockBackend ole32 advapi32 user32 gdi32)
     endif()
     add_test(NAME candidate_refresh_ownership COMMAND candidate_refresh ownership)
-    foreach(mode dpi_key dpi_action reverse posted two_changes)
+    foreach(mode dpi_key dpi_action reverse posted two_changes feedback burst)
       add_test(NAME candidate_refresh_${mode} COMMAND candidate_refresh ${mode})
     endforeach()
 

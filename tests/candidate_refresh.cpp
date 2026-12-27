@@ -216,6 +216,139 @@ void send_candidate_action(EditFixture &f, CandidateAction action) {
   f.service.on_candidate_hit(f.entry, f.entry->generation, action, -1);
 }
 
+EditingContext *moving_store = nullptr;
+WNDPROC previous_proc = nullptr;
+LRESULT CALLBACK track_move(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_WINDOWPOSCHANGING && !(reinterpret_cast<WINDOWPOS *>(lp)->flags & SWP_NOMOVE))
+    moving_store->layout();
+  return CallWindowProcW(previous_proc, hwnd, msg, wp, lp);
+}
+
+void latency() {
+  Fixture f;
+  f.show_page();
+  LARGE_INTEGER freq{}, start{}, end{};
+  QueryPerformanceFrequency(&freq);
+  std::vector<double> samples;
+  for (int i = 0; i < 550; ++i) {
+    QueryPerformanceCounter(&start);
+    send_key(f, 'n');
+    QueryPerformanceCounter(&end);
+    if (i >= 50)
+      samples.push_back(1e6 * static_cast<double>(end.QuadPart - start.QuadPart) /
+                        static_cast<double>(freq.QuadPart));
+    pump_messages();
+  }
+  std::sort(samples.begin(), samples.end());
+  std::printf("500 page keys us median=%.2f p95=%.2f\n", samples[250], samples[474]);
+}
+
+void layout_burst() {
+  for (int stop = 0; stop < 5; ++stop) {
+    Fixture f;
+    auto &store = f.fixture.context;
+    store.view.text_ext = RECT{100, 100, 160, 124};
+    f.show_page();
+    auto &popup = *f.fixture.entry->candidates;
+    const HWND new_owner = stop == 4 ? make_owner_window() : nullptr;
+    if (stop == 4) {
+      require(new_owner != nullptr, "second view owner");
+      store.view.window = new_owner;
+    }
+    store.layout();
+    CHECK(store.grant_one());
+    MSG msg{};
+    CHECK((stop == 4) == !!PeekMessageW(&msg, popup.window(), CandidateView::reposition_message,
+                        CandidateView::reposition_message, PM_NOREMOVE));
+    for (int i = 0; i < 100; ++i) {
+      store.view.text_ext = RECT{100, 100 + i, 160 + i, 124 + i};
+      store.layout();
+    }
+    if (stop == 1)
+      f.fixture.service.OnSetFocus(FALSE);
+    if (stop == 2)
+      f.fixture.service.OnPopContext(&store);
+    if (stop == 3)
+      popup.destroy();
+    const auto until = GetTickCount64() + 100;
+    while (GetTickCount64() < until) {
+      pump_messages();
+      store.grant_one();
+      Sleep(1);
+    }
+    if (stop == 0 || stop == 4) {
+      CHECK(store.read_async_requests == 2);
+      CHECK(popup.visible());
+      CHECK(f.fixture.entry->candidate_anchor.x == 259);
+      CHECK(f.fixture.entry->candidate_anchor.y == 223);
+      if (new_owner) {
+        CHECK(popup.owner() == new_owner);
+        DestroyWindow(new_owner);
+      }
+    } else {
+      CHECK(store.read_async_requests == 1);
+      if (stop == 2)
+        CHECK(store.layout_sink == nullptr);
+      else
+        CHECK(!popup.visible());
+    }
+  }
+}
+
+void feedback() {
+  for (int cause = 0; cause < 4; ++cause) {
+    Fixture f;
+    auto &store = f.fixture.context;
+    store.view.text_ext = RECT{100, 100, 160, 124};
+    f.show_page();
+    pump_messages();
+    auto &page = *f.fixture.entry->candidates;
+    HWND hwnd = page.window();
+    require(store.layout_sink != nullptr, "layout sink advised");
+    moving_store = &store;
+    if (cause == 2)
+      previous_proc = reinterpret_cast<WNDPROC>(
+          SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(track_move)));
+    if (cause == 0 || cause == 3)
+      store.view.feedback = [&] {
+        if (cause == 3)
+          OffsetRect(&store.view.text_ext, store.view.text_ext.left == 110 ? 1 : -1, 0);
+        store.layout();
+      };
+    OffsetRect(&store.view.text_ext, 10, 5);
+    store.layout();
+    InvalidateRect(hwnd, nullptr, FALSE);
+    PostMessageW(hwnd, WM_KEYDOWN, VK_F24, 0);
+    bool paint = false, key = false;
+    unsigned grants = 0;
+    const auto until = GetTickCount64() + 300;
+    while (GetTickCount64() < until) {
+      if (store.grant_one()) {
+        ++grants;
+        if (cause == 1)
+          store.layout();
+      }
+      MSG message{};
+      if (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        if (message.hwnd == hwnd) {
+          paint |= message.message == WM_PAINT;
+          key |= message.message == WM_KEYDOWN;
+        }
+        DispatchMessageW(&message);
+      } else {
+        Sleep(1);
+      }
+    }
+    if (cause == 2)
+      SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(previous_proc));
+    moving_store = nullptr;
+    std::printf("cause=%d grants=%u paint=%d key=%d visible=%d\n", cause, grants, paint, key,
+                page.visible());
+    CHECK(grants >= 2 && grants <= 22);
+    CHECK(paint && key && page.visible());
+  }
+}
+
 void run_dpi_key() {
   Fixture f;
   prepare_scroll(f, 96, 600);
@@ -497,7 +630,13 @@ int main(int argc, char **argv) {
   fusion::tsf::CandidateView::set_default_tray_bridge(fusion::tsf::CandidateView::no_tray_bridge());
   try {
     const std::string mode = argv[1];
-    if (mode == "ownership")
+    if (mode == "latency")
+      fusion::test::latency();
+    else if (mode == "burst")
+      fusion::test::layout_burst();
+    else if (mode == "feedback")
+      fusion::test::feedback();
+    else if (mode == "ownership")
       fusion::test::ownership();
     else if (mode == "dpi_key")
       fusion::test::run_dpi_key();

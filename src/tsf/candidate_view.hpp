@@ -148,6 +148,11 @@ public:
   // `window()` is — a check can drive it without waiting for TSF to raise the change.
   static constexpr UINT reposition_message = WM_APP + 1;
   void request_reposition();
+  bool admit_layout_probe();
+  void cancel_layout_timer();
+  bool placed_at(POINT point, HWND owner) const {
+    return visible() && owner_ == owner && anchor_.x == point.x && anchor_.y == point.y;
+  }
 
   // The measured text height the current font produces at the current DPI, and the
   // geometry that was laid out from it. Read by the geometry checks for the same reason
@@ -255,6 +260,10 @@ private:
   bool press_recorded_ = false;
   PanelHit press_target_{};
   CandidatePalette palette_{};
+  static constexpr UINT_PTR layout_timer_id = 2;
+  ULONGLONG next_layout_probe_ = 0;
+  bool layout_timer_armed_ = false;
+  bool layout_requested_ = false;
   HWND hwnd_ = nullptr;
   CandidateEmoji emoji_;
   HFONT font_ = nullptr;

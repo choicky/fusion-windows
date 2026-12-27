@@ -35,6 +35,7 @@
 
 namespace fusion::tsf {
 void TextService::on_candidate_hit(void *, std::uint64_t, CandidateAction, std::int32_t) {}
+void TextService::note_layout_change(void *, std::uint64_t) {}
 void TextService::place_candidate_from_anchor(void *, std::uint64_t) {}
 #ifdef R75_BENCH_HAS_CAPACITY
 void TextService::note_candidate_capacity(void *, std::uint64_t, int) {}
