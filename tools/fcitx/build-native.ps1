@@ -152,13 +152,13 @@ $taskMoqiTable=Get-PinnedDownload $WorkRoot 'moqima_gb18030.txt' $taskMoqiUrl $t
 $taskMoqiTargetDir=Join-Path $taskChineseBuild 'chinese\modules\pinyinhelper'
 New-Item -ItemType Directory -Force $taskMoqiTargetDir | Out-Null
 Copy-Item -LiteralPath $taskMoqiTable -Destination (Join-Path $taskMoqiTargetDir 'moqima_gb18030.txt') -Force
-Invoke-Native 'cmake' (@('-S',(Join-Path $taskSupport 'chinese'),'-B',$taskChineseBuild)+$taskCommon+@('-DENABLE_TEST=OFF','-DENABLE_GUI=OFF','-DENABLE_BROWSER=OFF','-DENABLE_OPENCC=OFF','-DENABLE_CLOUDPINYIN=OFF','-DENABLE_DATA=OFF','-DENABLE_TOOLS=OFF','-DBUILD_SHARED_FCITX_ADDON=OFF'))
-Invoke-Native 'cmake' @('--build',$taskChineseBuild,'--parallel','8','--target','pinyin','pinyinhelper','punctuation','py-stroke-extract','py-table-extract','chinese/im/pinyin/pinyin-addon.conf','chinese/im/pinyin/pinyin.conf','chinese/im/pinyin/shuangpin.conf','chinese/modules/punctuation/punctuation.conf','chinese/modules/pinyinhelper/pinyinhelper.conf')
+Invoke-Native 'cmake' (@('-S',(Join-Path $taskSupport 'chinese'),'-B',$taskChineseBuild)+$taskCommon+@('-DENABLE_TEST=OFF','-DENABLE_GUI=OFF','-DENABLE_BROWSER=OFF','-DENABLE_OPENCC=ON','-DENABLE_CLOUDPINYIN=OFF','-DENABLE_DATA=OFF','-DENABLE_TOOLS=OFF','-DBUILD_SHARED_FCITX_ADDON=OFF'))
+Invoke-Native 'cmake' @('--build',$taskChineseBuild,'--parallel','8','--target','chttrans','chinese/modules/chttrans/chttrans.conf','pinyin','pinyinhelper','punctuation','py-stroke-extract','py-table-extract','chinese/im/pinyin/pinyin-addon.conf','chinese/im/pinyin/pinyin.conf','chinese/im/pinyin/shuangpin.conf','chinese/modules/punctuation/punctuation.conf','chinese/modules/pinyinhelper/pinyinhelper.conf')
 Write-Output '[4/5] Assembling the runtime tree'
 $taskData=Join-Path $taskPrefix 'data\fcitx5'
 foreach($taskDirectory in @($taskData,(Join-Path $taskData 'addon'),(Join-Path $taskData 'inputmethod'),(Join-Path $taskData 'pinyin'),(Join-Path $taskData 'pinyinhelper'),(Join-Path $taskData 'punctuation'),(Join-Path $taskPrefix 'data\libime'),(Join-Path $taskPrefix 'lib\libime'),(Join-Path $taskPrefix 'include\Fcitx5\Punctuation'))) {New-Item -ItemType Directory -Force $taskDirectory | Out-Null}
 Copy-Item (Join-Path $taskPrefix 'share\fcitx5\*') $taskData -Recurse -Force
-foreach($taskAddon in @('pinyin','pinyinhelper','punctuation')) {Copy-Item (Join-Path $taskChineseBuild ('lib\'+$taskAddon+'.lib')) (Join-Path $taskPrefix 'lib\fcitx5') -Force}
+foreach($taskAddon in @('pinyin','pinyinhelper','punctuation','chttrans')) {Copy-Item (Join-Path $taskChineseBuild ('lib\'+$taskAddon+'.lib')) (Join-Path $taskPrefix 'lib\fcitx5') -Force}
 # The punctuation addon exports one addon function beyond the Fcitx base interface: the
 # checked map save. Its declaration is staged next to the Fcitx5/Core headers so the Host
 # compiles against the exact signature of the .lib it links, instead of repeating it.
@@ -193,6 +193,28 @@ Copy-Item (Join-Path $taskChinese 'im\pinyin\english_lexicon.tsv') (Join-Path $t
 Copy-Item -LiteralPath $taskMoqiTable -Destination (Join-Path $taskData 'pinyinhelper\moqima_gb18030.txt') -Force
 Copy-Item (Join-Path $taskChineseBuild 'chinese\modules\pinyinhelper\*.mb') (Join-Path $taskData 'pinyinhelper') -Force
 Copy-Item (Join-Path $taskChinese 'modules\punctuation\punc.mb.*') (Join-Path $taskData 'punctuation') -Force
+# Keep the stock OpenCC data closure with the native runtime. Config.cpp embeds the schema.
+$taskShare = Join-Path $taskVcpkg 'installed\x64-windows\share'
+$taskOpenCC = Join-Path $taskShare 'opencc'
+$taskProfiles = @(Select-String -Path (Join-Path $taskRepoRoot 'src\fcitx\traditional_profiles.inc') -Pattern '^\{"([a-z0-9]+\.json)"' |
+  ForEach-Object { $_.Matches[0].Groups[1].Value })
+if (!$taskProfiles.Count) { throw 'No OpenCC profiles' }
+$taskProfiles += 'tw2s.json' # chttrans loads the reverse converter too
+$taskDictionaries = foreach ($file in $taskProfiles) {
+  (Select-String -LiteralPath (Join-Path $taskOpenCC $file) -Pattern '"file"\s*:\s*"([^"]+\.ocd2)"' -AllMatches).Matches |
+    ForEach-Object { $_.Groups[1].Value }
+}
+$taskOpenCCData = Join-Path $taskPrefix 'data\opencc'
+New-Item -ItemType Directory -Force $taskOpenCCData | Out-Null
+foreach ($file in ($taskProfiles + $taskDictionaries | Sort-Object -Unique)) {
+  Copy-Item -LiteralPath (Join-Path $taskOpenCC $file) -Destination $taskOpenCCData -Force
+}
+$taskNotices = Join-Path $taskPrefix 'share\opencc-notices'
+New-Item -ItemType Directory -Force $taskNotices | Out-Null
+foreach ($port in 'opencc','marisa-trie','darts-clone','rapidjson','tclap','nlohmann-json') {
+  Copy-Item -LiteralPath (Join-Path $taskShare "$port\copyright") -Destination (Join-Path $taskNotices "$port.txt") -Force
+}
+Copy-Item -LiteralPath (Join-Path $taskChineseBuild 'chinese\modules\chttrans\chttrans.conf') -Destination (Join-Path $taskData 'addon') -Force
 $taskNativeBin=Join-Path $taskVcpkg ('installed\x64-windows\'+$(if($Configuration -eq 'Debug') {'debug\bin'} else {'bin'}))
 Copy-Item (Join-Path $taskNativeBin '*.dll') (Join-Path $taskPrefix 'bin') -Force
 $env:PATH=(Join-Path $taskPrefix 'bin')+';'+$env:PATH

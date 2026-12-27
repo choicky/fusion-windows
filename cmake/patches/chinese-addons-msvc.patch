@@ -97,3 +97,31 @@ index f0d4b8c..ce49b9e 100644
 +            FCITX_WARN() << "Failed to parse " << filename;
 +            profiles.emplace_back(filename, filename);
          }
+diff --git a/modules/chttrans/chttrans.h b/modules/chttrans/chttrans.h
+index 409d897..0b80123 100644
+--- a/modules/chttrans/chttrans.h
++++ b/modules/chttrans/chttrans.h
+@@ -44,9 +44,12 @@
+ FCITX_CONFIG_ENUM(ChttransEngine, Native, OpenCC);
+-
++
++// MSVC rejects directives inside FCITX_CONFIGURATION arguments (C5101/C2059).
++// Windows builds only the OpenCC configuration, with both option groups present.
++#ifndef ENABLE_OPENCC
++#error Fusion for Windows requires OpenCC
++#endif
+ FCITX_CONFIGURATION(
+     ChttransConfig,
+-#ifdef ENABLE_OPENCC
+     fcitx::Option<ChttransEngine> engine{this, "Engine", _("Translate engine"),
+                                          ChttransEngine::OpenCC};
+-#endif
+     fcitx::Option<fcitx::KeyList> hotkey{
+@@ -55,3 +58,2 @@ FCITX_CONFIGURATION(
+         this, "EnabledIM", _("Enabled Input Methods")};
+-#ifdef ENABLE_OPENCC
+     fcitx::Option<std::string, fcitx::NoConstrain<std::string>,
+@@ -66,3 +68,2 @@ FCITX_CONFIGURATION(
+                          "default"};
+-#endif
+ );
