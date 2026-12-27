@@ -288,7 +288,10 @@ No TIP log pruning runs. Delete both logs after measurement. Share the archive
 only with people you trust to see the application names.
 Detail events trace key arrival → classification → ownership → backend verdict →
 edit-session request/outer/inner results → mutation/readback → terminal
-disposition, plus focus/context/fencing events. Diagnostics never change
+disposition, plus focus/context/fencing events. `LAYOUT_CHANGE reprobe=admitted` counts
+accepted asynchronous reads. Several notifications can share a read. A successful
+`ANCHOR_PROBE source=layout-change` can leave the popup in place, so a corresponding
+`CANDIDATE_VIEW` event is optional. Diagnostics never change
 behavior. `FusionTsfProfile.exe on|off|query` activates the fixture, restores the
 previous non-Fusion profile, or queries the active keyboard profile through TSF.
 After testing, restore normal input, then unregister and verify with
@@ -611,9 +614,13 @@ and no engine; a candidate or pager click reports the index+generation and the s
 through the same stale-entry fence the edit sessions use before dispatching. `dumpbin /dependents` confirms
 the TSF DLL links only Windows system libs plus `GDI32` — never Fcitx or LibIME; the engine stays solely in
 `FusionHost.exe`. The caret anchor is resolved inside the read-only probe session from the authoritative
-active view of the context itself (`ITfContext::GetActiveView`); a failing HRESULT, a null view or no active
-view is a presentation failure only — the page is hidden, never shown unanchored, and no engine semantic
-event is invented. Focus loss hides the displayed page in both `OnSetFocus` sinks (document-level and thread
+active view of the context itself (`ITfContext::GetActiveView`). On `TS_E_NOLAYOUT`, R46 retains this
+context's last good anchor. If no anchor resolves, the TIP defers the page in a hidden window.
+A layout change can place that page or move a visible one. R90 admits the first asynchronous read
+immediately and coalesces further notifications on the popup's low-priority timer, including those
+raised by the read itself. The last notification triggers a fresh check even if the previous anchor
+was unchanged. The same visible anchor and owner need no move, repaint or accessibility announcement.
+Key placement remains synchronous. Focus loss hides the displayed page in both `OnSetFocus` sinks (document-level and thread
 foreground): presentation only, the projected page, incarnation, records and Host binding all survive, and a
 normal dispatch after focus returns re-presents. `tests/stage5_candidates.cpp` locks the
 presentation-failure/focus invariants at the controller level. This is the first seam only because it needs

@@ -532,6 +532,8 @@ bool CandidateView::admit_layout_probe() {
   }
   // Arm before calling the store. Even a slow grant followed immediately by another
   // notification must give the queue a chance to dispatch paint and input first.
+  // The store fixture delivered over 1,000 grants in 300 ms and starved WM_PAINT.
+  // Budget at most 50 admissions per second per popup while following scroll and resize.
   constexpr UINT interval = 20;
   const auto now = GetTickCount64();
   const bool early = now < next_layout_probe_;
