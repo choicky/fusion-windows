@@ -67,18 +67,21 @@ internal sealed class PersonalArchive
         }
     }
 
+    internal static FileStream OpenLive(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+
     internal static PersonalArchive Capture(string root, string version, DictionaryNote[] dictionaries,
-        bool undo = false)
+        bool undo = false, string? snapshot = null)
     {
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var notes = new List<FileNote>();
         int budget = TotalLimit;
-        foreach (string name in PersonalFiles.Names(root))
+        foreach (string name in PersonalFiles.Names(root, snapshot))
         {
             if (files.Count >= CountLimit)
                 throw new BackupLimitException();
-            string path = PersonalFiles.Target(root, name);
-            using var input = File.OpenRead(path);
+            string path = PersonalFiles.Source(root, name, snapshot);
+            using var input = snapshot != null ? OpenLive(path) : File.OpenRead(path);
             if (input.Length > Math.Min(budget, FileLimit))
                 throw new BackupLimitException();
             byte[] data = ReadBytes(input, input.Length, Math.Min(budget, FileLimit));
@@ -117,15 +120,15 @@ internal sealed class PersonalArchive
                 throw new InvalidDataException();
     }
 
-    internal void Save(string destination)
+    internal void Save(string destination, bool replace = false, Action<Stream>? write = null)
     {
-        // Never overwrite a path chosen by another process or leave a partial backup there.
+        // Only the Save As dialog authorizes replacing a destination. Flush before publication.
         string temp = Path.Combine(Path.GetDirectoryName(destination)!, Guid.NewGuid().ToString("N") + ".tmp");
         using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
             try
             {
-                Write(output);
+                (write ?? Write)(output);
                 output.Flush(true);
             }
             catch
@@ -135,7 +138,7 @@ internal sealed class PersonalArchive
                 throw;
             }
         }
-        try { File.Move(temp, destination); }
+        try { File.Move(temp, destination, replace); }
         finally { File.Delete(temp); }
     }
 

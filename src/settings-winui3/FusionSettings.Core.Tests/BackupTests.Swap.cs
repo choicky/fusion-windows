@@ -45,6 +45,13 @@ internal static partial class BackupTests
 
     private sealed class Interruption : Exception { }
 
+    private static DamagedFileException ThrowsDamaged(string root)
+    {
+        try { PersonalArchive.Capture(root, Version, Catalog); }
+        catch (DamagedFileException error) { return error; }
+        throw new InvalidOperationException("damaged file accepted");
+    }
+
     private static void SwapTests()
     {
         Section("Stop, automatic backup, rename, rollback and recovery");
@@ -80,33 +87,21 @@ internal static partial class BackupTests
             Reset();
             string manual = Path.Combine(temp, "manual.zip");
             host.RefuseStop = true;
-            Check(Session().Export(manual, Catalog).Status == Outcome.StopFailedRunning && !File.Exists(manual),
-                "no export on stop failure");
             Check(Session().Restore(next, Groups.Both, Catalog).Status == Outcome.StopFailedRunning && Original()
-                && !Directory.Exists(backups) && host.Starts == 2, "refused stop writes nothing and checks for restart");
-            foreach (bool export in new[] { true, false })
+                && !Directory.Exists(backups) && host.Starts == 1 && host.Stops == 1, "refused stop writes nothing and checks for restart");
+            foreach (var (scenario, state, expected) in new[]
             {
-                foreach (var (scenario, state, expected) in new[]
-                {
-                    ("nonzero exit", Startup.Healthy, Outcome.StopFailedRestarted),
-                    ("exit after deadline", Startup.Healthy, Outcome.StopFailedRestarted),
-                    ("task not ready", Startup.Failed, Outcome.StopFailedStopped),
-                    ("worker gone after signal", Startup.Unknown, Outcome.StopFailedStopped),
-                })
-                {
-                    host = new FakeHost { RefuseStop = true, ExitOnRefusal = true, NextStart = state };
-                    var failure = export ? Session().Export(manual, Catalog) :
-                        Session().Restore(next, Groups.Both, Catalog);
-                    Check(failure.Status == expected && host.Starts == 1 && host.Stops == 1 && Original() &&
-                        !File.Exists(manual) && !journal.HasPending, scenario + (export ? " backup" : " restore"));
-                }
+                ("nonzero exit", Startup.Healthy, Outcome.StopFailedRestarted),
+                ("exit after deadline", Startup.Healthy, Outcome.StopFailedRestarted),
+                ("task not ready", Startup.Failed, Outcome.StopFailedStopped),
+                ("worker gone after signal", Startup.Unknown, Outcome.StopFailedStopped),
+            })
+            {
+                host = new FakeHost { RefuseStop = true, ExitOnRefusal = true, NextStart = state };
+                var failure = Session().Restore(next, Groups.Both, Catalog);
+                Check(failure.Status == expected && host.Starts == 1 && host.Stops == 1 && Original() &&
+                    !File.Exists(manual) && !journal.HasPending, scenario + " restore");
             }
-            host = new FakeHost();
-            Check(Session().Export(manual, Catalog).Status == Outcome.Done && host.Alive, "backup restarts");
-            using (var file = File.OpenRead(manual))
-                CheckSame(baseline, PersonalArchive.Read(file, Version));
-            Check(Session().Export(manual, Catalog).Status == Outcome.FileFailed && host.Alive,
-                "failure to save restarts without overwriting existing archive");
 
             int steps = 0;
             foreach (var groups in new[] { Groups.Settings, Groups.Words, Groups.Both })
@@ -209,8 +204,8 @@ internal static partial class BackupTests
                 string path = PersonalFiles.Target(root, name);
                 byte[] damaged = [0xff, 0x00, 0x7e];
                 File.WriteAllBytes(path, damaged);
-                var manualFailure = Session().Export(Path.Combine(temp, "broken.zip"), Catalog);
-                Check(manualFailure.Status == Outcome.InvalidFile && !string.IsNullOrEmpty(manualFailure.FileKind),
+                var manualFailure = ThrowsDamaged(root);
+                Check(!string.IsNullOrEmpty(manualFailure.Kind),
                     "manual backup identifies file kind");
                 var repaired = Session().Restore(baseline, Groups.Both, Catalog);
                 Check(repaired.Status == Outcome.Done && Original(), "repair damaged file");

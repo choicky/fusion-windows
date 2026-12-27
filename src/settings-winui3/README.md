@@ -11,7 +11,7 @@ of selected personal files during a confirmed restore.
 |---|---|
 | `FusionSettings.Core/` | Transport, framing, codecs, endpoint naming, connection/handshake, draft/baseline model, key and input-method models, and the workspace that routes edits, splits saves and reconciles uncertain writes |
 | `FusionSettings.Core.Tests/` | Focused checks plus real-Host checks over an isolated pipe |
-| `FusionSettings.App/` | The WinUI 3 window with eight entries, the key editor, schema-driven rows, application rules under `输入 → 中英文状态`, the zh_CN punctuation editor under `短语与符号`, and backup and manual version checking under `关于` |
+| `FusionSettings.App/` | The WinUI 3 window with nine entries, the key editor, schema-driven rows, application rules under `输入 → 中英文状态`, the zh_CN punctuation editor under `短语与符号`, `备份与恢复`, and manual version checking under `关于` |
 
 `FusionSettings.Core` targets `net10.0` and `net8.0`: the checks run on net10, the app on
 net8, which is the runtime it is published against.
@@ -26,11 +26,15 @@ does not download or install the update. Tests use a fake HTTP handler.
 
 ## Personal backup and restore
 
-Save or discard drafts first. Under **关于 → 备份与恢复**, choose a local folder for an
+Save or discard drafts first. Under **备份与恢复**, choose where to save an
 unencrypted ZIP or review one before replacing either group. The archive contains personal
 words and application names. Dictionaries are listed only. A verified catalog match supplies
-the version, otherwise the version is unknown. Finish typing first because the orderly stop
-discards unfinished input.
+the version, otherwise the version is unknown. Backup asks the running Host to save and copy learned data on the engine
+thread. Settings reads those copies under `%LOCALAPPDATA%\fusion-settings\backups\learned`
+and removes them after use. The Host clears leftovers before the next backup. English learning uses the last file
+written by the engine, so a previous failed English write can leave recent words out.
+A failed backup leaves the previous ZIP intact. Finish typing before a restore because
+its orderly stop discards unfinished input.
 
 `FusionSettings.Core/Backup/PersonalFiles.cs` maps the allowed Roaming files. The format-1
 `fusion.json` lists their sizes, hashes and dates. Validation runs before stopping the Host.

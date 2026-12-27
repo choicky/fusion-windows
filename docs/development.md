@@ -732,9 +732,10 @@ and both accept `-TranscriptPath <file>` so the whole run — including the part
 log. A version directory that a process still holds is kept and reported, never force-deleted; a `.ps1` call is checked
 with `$?`/`try`/`catch`, never with `$LASTEXITCODE` (a script call does not set it unless the callee calls `exit`).
 
-Settings and the Host check the exact IPC protocol version during Hello. Protocol 12 supports Settings API 1 through 6. Quick phrases require 5. API 6 adds configuration trees for application overrides and the session-only recent list. Only the application policy SetConfig takes Expected and Next trees. A stale baseline returns Conflict without changing any rule. The Host migrates ActiveByDefault to Chinese before recording the one-time marker in conf/fusion-application-state.conf. Relaunch components from the same build after upgrading.
+Settings and the Host check the exact IPC protocol version during Hello. Protocol 12 supports Settings API 1 through 7. API 7 adds a status-only reply to an empty save-personal-data request for live backup. Quick phrases require 5. API 6 adds configuration trees for application overrides and the session-only recent list. Only the application policy SetConfig takes Expected and Next trees. A stale baseline returns Conflict without changing any rule. The Host migrates ActiveByDefault to Chinese before recording the one-time marker in conf/fusion-application-state.conf. Relaunch components from the same build after upgrading.
 
-**Personal backup and restore (R82, D097).** The installed Settings client uses the restart mutex,
+**Personal backup and restore (R82, D097).** A manual backup uses API 7 to save and snapshot learned data
+on the engine thread. Only a restore uses the restart mutex,
 marker, `Stop-FusionHostOrderly` and logon task from the package. It never calls the restart
 script's force fallback. The user confirms loss of any uncommitted reading. A startup timeout
 leaves recovery pending. A later healthy reply allows keeping that completed swap. On a failed stop

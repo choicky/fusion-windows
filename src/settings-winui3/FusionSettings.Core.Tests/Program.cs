@@ -81,8 +81,18 @@ internal static class Program
                                               punctuationExpectation).ConfigureAwait(false);
         }
 
+        if (args is ["--live-backup", var home])
+        {
+            if (!TryIsolatedEndpoint(out var backupEndpoint))
+                return 2;
+            BackupTests.Packaged(backupEndpoint, home);
+            return Harness.Report();
+        }
         if (args is not ["--updates-only"])
+        {
             BackupTests.Run();
+            await BackupTests.LiveTestsAsync().ConfigureAwait(false);
+        }
         if (args is ["--backup-only"])
             return Harness.Report();
 

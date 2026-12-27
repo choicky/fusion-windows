@@ -292,8 +292,8 @@ internal static class IntegrationTests
                 $"raw SettingsHello({offered}) to the C++ Host returns version field 0");
             Harness.Check(BinaryPrimitives.ReadUInt64LittleEndian(payload.AsSpan(12, 8)) == 0UL,
                 $"raw SettingsHello({offered}) to the C++ Host returns session 0");
-            Harness.CheckEqual(6u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
-                $"raw SettingsHello({offered}) still reports settings API 6");
+            Harness.CheckEqual(7u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
+                $"raw SettingsHello({offered}) still reports settings API 7");
             Harness.CheckEqual((byte)SettingsStatus.VersionMismatch, payload[24],
                 $"raw SettingsHello({offered}) status is VersionMismatch");
         }
@@ -309,8 +309,8 @@ internal static class IntegrationTests
             Harness.Check(type == (byte)MessageType.SettingsHelloResponse &&
                 BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(8, 4)) == WireLimits.ProtocolVersion,
                 "raw C# SettingsHello(12, 6) succeeds against the C++ v12 Host");
-            Harness.CheckEqual(6u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
-                "matching raw handshake reports settings API 6");
+            Harness.CheckEqual(7u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
+                "matching raw handshake reports settings API 7");
             Harness.CheckEqual((byte)SettingsStatus.Ok, payload[24], "matching raw handshake status Ok");
         }
 

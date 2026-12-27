@@ -98,10 +98,10 @@ void test_protocol() {
   // A GetImList / GetSelection request is an empty payload; max_message_type must
   // admit the new response types so a bound Host accepts the frame. Dictionary
   // management (settings API 3) added six, settings API 4 the custom-phrase pair,
-  // settings API 5 the QuickPhrase types and protocol 12 the entry exchange.
+  // settings API 5 the QuickPhrase types and protocol 12 the entry exchange. API 7 adds save.
   static_assert(fusion::ipc::max_message_type ==
                 static_cast<std::uint8_t>(
-                    fusion::ipc::MessageType::EntryResponse));
+                    fusion::ipc::MessageType::SettingsSavePersonalDataResponse));
 }
 
 void test_bounds() {

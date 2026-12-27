@@ -564,6 +564,19 @@ void HostServer::Connection::run() {
         pipe->disconnect_client();
       }
       break;
+    case MessageType::SettingsSavePersonalDataRequest: {
+      if (!settings_capable || settings_client_api < save_personal_data_api_version ||
+          !frame->payload.empty()) {
+        pipe->disconnect_client();
+        break;
+      }
+      std::string error;
+      const auto status = backend.settings_save_personal_data(error);
+      send_response(MessageType::SettingsSavePersonalDataResponse,
+                    serialize_settings_status(status, error));
+      close_after_settings_request = true;
+      break;
+    }
     case MessageType::SettingsListQuickPhraseSetsRequest:
     case MessageType::SettingsReadQuickPhraseSetRequest:
     case MessageType::SettingsSaveQuickPhraseSetRequest:

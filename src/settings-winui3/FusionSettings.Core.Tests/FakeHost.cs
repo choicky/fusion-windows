@@ -234,6 +234,7 @@ internal sealed class FakeHost : IAsyncDisposable
     {
         var responseType = requestType switch
         {
+            MessageType.SettingsSavePersonalDataRequest => MessageType.SettingsSavePersonalDataResponse,
             MessageType.SettingsGetConfigRequest => MessageType.SettingsGetConfigResponse,
             MessageType.SettingsSetConfigRequest => MessageType.SettingsSetConfigResponse,
             MessageType.SettingsGetImListRequest => MessageType.SettingsGetImListResponse,

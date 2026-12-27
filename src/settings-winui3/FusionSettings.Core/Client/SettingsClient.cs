@@ -96,6 +96,12 @@ public sealed partial class SettingsClient
                                     MessageType.SettingsSelectInputMethodResponse,
                                     SettingsCodec.TryDecodeSelection, isMutation: true, cancellationToken);
 
+    internal Task<SettingsResult<bool>> SavePersonalDataAsync(CancellationToken cancellationToken) =>
+        RunAsync<bool>(MessageType.SettingsSavePersonalDataRequest, [],
+            MessageType.SettingsSavePersonalDataResponse,
+            static (ProtoReader reader, out bool saved) => saved = reader.AtEnd,
+            isMutation: true, cancellationToken);
+
     // Dictionary management. Each mutating call answers with the list it left behind, so a
     // caller never has to ask twice to know what the Host now sees.
     public Task<SettingsResult<DictionaryList>> ListDictionariesAsync(CancellationToken cancellationToken) =>

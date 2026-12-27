@@ -46,6 +46,7 @@
 #include <thread>
 #include <utility>
 #include <windows.h>
+#include "learned_snapshot.hpp"
 // R51: this header brings <windows.h> with it, so it belongs below the Fcitx and LibIME headers
 // and not with the repo's own includes above: PinyinFinal has a member named `IN`, which the
 // Windows headers define as a macro, and including Windows first breaks that enum
@@ -844,6 +845,50 @@ public:
   std::string state_method_;
 };
 
+// Both pinned safeSave writers create a separate temporary file before
+// replacing the destination. The two identities must differ even if their
+// times coincide. Close the old handle before save: on Windows even sharing
+// DELETE can prevent std::filesystem::rename from replacing its target.
+class LearnedFile {
+public:
+  explicit LearnedFile(const std::filesystem::path &path) : path_(path), before_(inspect(false)) {}
+
+  bool replaced() const {
+    const auto after = inspect(true);
+    return after && (!before_ || before_->dwVolumeSerialNumber != after->dwVolumeSerialNumber ||
+                     before_->nFileIndexHigh != after->nFileIndexHigh ||
+                     before_->nFileIndexLow != after->nFileIndexLow);
+  }
+
+private:
+  std::optional<BY_HANDLE_FILE_INFORMATION> inspect(bool verify) const {
+    const auto file = CreateFileW(path_.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+      const auto reason = GetLastError();
+      if (reason == ERROR_FILE_NOT_FOUND || reason == ERROR_PATH_NOT_FOUND)
+        return std::nullopt;
+      throw std::runtime_error("Cannot read learned data.");
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    // Read magic, version and a payload byte. The archive reader validates
+    // the exact pinned formats before publication.
+    unsigned char prefix[9]{};
+    DWORD count = 0;
+    const bool ok = GetFileInformationByHandle(file, &info) &&
+                    !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                    (!verify || (ReadFile(file, prefix, sizeof(prefix), &count, nullptr) &&
+                                 count == sizeof(prefix)));
+    CloseHandle(file);
+    if (!ok)
+      throw std::runtime_error("Cannot verify learned data.");
+    return info;
+  }
+
+  std::filesystem::path path_;
+  std::optional<BY_HANDLE_FILE_INFORMATION> before_;
+};
+
 class FcitxBackend final : public Backend {
 public:
   explicit FcitxBackend(FcitxBackendOptions options)
@@ -1294,6 +1339,38 @@ public:
       list = std::move(*result);
     }
     return status;
+  }
+
+  SettingsStatus settings_save_personal_data(std::string &error) override {
+    // The dispatcher also carries the pinyin addon's queued English writes. The
+    // general save does not retry a failed English write. Back up its disk state.
+    return invoke_settings(
+        [this](std::string &failure) {
+          const auto root = fcitx::StandardPaths::global().userDirectory(
+              fcitx::StandardPathsType::PkgData);
+          if (root.empty() || !instance_->addonManager().addon("pinyin", true)) {
+            failure = "Personal data storage is unavailable.";
+            return SettingsStatus::Error;
+          }
+          try {
+            const auto target = learned_snapshot::prepare();
+            const auto dir = root / "pinyin";
+            if (learned_snapshot::exists_unlinked(root, true))
+              learned_snapshot::exists_unlinked(dir, true);
+            const LearnedFile dictionary(dir / learned_snapshot::dictionary);
+            const LearnedFile history(dir / learned_snapshot::history);
+            instance_->save();
+            if (dictionary.replaced() && history.replaced()) {
+              learned_snapshot::copy_files(dir, target);
+              return SettingsStatus::Ok;
+            }
+          } catch (...) {
+            // Filesystem exceptions may carry profile paths. Never forward them.
+          }
+          failure = "Could not confirm personal data backup.";
+          return SettingsStatus::Error;
+        },
+        error, SettingsStatus::Indeterminate);
   }
 
   // Pinyin dictionary management. The engine loads `pinyin/dictionaries/*.dict` from the

@@ -53,6 +53,7 @@
 #include "fusion/ipc_protocol.hpp"
 #include "fusion/settings_protocol.hpp"
 #include "host/host_diag.hpp"
+#include "fcitx/learned_snapshot.hpp"
 #include "host/host_server.hpp"
 #include "ipc/ipc_backend.hpp"
 #include "ipc/pipe_security.hpp"
@@ -3555,8 +3556,12 @@ void test_integration() {
 // this selects Shuangpin through the existing settings protocol, then checks the
 // first candidate for two Ziranma words. The package and the Host log are prepared
 // and checked by the driver; this mode asserts the engine result over IPC.
+const char *writable_test_pipe() {
+  return std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+}
+
 void test_custom_phrase_typing() {
-  const char *configured = std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+  const char *configured = writable_test_pipe();
   if (configured == nullptr || !std::string_view(configured).starts_with("phrase-r66-") ||
       is_production_endpoint(wide_from_utf8(configured))) {
     throw std::runtime_error("custom phrase typing requires a writable isolated test endpoint");
@@ -3953,6 +3958,105 @@ SettingsStatus send_setting(const std::wstring &device, const std::string &uri,
   if (status && status->status != SettingsStatus::Ok)
     std::cerr << "relocated-profile settings: " << status->error << "\n";
   return status ? status->status : SettingsStatus::Error;
+}
+
+void test_live_backup() {
+  const char *configured = writable_test_pipe();
+  require(configured && std::string(configured).starts_with("fusion-r68-backup-"),
+          "requires the isolated backup fixture");
+  const auto name = wide_from_utf8(configured);
+  require(!logical_pipe_name(name).empty() && !is_production_endpoint(name), "private pipe");
+  const auto device = std::wstring(pipe_device_path_prefix) + name;
+  auto save = [&] {
+    PipeClient client(device);
+    std::uint64_t id = 0;
+    SettingsStatus status = SettingsStatus::Error;
+    require(connect_settings_client(client, protocol_version, settings_api_version, id, status) &&
+                status == SettingsStatus::Ok, "save handshake");
+    auto reply = settings_request(client, MessageType::SettingsSavePersonalDataRequest, {}, id);
+    require(reply && reply->type == MessageType::SettingsSavePersonalDataResponse, "save response");
+    detail::Reader reader{reply->payload.data(), reply->payload.size()};
+    auto saved = deserialize_settings_status(reader);
+    require(saved && saved->status == SettingsStatus::Ok, "live save");
+  };
+  auto backend = make_ipc_backend(device, std::chrono::milliseconds(2000));
+  require(backend && backend->healthy(), "private backup backend");
+  SemanticController controller(912, 64, *backend);
+  auto settle = [&](const SemanticDecision &decision) {
+    std::string result;
+    for (const auto &work : decision.frontend) {
+      if (work.operation.type == BackendOperation::Type::SetPreedit)
+        controller.settle_state(work.key, EditResult::AppliedReadback);
+      if (work.operation.type == BackendOperation::Type::CommitText) {
+        auto ticket = controller.open_effect(work.key);
+        require(ticket.has_value(), "commit ticket");
+        result += work.operation.text;
+        controller.settle_effect(*ticket, EditResult::AppliedReadback);
+      }
+    }
+    return result;
+  };
+  auto type = [&](const std::string &input) {
+    for (char c : input)
+      require(settle(controller.begin_key(physical(c), true)).empty(), "no premature commit");
+  };
+  auto select = [&](const std::string &text) {
+    const auto page = controller.displayed_page();
+    require(page.has_value(), "expected candidates");
+    for (std::size_t i = 0; i < page->entries.size(); ++i) {
+      if (page->entries[i].text == text && !page->entries[i].placeholder) {
+        require(settle(controller.begin_candidate_action(CandidateAction::Select,
+                    static_cast<std::int32_t>(i))) == text, "selection survived save");
+        return;
+      }
+    }
+    throw std::runtime_error("expected candidate missing");
+  };
+  type("han");
+  save();
+  type("zi");
+  select("汉字");
+  type("iphone");
+  select("iPhone");
+  save(); // Enqueued after the English learning callback, before any restart.
+  // Windows denies replacement even with FILE_SHARE_DELETE. Hold the file
+  // Settings would be reading while another English selection is learned.
+  const auto local = _wgetenv(L"LOCALAPPDATA");
+  require(local && std::filesystem::path(local).is_absolute(), "private Local");
+  const auto copy = std::filesystem::path(local) / learned_snapshot::folder / learned_snapshot::english;
+  // Deny the source read at each position in turn. Use the disposable
+  // copies, never the engine files, to check cleanup of a partial set.
+  namespace fs = std::filesystem;
+  const auto scratch = copy.parent_path() / L"copy-test";
+  require(fs::create_directory(scratch), "fresh copy fixture");
+  for (auto leaf : {learned_snapshot::dictionary, learned_snapshot::history, learned_snapshot::english}) {
+    const auto locked = CreateFileW((copy.parent_path() / leaf).c_str(), GENERIC_READ, 0, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    require(locked != INVALID_HANDLE_VALUE, "lock snapshot fixture");
+    bool failed = false;
+    try {
+      learned_snapshot::copy_files(copy.parent_path(), scratch);
+    } catch (const std::runtime_error &) {
+      failed = true;
+    }
+    CloseHandle(locked);
+    require(failed && fs::is_empty(scratch), "copy failure leaves no partial snapshot");
+  }
+  require(fs::remove(scratch), "remove empty copy fixture");
+  std::ifstream held(copy, std::ios::binary);
+  require(held.good(), "open the English snapshot");
+  type("chatgpt");
+  select("ChatGPT");
+  // A dispatcher round trip makes the queued write finish before releasing
+  // the read handle. Leave the first snapshot for Settings to recover.
+  PipeClient barrier(device);
+  std::uint64_t id = 0;
+  SettingsStatus status = SettingsStatus::Error;
+  require(connect_settings_client(barrier, protocol_version, settings_api_version, id, status) &&
+              status == SettingsStatus::Ok, "barrier handshake");
+  const auto response = settings_request(barrier, MessageType::SettingsGetConfigRequest,
+      serialize_settings_get_request("fcitx://config/inputmethod/pinyin"), id);
+  require(response && response->type == MessageType::SettingsGetConfigResponse, "English write barrier");
 }
 
 SettingsStatus send_im_list(const std::wstring &device, const std::vector<std::string> &enabled) {
@@ -4631,6 +4735,10 @@ int main(int argc, char *argv[]) {
 #else
       std::fprintf(stderr, "custom-phrase-typing requires the FUSION_TIP_IPC build\n");
       return 1;
+#endif
+#ifdef FUSION_WITH_FCITX5
+    } else if (mode == "live-backup") {
+      test_live_backup();
 #endif
     } else if (mode == "relocated") {
 #ifdef FUSION_TIP_IPC

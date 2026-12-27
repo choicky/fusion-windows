@@ -286,6 +286,9 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
     private SummaryKind _summaryKind;
 
     /// <summary>General notices are visible in the bar. Save details remain in diagnostics.</summary>
+    internal string StatusLineNotice => IsWaitingForHost ? PresentationMap.SettingsWaiting
+        : IsBusy && !InBackup ? PresentationMap.SettingsCommunicating : StatusNotice;
+
     public string StatusNotice => _summaryKind == SummaryKind.SaveDetail ? string.Empty : SaveSummary;
 
     /// <summary>Whether the last save finished with no remaining changes.</summary>

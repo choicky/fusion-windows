@@ -367,8 +367,8 @@ void test_protocol_codecs() {
     require(!deserialize_batch(bytes.data(), bytes.size()), "invalid admission refused");
   }
   require(protocol_version == 12, "protocol_version is 12");
-  require(settings_api_version == 6 && settings_quick_phrase_api_version == 5 && settings_api_min_version == 1,
-          "settings API version 6, QuickPhrase 5 with min 1");
+  require(settings_api_version == 7 && save_personal_data_api_version == 7 && settings_quick_phrase_api_version == 5 && settings_api_min_version == 1,
+          "settings API version 7, QuickPhrase 5 with min 1");
   require(max_message_payload == 65536 && max_payload_for(MessageType::SendResponse) == 65536,
           "general frame bound stays 65536");
 
@@ -755,7 +755,7 @@ void test_version_refusals() {
   }
 
   // Settings raw Hello against real v12 Host: protocol 10/11 and 13 get version=0 + VersionMismatch
-  // and the settings API is 6; api=1, 5 and 6 on protocol 12 succeed.
+  // and the settings API is 7; api=1, 5, 6 and 7 on protocol 12 succeed.
   {
     const std::wstring pipe = test_pipe_name("settings-version");
     auto fake_owner = std::make_unique<ModeFakeBackend>(902);
@@ -779,9 +779,9 @@ void test_version_refusals() {
       auto api = r.read_u32();
       auto status = deserialize_settings_status(r);
       require(envelope && *envelope == kIncA && version && *version == 0 && session &&
-                  *session == 0 && api && *api == 6 && status &&
+                  *session == 0 && api && *api == 7 && status &&
                   status->status == SettingsStatus::VersionMismatch && r.at_end(),
-              "Settings protocol mismatch returns version=0, VersionMismatch, api=6");
+              "Settings protocol mismatch returns version=0, VersionMismatch, api=7");
       // A subsequent operation is not dispatched to the backend and the pipe is closed.
       (void)raw.send_request(MessageType::SettingsGetSelectionRequest, {});
       auto after = raw.recv_frame(3000ms);
@@ -814,8 +814,8 @@ void test_version_refusals() {
       raw.disconnect();
     }
 
-    // Matching 12 with api 1, 5 and 6 all succeed and execute one settings read.
-    for (const std::uint32_t api_offer : {std::uint32_t(1), settings_quick_phrase_api_version, settings_api_version}) {
+    // Matching 12 with api 1, 5, 6 and 7 all succeed and execute one settings read.
+    for (const std::uint32_t api_offer : {std::uint32_t(1), settings_quick_phrase_api_version, application_api_version, settings_api_version}) {
       PipeClient raw(pipe);
       require(connect_raw_pipe(raw), "matching settings client connected");
       require(raw.send_request(MessageType::SettingsHelloRequest,
@@ -829,9 +829,9 @@ void test_version_refusals() {
       auto session = r.read_u64();
       auto api = r.read_u32();
       auto status = deserialize_settings_status(r);
-      require(version && *version == 12 && session && *session == 902 && api && *api == 6 &&
+      require(version && *version == 12 && session && *session == 902 && api && *api == 7 &&
                   status && status->status == SettingsStatus::Ok,
-              "matching SettingsHello returns protocol 12, api 6 and Ok");
+              "matching SettingsHello returns protocol 12, api 7 and Ok");
       require(raw.send_request(MessageType::SettingsGetSelectionRequest, {}) ==
                   WriteOutcome::Written,
               "settings request after matching hello written");
@@ -841,7 +841,7 @@ void test_version_refusals() {
               "settings request executed for matching handshake");
       raw.disconnect();
     }
-    require(fake->settings_get_selection_calls() == 3, "exactly three allowed settings reads ran");
+    require(fake->settings_get_selection_calls() == 4, "exactly four allowed settings reads ran");
     host.stop_and_join();
   }
 }

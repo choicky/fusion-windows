@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Fusion.Settings.App.Controls;
 using Fusion.Settings.App.Services;
 using Fusion.Settings.Backup;
+using Fusion.Settings.Model;
 using Fusion.Settings.Workspace;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -16,7 +17,7 @@ namespace Fusion.Settings.App.Views;
 internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElement owner)
 {
     private const string FinishEdits = "请先保存或放弃未保存的修改。";
-    private const string Warning = "备份/恢复时输入法会停几秒，没有上屏的内容会丢失，请先打完。";
+    private const string Warning = "恢复时输入法会停几秒，没有上屏的内容会丢失，请先打完。";
     private const string Privacy = "备份未加密，含个人词语和单独设置过的应用名称。请保存在本机，除非自行转移，否则不会上传。";
     private const string Recovery = "上次恢复没有完成。已保留恢复前的备份，请先撤销上次恢复。";
 
@@ -27,7 +28,7 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
         export.Click += async (_, _) => await OpenAsync(true);
         restore.Click += async (_, _) => await OpenAsync(false);
         export.IsEnabled = restore.IsEnabled = workspace.IsProductionEndpoint;
-        PageChrome.AddSection(body, "备份与恢复", Privacy,
+        PageChrome.AddSection(body, "个人数据", Privacy,
         [
             new SettingsRow
             {
@@ -102,17 +103,22 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
             var handle = WinRT.Interop.WindowNative.GetWindowHandle(window);
             if (export)
             {
-                var picker = new FolderPicker();
-                picker.FileTypeFilter.Add("*");
-                WinRT.Interop.InitializeWithWindow.Initialize(picker, handle);
-                if (await picker.PickSingleFolderAsync() is not { } folder || folder.Path.Length == 0)
+                // WinAppSDK returns a path without creating or truncating the target.
+                var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(window.AppWindow.Id)
+                {
+                    SuggestedFileName = "Fusion备份-" + DateTime.Now.ToString("yyyy-MM-dd-HHmm", CultureInfo.InvariantCulture),
+                    DefaultFileExtension = ".zip",
+                    ShowOverwritePrompt = true,
+                };
+                picker.FileTypeChoices.Add("ZIP", [".zip"]);
+                if (await picker.PickSaveFileAsync() is not { Path: { Length: > 0 } path })
                     return;
-                string name = "Fusion备份-" + DateTime.Now.ToString("yyyy-MM-dd-HHmmss", CultureInfo.InvariantCulture) + ".zip";
-                string path = Path.Combine(folder.Path, name);
-                var confirm = Dialog("备份个人数据？", "取消", PageChrome.Note(Warning + "\n" + Privacy + "\n" + path));
-                confirm.PrimaryButtonText = "备份";
-                if (await confirm.ShowAsync() == ContentDialogResult.Primary)
-                    await ApplyAsync(data, destination: path);
+                if (!string.Equals(Path.GetExtension(path), ".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    workspace.Report("请选择 ZIP 文件。");
+                    return;
+                }
+                await ApplyAsync(data, destination: path);
             }
             else
             {
@@ -186,8 +192,19 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
             workspace.Report(FinishEdits);
             return;
         }
-        var result = await workspace.RunBackupAsync(() => data.Run(recover, keep, destination, image, groups));
-        bool loaded = await workspace.ReloadAsync(preserveEdits: false);
+        var progress = new Progress<RestoreStep>(step =>
+        {
+            if (workspace.InBackup)
+                workspace.Report(step switch
+                {
+                    RestoreStep.Stopping => "正在停止输入法…",
+                    RestoreStep.Saving => "正在备份当前数据…",
+                    RestoreStep.Replacing => "正在替换文件…",
+                    _ => "正在启动输入法…",
+                });
+        });
+        var result = await workspace.RunBackupAsync(() => data.Run(recover, keep, destination, image, groups, progress));
+        bool loaded = destination != null || await workspace.ReloadAsync(preserveEdits: false);
         if ((Application.Current as App)?.MainWindow is MainWindow window)
             window.RefreshCurrentPage();
         bool restored = image != null && result.Status == Outcome.Done;
@@ -195,9 +212,17 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
         {
             Outcome.Done when restored => "恢复完成。恢复前的数据已自动备份，可从以下文件撤销：\n" + result.AutomaticCopy,
             Outcome.Done => "备份已保存：\n" + destination,
-            Outcome.Pending => Recovery + " 请在“关于”中选择“恢复”。",
+            Outcome.Pending => Recovery + " 请在“备份与恢复”中选择“恢复”。",
+            Outcome.SaveFailed => result.SaveStatus switch
+            {
+                SettingsStatus.Unreachable or SettingsStatus.VersionMismatch or SettingsStatus.Busy =>
+                    "未保存备份。" + SettingsWorkspace.Describe(result.SaveStatus.Value, string.Empty),
+                SettingsStatus.Timeout or SettingsStatus.Indeterminate => "输入法未及时确认保存，未生成备份。请稍后重试。",
+                _ => "输入法未能保存学习数据。请检查文件权限和可用空间后重试。",
+            },
+            Outcome.InUse => "另一个设置窗口正在备份或恢复，请稍后重试。",
             Outcome.Kept => "已保留恢复后的数据。",
-            Outcome.PendingStopped => "未能完成撤销，输入法已停止或未能确认启动。已保留备份，请在“关于”中选择“恢复”继续撤销。",
+            Outcome.PendingStopped => "未能完成撤销，输入法已停止或未能确认启动。已保留备份，请在“备份与恢复”中选择“恢复”继续撤销。",
             Outcome.StopFailedRunning => "未能正常停止，未更改文件。输入法仍在运行。",
             Outcome.StopFailedRestarted => "未能正常停止，未更改文件。输入法已重新启动。",
             Outcome.StopFailedStopped => "未更改文件。输入法已停止或未能确认启动，请从托盘重新启动输入法。",

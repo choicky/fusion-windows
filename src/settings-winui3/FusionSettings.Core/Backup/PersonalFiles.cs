@@ -26,8 +26,9 @@ internal static class PersonalFiles
         Config + "conf/punctuation.conf", Config + "conf/candidate-presentation.conf",
         Config + "conf/fusion-application-state.conf", Config + "conf/chttrans.conf",
     ];
+    internal static readonly string[] Learned = [Dictionary, History, English];
     private static readonly string[] Words =
-        [Dictionary, History, English, Custom, Quick, "punctuation/punc.mb.zh_CN"];
+        [.. Learned, Custom, Quick, "punctuation/punc.mb.zh_CN"];
 
     private static readonly UTF8Encoding Strict = new(false, true);
     private static readonly SearchValues<char> Invalid = SearchValues.Create("<>:\"/\\|?*");
@@ -89,10 +90,14 @@ internal static class PersonalFiles
         catch (DirectoryNotFoundException) { }
     }
 
-    internal static IEnumerable<string> Names(string root)
+    internal static string Source(string root, string name, string? snapshot) =>
+        snapshot != null && Learned.Contains(name)
+            ? CheckedPath(snapshot, Path.GetFileName(name)) : Target(root, name);
+
+    internal static IEnumerable<string> Names(string root, string? snapshot = null)
     {
         foreach (var name in Settings.Concat(Words))
-            if (Exists(Target(root, name)))
+            if (Exists(Source(root, name, snapshot)))
                 yield return name;
         string sets = CheckedPath(root, Sets.TrimEnd('/'));
         using var files = Enumerate(sets);

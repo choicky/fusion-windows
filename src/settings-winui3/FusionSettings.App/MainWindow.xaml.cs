@@ -193,6 +193,7 @@ public sealed partial class MainWindow : Window
                 "punctuation" => new PunctuationPage(),
                 CustomPhrasesPage.PageTag => new CustomPhrasesPage(),
                 QuickPhrasesPage.PageTag => new QuickPhrasesPage(),
+                PresentationMap.PageBackup => new BackupPage(),
                 "about" => new AboutPage(),
                 _ => (SettingsPageBase)new InputPage(),
             };
@@ -232,8 +233,7 @@ public sealed partial class MainWindow : Window
             : _workspace.SaveConfirmed ? PresentationMap.SettingsSaved : string.Empty;
         StatusLine.Text = saveState.Length == 0 ? connection : connection + " · " + saveState;
 
-        var summary = waiting ? PresentationMap.SettingsWaiting
-            : _workspace.IsBusy ? PresentationMap.SettingsCommunicating : _workspace.StatusNotice;
+        var summary = _workspace.StatusLineNotice;
         var announce = summary.Length > 0 && SaveLine.Text != summary;
         SaveLine.Text = summary;
         SaveLine.Visibility = string.IsNullOrEmpty(summary) ? Visibility.Collapsed : Visibility.Visible;
