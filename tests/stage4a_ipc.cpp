@@ -3556,8 +3556,12 @@ void test_integration() {
 // this selects Shuangpin through the existing settings protocol, then checks the
 // first candidate for two Ziranma words. The package and the Host log are prepared
 // and checked by the driver; this mode asserts the engine result over IPC.
+const char *writable_test_pipe() {
+  return std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+}
+
 void test_custom_phrase_typing() {
-  const char *configured = std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+  const char *configured = writable_test_pipe();
   if (configured == nullptr || !std::string_view(configured).starts_with("phrase-r66-") ||
       is_production_endpoint(wide_from_utf8(configured))) {
     throw std::runtime_error("custom phrase typing requires a writable isolated test endpoint");
@@ -3957,7 +3961,7 @@ SettingsStatus send_setting(const std::wstring &device, const std::string &uri,
 }
 
 void test_live_backup() {
-  const char *configured = std::getenv("FUSION_STAGE4A_INTEGRATION_PIPE");
+  const char *configured = writable_test_pipe();
   require(configured && std::string(configured).starts_with("fusion-r68-backup-"),
           "requires the isolated backup fixture");
   const auto name = wide_from_utf8(configured);
