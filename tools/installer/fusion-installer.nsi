@@ -84,9 +84,6 @@ BrandingText "${PRODUCT_NAME} ${PRODUCT_VERSION}"
 OutFile "${OUT_FILE}"
 InstallDir "${INSTALL_ROOT}"
 RequestExecutionLevel admin
-; PowerShell details include process paths and account names. Keep the
-; transcript for diagnostics, without exposing the details pane in setup.
-ShowInstDetails nevershow
 XPStyle on
 
 VIProductVersion "${PRODUCT_NUMERIC_VERSION}"
@@ -165,7 +162,7 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
   File /r "${PAYLOAD_DIR}\*.*"
 
   DetailPrint "运行安装流程（校验、停止 Host、复制、登记、启动）…"
-  DetailPrint "日志：%LOCALAPPDATA%\fusion-installer\install-${PRODUCT_VERSION}.log"
+  DetailPrint "日志：$InstallLog"
   ; The working directory must not be $PLUGINSDIR: NSIS extracts its own plug-ins
   ; there, and one of them is a native System.dll. Add-Type in host-state.ps1 compiles
   ; C# and resolves the default reference "System.dll" against the working directory
@@ -183,7 +180,7 @@ Section "安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}"
   ; directory left inside the tree, that cleanup left the whole payload in %TEMP%.
   SetOutPath "$TEMP"
   ${If} $0 != "0"
-    ; install.ps1 names the step it failed at in the log;
+    ; install.ps1 names the step it failed at on the details page and in the log;
     ; the installer must not finish as if it had succeeded.
     StrCpy $R0 ""
     ClearErrors
