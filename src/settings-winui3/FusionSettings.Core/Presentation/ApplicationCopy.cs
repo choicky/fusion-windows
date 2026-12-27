@@ -7,6 +7,7 @@ public static partial class PresentationMap
     public const string Timing = "何时套用";
     public const string EveryVisit = "每次切入应用都套用";
     public const string FirstVisit = "只在首次套用";
+    public const string TerminalList = "哪些终端默认使用英文？";
     public const string ApplicationList = "应用列表";
     public const string ApplicationHelp = "同一应用的所有窗口共用一个状态。手动切换后，到下次套用时才改回。";
     public const string ApplicationUnavailable = "无法读取应用设置，请重新加载。";
