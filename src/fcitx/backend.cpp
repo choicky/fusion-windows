@@ -24,6 +24,7 @@
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/standardpaths.h>
 #include <fcitx-utils/utf8.h>
+#include <Fcitx5/Pinyin/pinyin_public.h>
 #include <Fcitx5/Punctuation/punctuation_public.h>
 #include <fcitx/addoninstance.h>
 #include <fcitx/addonloader.h>
@@ -1339,6 +1340,83 @@ public:
       list = std::move(*result);
     }
     return status;
+  }
+
+  SettingsStatus settings_search_words(const std::string &query, std::uint32_t offset,
+                                       std::uint32_t limit, std::uint64_t revision,
+                                       WordPage &page, std::string &error) override {
+    auto list = std::make_shared<fcitx::PinyinUserWordList>();
+    auto status = invoke_settings([this, list](std::string &) {
+      auto *addon = instance_->addonManager().addon("pinyin", true);
+      if (!addon) return SettingsStatus::Unsupported;
+      *list = addon->call<fcitx::IPinyinEngine::listUserWords>();
+      return list->result == fcitx::PinyinUserWordResult::Ok ? SettingsStatus::Ok
+                                                             : SettingsStatus::Error;
+    }, error, SettingsStatus::Timeout);
+    if (status != SettingsStatus::Ok) return status;
+
+    // Filter the owned copy off the engine thread. A page cursor covers the ordered
+    // matches, including learning outside Settings. No per-client snapshot is retained.
+    std::uint64_t hash = 14695981039346656037ULL;
+    auto mix = [&hash](const std::string &s) {
+      for (unsigned char c : s) hash = (hash ^ c) * 1099511628211ULL;
+      hash = (hash ^ 0xff) * 1099511628211ULL;
+    };
+    std::string spelling = query;
+    for (auto i = spelling.find("ü"); i != std::string::npos; i = spelling.find("ü", i + 1))
+      spelling.replace(i, 2, "v");
+    // Empty status prefix, total and cursor, then two length-prefixed fields per row.
+    std::size_t bytes = 5 + 4 + 8;
+    bool full = false;
+    for (auto &[reading, word, cost] : list->words) {
+      if (!query.empty() && word.find(query) == std::string::npos &&
+          reading.find(spelling) == std::string::npos) continue;
+      mix(reading);
+      mix(word);
+      if (page.total++ < offset || full) continue;
+      if (word.size() > ipc::max_string_length || reading.size() > ipc::max_string_length)
+        return SettingsStatus::Error;
+      bytes += 8 + reading.size() + word.size();
+      full = bytes > ipc::max_settings_payload || page.rows.size() == limit;
+      if (!full) page.rows.emplace_back(std::move(reading), std::move(word));
+    }
+    page.revision = hash ? hash : 1;
+    return offset > page.total || (revision && revision != page.revision)
+               ? SettingsStatus::Conflict : SettingsStatus::Ok;
+  }
+
+  SettingsStatus settings_edit_word(const WordEdit &edit, std::string &error) override {
+    using Result = fcitx::PinyinUserWordResult;
+    return invoke_settings([this, edit](std::string &reason) {
+      auto *addon = instance_->addonManager().addon("pinyin", true);
+      if (!addon) return SettingsStatus::Unsupported;
+      Result result;
+      switch (edit.action) {
+      case WordAction::Add:
+        result = addon->call<fcitx::IPinyinEngine::addUserWord>(edit.reading, edit.word);
+        break;
+      case WordAction::Change:
+        result = addon->call<fcitx::IPinyinEngine::changeUserWordReading>(edit.reading, edit.word, edit.replacement);
+        break;
+      case WordAction::Remove:
+        result = addon->call<fcitx::IPinyinEngine::removeUserWord>(edit.reading, edit.word);
+        break;
+      default: return SettingsStatus::Invalid;
+      }
+      switch (result) {
+      case Result::Ok: return SettingsStatus::Ok;
+      case Result::Busy: return SettingsStatus::Busy;
+      case Result::AlreadyExists: return SettingsStatus::Exists;
+      case Result::NotFound: return SettingsStatus::Conflict;
+      case Result::InvalidReading: reason = "reading"; return SettingsStatus::Invalid;
+      case Result::InvalidWord: reason = "word"; return SettingsStatus::Invalid;
+      case Result::DictionarySaveFailed: reason = "dictionary"; break;
+      case Result::HistorySaveFailed: reason = "history"; break;
+      case Result::RollbackFailed: reason = "rollback"; break;
+      case Result::InternalError: break;
+      }
+      return SettingsStatus::Error;
+    }, error, SettingsStatus::Indeterminate);
   }
 
   SettingsStatus settings_save_personal_data(std::string &error) override {

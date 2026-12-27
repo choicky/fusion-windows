@@ -3960,9 +3960,10 @@ SettingsStatus send_setting(const std::wstring &device, const std::string &uri,
   return status ? status->status : SettingsStatus::Error;
 }
 
-void test_live_backup() {
+void test_live_backup(const std::string &mode) {
+  const bool words = mode != "live-backup";
   const char *configured = writable_test_pipe();
-  require(configured && std::string(configured).starts_with("fusion-r68-backup-"),
+  require(configured && std::string(configured).starts_with(words ? "fusion-r68-r87-" : "fusion-r68-backup-"),
           "requires the isolated backup fixture");
   const auto name = wide_from_utf8(configured);
   require(!logical_pipe_name(name).empty() && !is_production_endpoint(name), "private pipe");
@@ -4012,6 +4013,62 @@ void test_live_backup() {
     }
     throw std::runtime_error("expected candidate missing");
   };
+  if (words) {
+    auto edit = [&](SettingsStatus expected, std::string reading = "lü",
+                    std::string replacement = {}) {
+      PipeClient client(device);
+      std::uint64_t id = 0;
+      SettingsStatus status = SettingsStatus::Error;
+      require(connect_settings_client(client, protocol_version, settings_api_version, id, status) &&
+              status == SettingsStatus::Ok, "edit handshake");
+      std::vector<std::uint8_t> request;
+      detail::write_u8(request, static_cast<std::uint8_t>(
+          replacement.empty() ? WordAction::Add : WordAction::Change));
+      detail::write_string(request, reading);
+      detail::write_string(request, "绿旅");
+      detail::write_string(request, replacement);
+      auto reply = settings_request(client, MessageType::SettingsEditWordRequest, request, id);
+      require(reply && reply->type == MessageType::SettingsEditWordResponse, "edit response");
+      detail::Reader reader{reply->payload.data(), reply->payload.size()};
+      auto saved = deserialize_settings_status(reader, true);
+      require(saved && saved->status == expected && reader.at_end(), "word edit status");
+    };
+    if (mode == "word-timing") {
+      edit(SettingsStatus::Ok);
+      std::vector<double> samples;
+      std::string old = "lü", next = "lv'lv";
+      for (int i = 0; i < 20; ++i) {
+        auto start = std::chrono::steady_clock::now();
+        edit(SettingsStatus::Ok, old, next);
+        samples.push_back(std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count());
+        std::swap(old, next);
+      }
+      std::sort(samples.begin(), samples.end());
+      std::printf("edit ms n=20 p50=%.3f p95=%.3f max=%.3f\n", samples[9], samples[18], samples[19]);
+      return;
+    }
+    type("ni");
+    edit(SettingsStatus::Busy);
+    select("你");
+    controller.document_changed();
+    auto page = controller.displayed_page();
+    require(page && !page->entries.empty(), "prediction present");
+    SemanticController other(913, 64, *backend);
+    auto dispatch = [&](KeyAction action) {
+      auto decision = other.begin_key(action, true);
+      require(decision.eaten, "other context");
+      for (const auto &work : decision.frontend)
+        if (work.operation.type == BackendOperation::Type::SetPreedit)
+          other.settle_state(work.key, EditResult::AppliedReadback);
+    };
+    dispatch(physical('n'));
+    edit(SettingsStatus::Busy);
+    dispatch(translate_key(0x1b, false, false, false));
+    edit(SettingsStatus::Ok);
+    select(page->entries.front().text);
+    return;
+  }
   type("han");
   save();
   type("zi");
@@ -4737,8 +4794,8 @@ int main(int argc, char *argv[]) {
       return 1;
 #endif
 #ifdef FUSION_WITH_FCITX5
-    } else if (mode == "live-backup") {
-      test_live_backup();
+    } else if (mode == "live-backup" || mode == "word-timing" || mode == "word-prediction") {
+      test_live_backup(mode);
 #endif
     } else if (mode == "relocated") {
 #ifdef FUSION_TIP_IPC

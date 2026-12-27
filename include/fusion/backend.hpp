@@ -545,6 +545,14 @@ public:
     return SettingsStatus::Unsupported;
   }
 
+  virtual SettingsStatus settings_search_words(const std::string &, std::uint32_t, std::uint32_t,
+                                                std::uint64_t, WordPage &, std::string &) {
+    return SettingsStatus::Unsupported;
+  }
+  virtual SettingsStatus settings_edit_word(const WordEdit &, std::string &) {
+    return SettingsStatus::Unsupported;
+  }
+
   virtual SettingsStatus settings_save_personal_data(std::string &error) {
     error = "personal data save is not supported by this backend";
     return SettingsStatus::Unsupported;
