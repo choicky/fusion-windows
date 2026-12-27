@@ -581,6 +581,7 @@ public:
     // leave the two decisions one message apart, and the message is the part that could
     // disagree.
     if (entry->candidate_anchor_valid && entry->candidates &&
+        !entry->candidates->placed_at(entry->candidate_anchor, entry->candidate_owner) &&
         popup_may_be_placed(entry->candidates->visible(), entry->candidate_page_deferred))
       entry->candidates->request_reposition();
     return S_OK;
@@ -1496,6 +1497,8 @@ STDMETHODIMP TextService::OnPopContext(ITfContext *pic) {
     // Popped but not torn down: this context is no longer the one being edited, so a
     // layout change in it must not re-place a candidate window that belongs elsewhere.
     // The next push re-advises. The erased path unadvises through the destructor.
+    if (entry->candidates)
+      entry->candidates->cancel_layout_timer();
     entry->release_layout_sink();
     // R51: popped and still alive, but this context is no longer the one being edited, so a
     // preedit it left behind on the Host must not stay up while another context takes over.
@@ -2626,17 +2629,19 @@ void TextService::note_layout_change(void *entry, std::uint64_t generation) {
       !target->semantic.displayed_page() ||
       !popup_may_be_placed(target->candidates->visible(), target->candidate_page_deferred))
     return;
-  if (target->layout_reprobe_pending || target->context == nullptr)
+  if (target->layout_reprobe_pending || target->context == nullptr ||
+      !target->candidates->admit_layout_probe())
     return;
+  target->layout_reprobe_pending = true;
   auto *session = new LayoutReprobeSession(*this, *target);
   HRESULT inner = E_FAIL;
   const HRESULT outer =
       target->context->RequestEditSession(client_id_, session, TF_ES_ASYNC | TF_ES_READ, &inner);
   session->Release();
   if (async_admitted(outer, inner)) {
-    target->layout_reprobe_pending = true;
     diag::diagf("LAYOUT_CHANGE", "reprobe=admitted cid=%" PRIu64, target->semantic.context_id());
   } else {
+    target->layout_reprobe_pending = false;
     diag::diagf("LAYOUT_CHANGE", "reprobe=refused outer=0x%08lX inner=0x%08lX cid=%" PRIu64,
           static_cast<unsigned long>(outer), static_cast<unsigned long>(inner),
           target->semantic.context_id());

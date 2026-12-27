@@ -124,6 +124,7 @@ fusion::tsf::TextService *const any_service =
 
 namespace fusion::tsf {
 
+void TextService::note_layout_change(void *, std::uint64_t) {}
 void TextService::place_candidate_from_anchor(void *entry, std::uint64_t generation) {
   ++reposition_calls;
   reposition_entry = entry;

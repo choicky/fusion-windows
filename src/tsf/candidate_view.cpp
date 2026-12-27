@@ -168,6 +168,8 @@ bool CandidateView::ensure_created(TextService *service, void *entry, std::uint6
   // that no longer exists. Recreate it under the owner the entry has now: an owned popup
   // follows its owner's lifetime, so reusing the old window would either tie the popup to a
   // closed window or leave it floating unowned again.
+  // A second change can arrive between the probe and its posted owner switch.
+  const bool follow = layout_requested_ && entry == entry_ && generation == generation_;
   if (hwnd_ != nullptr && (owner_ != owner || !IsWindow(hwnd_)))
     destroy();
   service_ = service;
@@ -194,6 +196,10 @@ bool CandidateView::ensure_created(TextService *service, void *entry, std::uint6
   hwnd_ = hwnd;
   owner_ = owner;
   owner_from_view_ = owner != nullptr && owner_from_view;
+  if (follow) {
+    layout_timer_armed_ = SetTimer(hwnd_, layout_timer_id, USER_TIMER_MINIMUM, nullptr) != 0;
+    layout_requested_ = layout_timer_armed_;
+  }
   refresh_palette();
   apply_window_effects();
   return true;
@@ -514,7 +520,41 @@ void CandidateView::refresh_visible(bool allow_move) {
     update_tip(tip_index_);
 }
 
+// Admit the leading edge immediately. While an application is answering probes with
+// notifications, one low-priority timer samples the latest layout after input and paint.
+// Never restart the timer on each notification: continuous scrolling must make progress.
+bool CandidateView::admit_layout_probe() {
+  if (!hwnd_)
+    return false;
+  if (layout_timer_armed_) {
+    layout_requested_ = true;
+    return false;
+  }
+  // Arm before calling the store. Even a slow grant followed immediately by another
+  // notification must give the queue a chance to dispatch paint and input first.
+  // The store fixture delivered over 1,000 grants in 300 ms and starved WM_PAINT.
+  // Budget at most 50 admissions per second per popup while following scroll and resize.
+  constexpr UINT interval = 20;
+  const auto now = GetTickCount64();
+  const bool early = now < next_layout_probe_;
+  const UINT delay = early ? static_cast<UINT>(next_layout_probe_ - now) : interval;
+  layout_timer_armed_ = SetTimer(hwnd_, layout_timer_id, delay, nullptr) != 0;
+  layout_requested_ = early;
+  if (early)
+    return false;
+  next_layout_probe_ = now + interval;
+  return true;
+}
+
+void CandidateView::cancel_layout_timer() {
+  if (layout_timer_armed_ && hwnd_)
+    KillTimer(hwnd_, layout_timer_id);
+  layout_timer_armed_ = false;
+  layout_requested_ = false;
+}
+
 void CandidateView::hide() {
+  cancel_layout_timer();
   cancel_tip_close();
   const bool was_visible = visible();
   if (hwnd_ != nullptr && IsWindowVisible(hwnd_))
@@ -530,6 +570,7 @@ void CandidateView::hide() {
 }
 
 void CandidateView::destroy() {
+  cancel_layout_timer();
   emoji_.reset();
   cancel_tip_close();
   destroy_tip();
@@ -703,6 +744,15 @@ LRESULT CandidateView::on_message(UINT message, WPARAM wparam, LPARAM lparam) {
     update_tip(page_.cursor_index);
     return 0;
   case WM_TIMER:
+    if (wparam == layout_timer_id) {
+      if (layout_timer_armed_) {
+        const bool requested = layout_requested_;
+        cancel_layout_timer();
+        if (requested && service_)
+          service_->note_layout_change(entry_, generation_);
+      }
+      return 0;
+    }
     if (wparam == tip_close_timer_id) {
       on_tip_close_timer();
       return 0;
@@ -782,6 +832,7 @@ LRESULT CandidateView::on_message(UINT message, WPARAM wparam, LPARAM lparam) {
     // the thread's window list entry. Answering 0 here would skip all of it and leave the
     // system half-way through destroying a window.
     {
+      cancel_layout_timer();
       const HWND dying = hwnd_;
       hwnd_ = nullptr;
       owner_ = nullptr;
