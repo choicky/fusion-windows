@@ -129,6 +129,8 @@ public sealed partial class MainWindow : Window
     {
         if (_currentTag is InputPage.FuzzyTag or ApplicationsPage.PageTag)
             Navigate("input");
+        else if (_currentTag == LearnedWordsPage.PageTag)
+            Navigate("dictionaries");
         else if (_currentTag is "punctuation" or CustomPhrasesPage.PageTag or QuickPhrasesPage.PageTag)
             Navigate("phrases");
     }
@@ -163,7 +165,7 @@ public sealed partial class MainWindow : Window
         _workspace.ClearDictionaryNotice();
         _currentTag = tag;
         bool secondLevel = tag is InputPage.FuzzyTag or ApplicationsPage.PageTag or "punctuation" or CustomPhrasesPage.PageTag
-            or QuickPhrasesPage.PageTag;
+            or QuickPhrasesPage.PageTag or LearnedWordsPage.PageTag;
         Navigation.IsBackEnabled = secondLevel;
         Navigation.IsBackButtonVisible = secondLevel ? NavigationViewBackButtonVisible.Visible :
             NavigationViewBackButtonVisible.Collapsed;
@@ -190,6 +192,7 @@ public sealed partial class MainWindow : Window
                 ApplicationsPage.PageTag => new ApplicationsPage(),
                 InputPage.FuzzyTag => new FuzzyPage(),
                 "dictionaries" => new DictionariesPage(),
+                LearnedWordsPage.PageTag => new LearnedWordsPage(),
                 "punctuation" => new PunctuationPage(),
                 CustomPhrasesPage.PageTag => new CustomPhrasesPage(),
                 QuickPhrasesPage.PageTag => new QuickPhrasesPage(),
@@ -256,7 +259,7 @@ public sealed partial class MainWindow : Window
         // Editing is disabled while an operation owns the Host, so nothing can change under a
         // request that has already been captured.
         PageHost.IsEnabled = _workspace.CanEdit;
-        Navigation.IsEnabled = !_workspace.InBackup;
+        Navigation.IsEnabled = !_workspace.InBackup && !_workspace.EditingWords;
 
         // Retry is offered whenever the Host is not answering — before the first load and after
         // a connection lost mid-session. The workspace decides whether it creates or preserves

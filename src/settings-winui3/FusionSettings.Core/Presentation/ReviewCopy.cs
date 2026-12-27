@@ -13,6 +13,7 @@ public static partial class PresentationMap
     public const string FuzzyPageHelp = "允许把相近的拼音视为相同（如 z 与 zh）。";
     public const string MixedLettersHelp = "这些候选来自小写时匹配字母。不需要时可在“输入 → 模糊拼音”中关闭该项。";
     public const string SettingsSaved = "已保存";
+    public const string LearnedWords = "学过的词";
     public const string SettingsWaiting = "等待后台空闲";
     public const string SettingsCommunicating = "正在通信…";
 

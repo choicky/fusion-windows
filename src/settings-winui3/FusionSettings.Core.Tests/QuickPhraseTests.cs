@@ -281,6 +281,12 @@ internal static class QuickPhraseTests
         Harness.CheckEqual<SettingsStatus?>(null, await ExchangeStatusAsync(endpoint, 6,
             MessageType.SettingsSavePersonalDataRequest, MessageType.SettingsSavePersonalDataResponse, [], token)
             .ConfigureAwait(false), "v6 cannot request a live backup");
+        Harness.CheckEqual<SettingsStatus?>(null, await ExchangeStatusAsync(endpoint, 6,
+            MessageType.SettingsSearchWordsRequest, MessageType.SettingsSearchWordsResponse, [], token)
+            .ConfigureAwait(false), "v6 cannot request learned words");
+        Harness.CheckEqual<SettingsStatus?>(null, await ExchangeStatusAsync(endpoint, 6,
+            MessageType.SettingsEditWordRequest, MessageType.SettingsEditWordResponse, [], token)
+            .ConfigureAwait(false), "v6 cannot edit learned words");
         foreach (var uri in new[] { ApplicationCodec.PolicyUri, ApplicationCodec.RecentUri })
             Harness.CheckEqual<SettingsStatus?>(null, await ExchangeStatusAsync(endpoint,
                 WireLimits.QuickPhraseApiVersion, MessageType.SettingsGetConfigRequest,

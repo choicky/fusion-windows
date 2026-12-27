@@ -25,7 +25,7 @@
 | 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文、繁体输出（设置或托盘切换） |
 | 中英混输 | 英文单词候选、中英混合候选、中英文之间自动加空格（可选） |
 | 候选窗口 | 三种布局、字体和字号、每页候选数、鼠标点选、长候选查看全文、深色模式、彩色表情、齿轮按钮直接打开设置 |
-| 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看词库来源与许可证，导入自己的词库，自动学习，忘记词语 |
+| 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看词库来源与许可证，导入自己的词库，自动学习，忘记词语。开发版在“学过的词”里支持按汉字或拼音查找、添加词、改拼音、批量删除和导出 |
 | 筛选 | 笔画或墨奇辅助码筛选（可选） |
 | 短语与符号 | 自定义短语、快捷短语、中文标点映射、符号和表情候选 |
 | 运行维护 | 单文件安装包、任务栏状态图标、托盘程序、后台意外退出或卡住时自动重启 |
@@ -115,7 +115,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 | Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English, Traditional Chinese output from Settings or the tray |
 | Mixed input | English word candidates, mixed Chinese–English candidates, optional automatic spacing |
 | Candidate window | Three layouts, font and size, candidates per page, mouse selection, full text for long candidates, dark mode, colour emoji, a gear button that opens Settings |
-| Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own, learning, forget a word |
+| Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own, learning, forget a word. The development build adds 学过的词 to search by characters or pinyin, add words, correct readings, delete several words and export the list |
 | Filtering | Optional stroke or MoQi auxiliary-code filtering |
 | Phrases and symbols | Custom phrases, quick phrases, punctuation mapping, symbol and emoji candidates |
 | Maintenance | Single-file installer, taskbar status icon, tray app, automatic restart when the background process exits unexpectedly or hangs |

@@ -29,6 +29,8 @@ public sealed class DictionariesPage : SettingsPageBase
             Rows(entry, PresentationMap.DictionaryBase)));
         body.Children.Add(new CatalogDictionarySection(session));
         body.Children.Add(new UserDictionarySection(session));
+        body.Children.Add(Link(PresentationMap.LearnedWords, "查看、修改或导出输入法学过的中文词。", "管理…",
+            LearnedWordsPage.PageTag));
         foreach (var row in Rows(entry, PresentationMap.DictionaryEnglish))
             body.Children.Add(new EnglishDictionarySection(PresentationMap.DictionaryEnglish, row));
         AddGroup(body, entry, PresentationMap.DictionaryLearning);

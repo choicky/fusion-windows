@@ -386,6 +386,7 @@ try {
     $profiles = @{
         CTest = New-Profile 'native'
         Backup = New-Profile 'backup'
+        Words = New-Profile 'r87'
         Core = New-Profile 'core' -Core
         Package = New-Profile 'package-work'
         Relocated = New-Profile 'relocated-work'
@@ -408,7 +409,7 @@ try {
     $fusionBySuite['backup-input'] = @{ $contract.Fixtures.Stage4aPipe = $backupPipe }
     $fusionBySuite['backup-export'] = @{ $contract.Fixtures.CorePipe = $backupPipe }
 
-    foreach ($name in @('CTest', 'Core', 'Backup', 'Package', 'Relocated')) {
+    foreach ($name in @('CTest', 'Core', 'Backup', 'Words', 'Package', 'Relocated')) {
         $probeArgs = $powerShellArgs + @((Join-Path $PSScriptRoot 'known-folders.ps1'), '-RunRoot', $runRoot)
         $probe = Invoke-Child "$name-known-folders" $winPS $probeArgs $profiles[$name]
         Write-RunLog "$name known folders"
@@ -539,6 +540,33 @@ try {
         Assert-ChildPassed $export 'backup-export'
         if ($export.Out -notmatch '(?m)^PASS (\d+) checks\r?$') { throw 'Missing backup check count.' }
         $summary.Add("Live backup passed=$($Matches[1])/$($Matches[1])")
+
+        $wordChecks = 0
+        foreach ($step in @('add', 'change', 'remove', 'absent', 'restore', 'restored')) {
+            $label = "words-$step"
+            $pipe = New-PrivatePipe 'r87'
+            $fusionBySuite[$label] = @{ $contract.Fixtures.CorePipe = $pipe }
+            $check = {
+                Invoke-Child "words-$step" $DotnetExe @($coreDll, '--words', $profiles.Words.USERPROFILE, $step) $profiles.Words -CheckSdk
+            }
+            # Restore with the previous disposable Host already stopped.
+            $result = if ($step -eq 'restore') { & $check } else {
+                Invoke-WithHost $label $profiles.Words $pipe $check
+            }
+            Assert-ChildPassed $result $label
+            if ($result.Out -notmatch '(?m)^PASS (\d+) checks\r?$') { throw "Missing $label count." }
+            $wordChecks += [int]$Matches[1]
+        }
+        $conf = Join-Path $profiles.Words.APPDATA 'Fcitx5\config\fcitx5\conf'
+        $null = New-Item -ItemType Directory -Path $conf -Force
+        Set-Content -LiteralPath (Join-Path $conf 'pinyin.conf') -Encoding Ascii -Value 'Prediction=True'
+        $pipe = New-PrivatePipe 'r87'
+        $fusionBySuite['words-input'] = @{ $contract.Fixtures.Stage4aPipe = $pipe }
+        $prediction = Invoke-WithHost 'prediction' $profiles.Words $pipe {
+            Invoke-Child 'words-input' (Join-Path $mirror 'bin\stage4a.exe') @('word-prediction') $profiles.Words
+        }
+        Assert-ChildPassed $prediction 'words-input'
+        $summary.Add("Learned words passed=$wordChecks/$wordChecks prediction=1/1")
     } catch {
         if ($sdkMarkerFailure) { throw }
         Add-Failure Core $_.Exception.Message 'Not Run'
