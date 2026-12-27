@@ -13,7 +13,8 @@ public static class BuildVersion
         {
             using var manifest = JsonDocument.Parse(File.ReadAllText(
                 Path.Combine(appDirectory, "..", "..", "package.json")));
-            if (manifest.RootElement.TryGetProperty("version", out var version) &&
+            if (manifest.RootElement.ValueKind == JsonValueKind.Object &&
+                manifest.RootElement.TryGetProperty("version", out var version) &&
                 version.ValueKind == JsonValueKind.String && version.GetString() is { } buildVersion)
                 return buildVersion;
         }

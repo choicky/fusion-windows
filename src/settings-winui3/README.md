@@ -11,7 +11,7 @@ of selected personal files during a confirmed restore.
 |---|---|
 | `FusionSettings.Core/` | Transport, framing, codecs, endpoint naming, connection/handshake, draft/baseline model, key and input-method models, and the workspace that routes edits, splits saves and reconciles uncertain writes |
 | `FusionSettings.Core.Tests/` | Focused checks plus real-Host checks over an isolated pipe |
-| `FusionSettings.App/` | The WinUI 3 window with eight entries, the key editor, schema-driven rows, application rules under `输入 → 中英文状态` and the zh_CN punctuation editor under `短语与符号` and personal backup under `关于` |
+| `FusionSettings.App/` | The WinUI 3 window with eight entries, the key editor, schema-driven rows, application rules under `输入 → 中英文状态`, the zh_CN punctuation editor under `短语与符号`, and backup and manual version checking under `关于` |
 
 `FusionSettings.Core` targets `net10.0` and `net8.0`: the checks run on net10, the app on
 net8, which is the runtime it is published against.
@@ -19,6 +19,10 @@ net8, which is the runtime it is published against.
 `FusionSettings.Core` has **no `PackageReference`** on purpose. That is what lets it build
 and test with nothing but a .NET SDK, and it keeps the client's correctness-critical logic
 independently verifiable.
+
+**关于 → 检查更新** requests the public GitHub release list only on a click. Published
+pre-releases count. The result links to the release page for a newer version. Settings
+does not download or install the update. Tests use a fake HTTP handler.
 
 ## Personal backup and restore
 
