@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <string_view>
 
@@ -325,6 +326,25 @@ private:
   std::deque<ComRef<ITfEditSession>> admitted_;
 };
 
+// The TIP reads the calling thread's keyboard state on every callback. Neutralize
+// it only for that call, even when the desktop user is typing during the test.
+class NeutralKeyboard {
+public:
+  NeutralKeyboard() {
+    BYTE neutral[256]{};
+    require(GetKeyboardState(saved_) && SetKeyboardState(neutral), "isolate fixture keyboard");
+  }
+  ~NeutralKeyboard() {
+    if (!SetKeyboardState(saved_))
+      std::terminate();
+  }
+  NeutralKeyboard(const NeutralKeyboard &) = delete;
+  NeutralKeyboard &operator=(const NeutralKeyboard &) = delete;
+
+private:
+  BYTE saved_[256]{};
+};
+
 struct EditFixture {
   Document document;
   EditingContext context{document};
@@ -337,6 +357,7 @@ struct EditFixture {
 #else
   EditFixture() {
 #endif
+    NeutralKeyboard keyboard;
     BOOL eaten = FALSE;
     require(SUCCEEDED(service.OnTestKeyDown(&context, 'A', 0, &eaten)), "context test key");
     entry = service.find_entry(&context);
@@ -348,11 +369,13 @@ struct EditFixture {
     context.release_sessions();
   }
   bool press(WPARAM key) {
+    NeutralKeyboard keyboard;
     BOOL eaten = FALSE;
     require(SUCCEEDED(service.OnKeyDown(&context, key, 0, &eaten)), "key dispatch");
     return eaten != FALSE;
   }
   bool claim(WPARAM key) {
+    NeutralKeyboard keyboard;
     BOOL eaten = FALSE;
     require(SUCCEEDED(service.OnTestKeyDown(&context, key, 0, &eaten)), "test key");
     return eaten != FALSE;
