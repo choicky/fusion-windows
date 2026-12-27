@@ -143,6 +143,59 @@ internal static class ScelTests
         mixed[0x60] = 255; // No phrases: upstream ignores the unused offset.
         await Accept("mixed invalid index fresh", mixed, 1, false);
         Harness.Check((await client.DeleteDictionaryAsync(Name, default)).IsOk, "remove fresh fixture");
+        await CheckCleanupAsync(client, package, file, cache);
+    }
+
+    private static async Task CheckCleanupAsync(SettingsClient client, string package, string file, string cache)
+    {
+        Harness.Section("SCEL: cleanup cannot hide conversion or import results");
+        string MakeFolder(string name, bool old)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(cache, name));
+            if (old)
+                dir.CreationTimeUtc = DateTime.UtcNow.AddDays(-1);
+            return dir.FullName;
+        }
+
+        string young = MakeFolder("scel-" + Guid.NewGuid().ToString("N"), false);
+        string other = MakeFolder("scel-unrelated", true);
+        string crash = MakeFolder("scel-" + Guid.NewGuid().ToString("N"), true);
+        File.WriteAllBytes(file, Generate());
+        using var active = new ScelConversion(package, cache);
+        Harness.Check(await active.ConvertAsync(file, default) == ScelStatus.Converted, "live conversion");
+        Harness.Check(!Directory.Exists(crash), "old crash folder removed");
+        Directory.SetCreationTimeUtc(active.Folder, DateTime.UtcNow.AddDays(-1));
+
+        foreach (var expected in new[] { ScelStatus.Converted, ScelStatus.Failed, ScelStatus.Cancelled })
+        {
+            var item = new ScelConversion(package, cache);
+            Directory.CreateDirectory(item.Folder);
+            using (File.Open(Path.Combine(item.Folder, "held"), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using (item)
+                {
+                    File.WriteAllBytes(file, expected == ScelStatus.Failed ? [] : Generate());
+                    var status = await item.ConvertAsync(file, new CancellationToken(expected == ScelStatus.Cancelled));
+                    Harness.Check(status == expected, "held file preserves status " + expected);
+                    if (status == ScelStatus.Converted)
+                    {
+                        var imported = await client.ImportDictionaryAsync(item.TextPath!, false, true, default);
+                        Harness.Check(imported.IsOk, "import succeeds before locked cleanup");
+                    }
+                }
+                Harness.Check(Directory.Exists(item.Folder), "locked folder retained " + expected);
+            }
+            File.WriteAllBytes(file, Generate());
+            using var next = new ScelConversion(package, cache);
+            Harness.Check(await next.ConvertAsync(file, default) == ScelStatus.Converted, "next file " + expected);
+            Harness.Check(!Directory.Exists(item.Folder), "retry cleanup " + expected);
+            var list = await client.ListDictionariesAsync(default);
+            Harness.Check(list.IsOk && list.Value!.Entries.Any(e => e.Name == Name),
+                "successful import still listed " + expected);
+        }
+        Harness.Check(File.Exists(active.TextPath), "long-running conversion retained");
+        Harness.Check(Directory.Exists(young) && Directory.Exists(other), "young and unrelated folders retained");
+        Harness.Check((await client.DeleteDictionaryAsync(Name, default)).IsOk, "remove held fixture");
     }
 
     private static byte[] Generate(ushort variant = 0x4344, bool many = false, bool invalid = false,

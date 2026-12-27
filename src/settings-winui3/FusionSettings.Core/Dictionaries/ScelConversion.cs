@@ -20,6 +20,9 @@ public sealed class ScelConversion : IDisposable
     internal long SourceLimit { get; init; } = 32L << 20;
     internal long OutputLimit { get; init; } = 64L << 20;
     internal TimeSpan TimeLimit { get; init; } = TimeSpan.FromSeconds(45);
+    private const string Active = ".active";
+    private const string Pending = ".cleanup";
+    private FileStream? lease;
     private bool started;
 
     public ScelConversion(string packageRoot, string cacheRoot)
@@ -58,7 +61,12 @@ public sealed class ScelConversion : IDisposable
         string stem = Path.GetFileNameWithoutExtension(source);
         if (stem.Length == 0 || !File.Exists(executable))
             return ScelStatus.Failed;
+        RemoveOldFolders(Path.GetDirectoryName(Folder)!);
         Directory.CreateDirectory(Folder);
+        // The overwrite prompt has no time limit. Keep a live marker until disposal,
+        // including across Settings processes. Windows removes it on process exit.
+        lease = new FileStream(Path.Combine(Folder, Active), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
         using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             if (input.Length > SourceLimit)
@@ -117,9 +125,69 @@ public sealed class ScelConversion : IDisposable
         }
     }
 
+    private static bool CleanupFailure(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or System.Security.SecurityException;
+
+    private static void RemoveOldFolders(string cache)
+    {
+        try
+        {
+            var root = new DirectoryInfo(cache);
+            if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                return;
+            var cutoff = DateTime.UtcNow.AddHours(-1);
+            foreach (var dir in root.EnumerateDirectories("scel-*", SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    if (!dir.Name.StartsWith("scel-", StringComparison.Ordinal) ||
+                        !Guid.TryParseExact(dir.Name.AsSpan(5), "N", out var id) ||
+                        dir.Name != "scel-" + id.ToString("N") ||
+                        dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        continue;
+                    // Never descend into subdirectories or follow a reparse point.
+                    var files = dir.GetFileSystemInfos();
+                    if (Array.Exists(files, file => file.Name == Active ||
+                        (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0))
+                        continue;
+                    if (dir.CreationTimeUtc > cutoff && !Array.Exists(files, file => file.Name == Pending))
+                        continue;
+                    foreach (var file in files)
+                        file.Delete();
+                    dir.Delete();
+                }
+                catch (Exception ex) when (CleanupFailure(ex)) { }
+            }
+        }
+        catch (Exception ex) when (CleanupFailure(ex)) { }
+    }
+
     public void Dispose()
     {
-        if (Directory.Exists(Folder))
-            Directory.Delete(Folder, recursive: true);
+        // A scanner may briefly deny deletion. Cleanup must never replace an import result.
+        try { lease?.Dispose(); }
+        catch (Exception ex) when (CleanupFailure(ex)) { }
+        lease = null;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                if (Directory.Exists(Folder))
+                    Directory.Delete(Folder, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (CleanupFailure(ex))
+            {
+                if (attempt < 2)
+                    Thread.Sleep(15);
+            }
+        }
+        // Retry known leftovers immediately next time. Unmarked crash debris ages first.
+        try
+        {
+            if (!File.GetAttributes(Folder).HasFlag(FileAttributes.ReparsePoint))
+                File.Open(Path.Combine(Folder, Pending), FileMode.CreateNew).Dispose();
+        }
+        catch (Exception ex) when (CleanupFailure(ex)) { }
     }
 }

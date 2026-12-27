@@ -70,7 +70,9 @@ These are the properties the presentation may rely on, each covered by a check:
   For SCEL, Core runs the packaged converter in a private dictionary-cache folder
   (32 MiB source, 64 MiB output, 45 seconds). It discards both console streams.
   A successful conversion uses the original stem for the existing text import and
-  reuses the file for a confirmed overwrite. The converter can skip individual invalid
+  reuses the file for a confirmed overwrite. A locked staging folder is retried on
+  the next conversion. Unmarked crash leftovers age for an hour, and active conversions
+  are protected while waiting for confirmation. The converter can skip individual invalid
   records. Empty output or a dictionary without usable entries cannot replace one.
   Opening 词库 → 学过的词 requests the first page. Each edit takes effect immediately, including
   each confirmed deletion in a batch. The first failure stops the batch and the page shows
