@@ -88,6 +88,7 @@ struct PendingWork {
   // Real frontend SetPreedit only: the displayed preedit's segments/format and
   // engine cursor (fcitx::Text contract). Absent = plain text, caret at end.
   std::optional<FormattedPreedit> preedit;
+  std::optional<std::uint32_t> commit_cursor;
 };
 
 // What a call to `flush_backend_reset` actually did. `issued` is the only honest answer to
@@ -204,7 +205,7 @@ public:
   // Fallback queue after a refused synchronous session (state or effect).
   void enqueue_state(Key key, std::string text,
                      std::optional<FormattedPreedit> preedit = std::nullopt);
-  void enqueue_effect(Key key, std::string text);
+  void enqueue_effect(Key key, std::string text, std::optional<std::uint32_t> cursor = {});
   const std::vector<PendingWork> &pending() const { return pending_; }
   // Async execution: settles queued STATE work latest-wins — every pending
   // state key receives the same observed result in FIFO order.

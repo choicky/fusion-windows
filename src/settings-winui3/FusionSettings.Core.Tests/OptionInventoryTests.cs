@@ -22,6 +22,7 @@ internal static class OptionInventoryTests
             (SettingsWorkspace.ShuangpinUri, OptionDomain.Pinyin),
             (SettingsWorkspace.GlobalUri, OptionDomain.Global),
             (SettingsWorkspace.PresentationUri, OptionDomain.Presentation),
+            (SettingsWorkspace.PunctuationOptionsUri, OptionDomain.Punctuation),
         };
         var inventory = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var (uri, domain) in views)

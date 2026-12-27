@@ -272,13 +272,13 @@ internal static class IntegrationTests
             "the Host reports an invalid or unsupported URI");
         Harness.Check(unknown.Error.Length > 0, "with an explanation");
 
-        Harness.Section("integration: raw cross-language transport 10/11/13 refusal and 12 success");
+        Harness.Section("integration: raw cross-language transport 10/11/12/14 refusal and 13 success");
         await VerifyTransportVersionsAsync(endpoint, cancellation.Token).ConfigureAwait(false);
     }
 
     private static async Task VerifyTransportVersionsAsync(string endpoint, CancellationToken token)
     {
-        foreach (var offered in new uint[] { 10u, 11u, WireLimits.ProtocolVersion + 1 })
+        foreach (var offered in new uint[] { 10u, 11u, 12u, WireLimits.ProtocolVersion + 1 })
         {
             using var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
                                                        PipeOptions.None);
@@ -308,7 +308,7 @@ internal static class IntegrationTests
             var (type, payload) = await ReadFrameAsync(pipe, token).ConfigureAwait(false);
             Harness.Check(type == (byte)MessageType.SettingsHelloResponse &&
                 BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(8, 4)) == WireLimits.ProtocolVersion,
-                "raw C# SettingsHello(12, 6) succeeds against the C++ v12 Host");
+                "raw C# SettingsHello(13, 7) succeeds against the C++ v13 Host");
             Harness.CheckEqual(7u, BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(20, 4)),
                 "matching raw handshake reports settings API 7");
             Harness.CheckEqual((byte)SettingsStatus.Ok, payload[24], "matching raw handshake status Ok");
@@ -317,7 +317,7 @@ internal static class IntegrationTests
         var after = await new SettingsClient(endpoint, TimeSpan.FromSeconds(10))
             .GetSelectionAsync(token).ConfigureAwait(false);
         Harness.CheckEqual(SettingsStatus.Ok, after.Status,
-            "refused raw cross-language clients leave the C++ Host serving matching v12 clients");
+            "refused raw cross-language clients leave the C++ Host serving matching v13 clients");
     }
 
     private static byte[] EncodeSettingsHello(uint protocol, uint api)

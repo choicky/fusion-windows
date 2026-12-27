@@ -1297,7 +1297,7 @@ int main() {
       const struct {
         char key;
         const char *expected;
-      } punctuated[] = {{',', "，"}, {'.', "。"}, {'?', "？"}, {':', "："}, {'(', "（"}};
+      } punctuated[] = {{',', "，"}, {'.', "。"}, {'?', "？"}, {':', "："}, {'(', "（）"}};
       for (const auto &row : punctuated) {
         auto symbol_backend = make_fcitx_backend();
         SemanticController symbols(972, 64, *symbol_backend);
@@ -1305,7 +1305,10 @@ int main() {
         auto d = symbols.begin_key(symbol_key(row.key), true);
         symbol_doc.apply(symbols, d);
         (void)symbols.finish_pass();
-        std::cout << "punctuated " << row.key << "=[" << symbol_doc.committed << "]\n";
+        if (row.key == '(')
+          require(std::any_of(d.frontend.begin(), d.frontend.end(), [](const auto &work) {
+                    return work.operation.commit_cursor == 3u;
+                  }), "opening punctuation carries an interior caret");
         require(d.eaten && symbol_doc.committed == row.expected,
                 "the engine no longer converts punctuation the way it did");
         symbols.destroy();

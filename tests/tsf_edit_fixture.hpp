@@ -24,6 +24,8 @@ struct Store {
   bool refuse_all_writes = false;
   bool mismatch = false;
   unsigned writes = 0;
+  bool refuse_selection = false;
+  unsigned refused_carets = 0;
 };
 
 class Range final : public TestCom<ITfRange> {
@@ -77,7 +79,13 @@ public:
   STDMETHODIMP GetFormattedText(TfEditCookie, IDataObject **) override { return E_NOTIMPL; }
   STDMETHODIMP GetEmbedded(TfEditCookie, REFGUID, REFIID, IUnknown **) override { return E_NOTIMPL; }
   STDMETHODIMP InsertEmbedded(TfEditCookie, DWORD, IDataObject *) override { return E_NOTIMPL; }
-  STDMETHODIMP ShiftStart(TfEditCookie, LONG, LONG *, const TF_HALTCOND *) override { return E_NOTIMPL; }
+  STDMETHODIMP ShiftStart(TfEditCookie, LONG count, LONG *moved, const TF_HALTCOND *) override {
+    if (count < 0)
+      return E_NOTIMPL;
+    *moved = (std::min)(count, static_cast<LONG>(end - start));
+    start += *moved;
+    return S_OK;
+  }
   STDMETHODIMP ShiftEnd(TfEditCookie, LONG, LONG *, const TF_HALTCOND *) override { return E_NOTIMPL; }
   STDMETHODIMP ShiftStartToRange(TfEditCookie, ITfRange *, TfAnchor) override { return E_NOTIMPL; }
   STDMETHODIMP ShiftEndToRange(TfEditCookie, ITfRange *, TfAnchor) override { return E_NOTIMPL; }
@@ -290,6 +298,10 @@ public:
     return get<ITfRange>(&selection, &out->range);
   }
   STDMETHODIMP SetSelection(TfEditCookie, ULONG, const TF_SELECTION *value) override {
+    if (store.refuse_selection) {
+      ++store.refused_carets;
+      return E_FAIL;
+    }
     store.selection_start = static_cast<Range *>(value->range)->start;
     store.caret = static_cast<Range *>(value->range)->end;
     return S_OK;
@@ -380,7 +392,8 @@ struct EditFixture {
     require(SUCCEEDED(service.OnTestKeyDown(&context, key, 0, &eaten)), "test key");
     return eaten != FALSE;
   }
-  Key queue(Kind kind, const char *text, std::uint64_t dependency = 0) {
+  Key queue(Kind kind, const char *text, std::uint64_t dependency = 0,
+            std::optional<std::uint32_t> cursor = {}) {
     auto key = entry->semantic.core().own(kind, true);
     require(key.has_value(), "queue admitted key");
     if (kind == Kind::State) {
@@ -388,7 +401,7 @@ struct EditFixture {
     } else {
       require(entry->semantic.core().propose_effect(*key, dependency) == Result::Accepted,
               "queue proposed effect");
-      entry->semantic.enqueue_effect(*key, text);
+      entry->semantic.enqueue_effect(*key, text, cursor);
     }
     return *key;
   }

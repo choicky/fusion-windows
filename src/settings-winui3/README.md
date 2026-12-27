@@ -85,6 +85,9 @@ These are the properties the presentation may rely on, each covered by a check:
   empty scalar but refuses one on write, so `StringListValue` and `KeyBindingList.ToValue` emit a
   map and an empty map for an empty list. An   empty scalar, an empty list and a list holding an
   empty positional entry stay three different values.
+- **成对输入标点** under 短语与符号 → 标点 uses the punctuation addon's
+  `TypePairedPunctuationsTogether` through `fcitx://config/addon/punctuation`.
+  The addon defaults to on. Its configuration and the map have separate drafts.
 - **The zh_CN punctuation map is Fcitx's own configuration.** The Host serves the official
   `fcitx://config/addon/punctuation/punctuationmap/zh_CN` subconfiguration from the
   punctuation addon; the window only edits the addon's own `Entries` rows through the same

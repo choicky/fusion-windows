@@ -1,6 +1,7 @@
 #include "tsf/service.hpp"
 
 #include "fusion/build_identity.hpp"
+#include "fusion/text_utf16.hpp"
 #include "tsf/anchor_probe.hpp"
 #include "tsf/candidate_presentation.hpp"
 #include "tsf/diag.hpp"
@@ -35,16 +36,25 @@ constexpr GUID kGuidPropInputScope{
 // window classes, so a TIP unload cannot leave a class pointing at unloaded code.
 constexpr const wchar_t kDeferredResetClassName[] = L"FusionTsfDeferredReset";
 
-bool move_caret(ITfContext *context, ITfRange *range, TfEditCookie ec) {
+bool move_caret(ITfContext *context, ITfRange *range, TfEditCookie ec,
+                std::optional<std::size_t> cursor = {}) {
   ComRef<ITfRange> caret;
-  if (FAILED(range->Clone(caret.out())) || FAILED(caret->Collapse(ec, TF_ANCHOR_END))) {
+  if (FAILED(range->Clone(caret.out())) || !caret)
     return false;
+  if (cursor) {
+    LONG moved = 0;
+    const auto offset = static_cast<LONG>(*cursor);
+    if (FAILED(caret->ShiftStart(ec, offset, &moved, nullptr)) || moved != offset)
+      return false;
   }
+  if (FAILED(caret->Collapse(ec, cursor ? TF_ANCHOR_START : TF_ANCHOR_END)))
+    return false;
   TF_SELECTION selection{};
   selection.range = caret.get();
   selection.style.ase = TF_AE_NONE;
   selection.style.fInterimChar = FALSE;
-  return SUCCEEDED(context->SetSelection(ec, 1, &selection));
+  const auto result = context->SetSelection(ec, 1, &selection);
+  return cursor ? result == S_OK : SUCCEEDED(result);
 }
 
 std::wstring widen(const std::string &text) {
@@ -2078,7 +2088,8 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
 }
 
 fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCookie ec,
-                                                  const std::wstring &text, bool &mutated) {
+                                                  const std::wstring &text, bool &mutated,
+                                                  std::optional<std::size_t> cursor) {
   mutated = false;
   if (entry.composition != nullptr) {
     ITfRange *range = nullptr;
@@ -2103,7 +2114,9 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
     // Committed text keeps no composition styling (presentation only).
     if (!clear_display_attributes(entry.context, composition_range.get(), ec))
       diag::diagf("DISPLAY_ATTRIBUTE", "clear-failed");
-    if (!move_caret(entry.context, composition_range.get(), ec)) {
+    if (!move_caret(entry.context, composition_range.get(), ec, cursor)) {
+      if (cursor)
+        diag::summary("EFFECT_HOST_MODIFIED", "reason=commit-caret");
       host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "caret", length,
                     text.size());
     }
@@ -2126,6 +2139,11 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
   ComRef<ITfRange> inserted_range(inserted);
   if (!inserted_range) {
     host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "no-range", 0, text.size());
+    if (cursor) {
+      diag::summary("EFFECT_HOST_MODIFIED", "reason=commit-caret");
+      host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "caret", 0, text.size());
+      return observed_edit(true);
+    }
     TF_SELECTION selection{};
     ULONG fetched = 0;
     if (SUCCEEDED(entry.context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection,
@@ -2146,7 +2164,9 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
     host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "readback", length,
                   text.size());
   }
-  if (!move_caret(entry.context, inserted_range.get(), ec)) {
+  if (!move_caret(entry.context, inserted_range.get(), ec, cursor)) {
+    if (cursor)
+      diag::summary("EFFECT_HOST_MODIFIED", "reason=commit-caret");
     host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "caret", length, text.size());
   }
   diag::diagf("EFFECT_APPLIED", "via=insert len=%zu", text.size());
@@ -2248,7 +2268,9 @@ std::size_t TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
       auto ticket = entry.semantic.open_effect(work.key);
       if (!ticket)
         break;
-      observed = apply_effect_text(entry, ec, widen(work.text), mutated);
+      const auto cursor = work.commit_cursor ? utf16_offset_of_utf8_byte(work.text, *work.commit_cursor)
+                                             : std::nullopt;
+      observed = apply_effect_text(entry, ec, widen(work.text), mutated, cursor);
       settled = entry.semantic.settle_effect(*ticket, observed);
     } else {
       if (!entry.semantic.state_applicable(work.key))
@@ -2280,11 +2302,10 @@ std::size_t TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
 void TextService::enqueue_frontend_work(ContextEntry &entry, const SemanticDecision &decision) {
   for (const auto &work : decision.frontend) {
     if (GetEnvironmentVariableW(L"FUSION_TSF_FRONTEND_TRACE", nullptr, 0))
-      diag::diagf("FRONTEND_OP", "stimulus=%" PRIu64 " seq=%" PRIu64 " type=%d text=%s",
-            decision.stimulus_id, work.key.sequence, static_cast<int>(work.operation.type),
-            work.operation.text.c_str());
+      diag::diagf("FRONTEND_OP", "stimulus=%" PRIu64 " seq=%" PRIu64 " type=%d",
+                  decision.stimulus_id, work.key.sequence, static_cast<int>(work.operation.type));
     if (work.operation.type == BackendOperation::Type::CommitText)
-      entry.semantic.enqueue_effect(work.key, work.operation.text);
+      entry.semantic.enqueue_effect(work.key, work.operation.text, work.operation.commit_cursor);
     else
       entry.semantic.enqueue_state(work.key, work.operation.text, work.operation.preedit);
   }

@@ -95,3 +95,4 @@ Pinyin	WordCandidateLimit	Integer
 Presentation	CandidateLayout	Enum
 Presentation	FontFamily	String
 Presentation	FontSize	Integer
+Punctuation	TypePairedPunctuationsTogether	Boolean

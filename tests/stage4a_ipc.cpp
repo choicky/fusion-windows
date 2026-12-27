@@ -4267,15 +4267,22 @@ void test_traditional(const std::string &mode, const std::string &profile) {
     for (char c : keys)
       require(settle(controller.begin_key(physical(c), true)).empty(), "no premature commit");
   };
-  auto pick = [&](const std::string &expected, const char *label, const std::string &prefix = "") {
+  auto pick = [&](const std::string &expected, const char *label, const std::string &prefix = "",
+                  const std::string &closing = "") {
     for (int page = 0; page < 8; ++page) {
       auto shown = controller.displayed_page();
       require(shown.has_value(), label);
       for (std::size_t i = 0; i < shown->entries.size(); ++i) {
         const auto &entry = shown->entries[i];
-        if (!entry.placeholder && entry.text == expected)
-          return settle(controller.begin_candidate_action(CandidateAction::Select,
-                         static_cast<std::int32_t>(i))) == prefix + entry.text;
+        if (!entry.placeholder && entry.text == expected) {
+          const auto chosen = controller.begin_candidate_action(CandidateAction::Select,
+                                                                static_cast<std::int32_t>(i));
+          if (!closing.empty())
+            require(std::count_if(chosen.frontend.begin(), chosen.frontend.end(), [&](const auto &work) {
+                      return work.operation.commit_cursor == expected.size();
+                    }) == 1, "converted pair has one interior caret");
+          return settle(chosen) == prefix + expected + closing;
+        }
       }
       if (!shown->has_next)
         break;
@@ -4294,7 +4301,7 @@ void test_traditional(const std::string &mode, const std::string &profile) {
   require(pick(!on ? "软件内存" : profile == "3" ? "軟體記憶體" : "軟件內存", "custom"),
           "custom commit");
   type("[");
-  require(pick("【", "symbol"), "symbol commit");
+  require(pick("【", "symbol", "", "】"), "symbol commit");
   type("iphone");
   require(pick("iPhone", "English"), "English commit");
   type("mamen");

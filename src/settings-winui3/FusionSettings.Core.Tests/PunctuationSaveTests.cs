@@ -33,6 +33,21 @@ internal static class PunctuationSaveTests
             return;
         }
 
+        const string pairing = "TypePairedPunctuationsTogether";
+        var toggle = WorkspaceOption.Bind(workspace, new(Presentation.OptionDomain.Punctuation, pairing));
+        Harness.Check(toggle?.Value.Scalar == "True", "registry binds the enabled pairing default");
+        foreach (var value in new[] { "False", "True" })
+        {
+            Harness.Check(toggle?.TrySet(SettingsValue.Text(value)) == true && workspace.HasChanges,
+                "pairing switch edits the workspace draft");
+            await workspace.SaveAsync(cancellationToken).ConfigureAwait(false);
+            var saved = await new SettingsClient(endpoint).GetConfigAsync(
+                SettingsWorkspace.PunctuationOptionsUri, cancellationToken).ConfigureAwait(false);
+            Harness.Check(!workspace.HasChanges && saved.IsOk && saved.Value!.Values.TryGet(pairing, out var actual) &&
+                actual.Scalar == value,
+                "pairing choice was saved by the Host");
+        }
+
         var snapshot = workspace.SnapshotFor(SettingsTarget.Punctuation);
         Harness.Check(snapshot is not null && snapshot.Types.Count > 0,
             "the Host describes the punctuation addon's own configuration");

@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Fusion.Settings.Presentation;
 
-public enum OptionDomain { Pinyin, Fuzzy, Global, Presentation }
+public enum OptionDomain { Pinyin, Fuzzy, Global, Presentation, Punctuation }
 
 /// <summary>Identifies a schema option within the configuration that owns it.</summary>
 public readonly record struct PresentedOptionKey(OptionDomain Domain, string Name);

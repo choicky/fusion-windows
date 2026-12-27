@@ -61,6 +61,7 @@
 
 #include "fusion/backend.hpp"
 #include "fusion/core.hpp"
+#include "fusion/text_utf16.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -77,7 +78,8 @@ namespace fusion::ipc {
 // 11: BindResponse appends a mode byte after acceptance; SendResponse uses bits 1-7 of
 //     the existing activity byte for the independent input-mode code.
 // 12: entry, admission and preceding application-key state.
-inline constexpr std::uint32_t protocol_version = 12;
+// 13: CommitText may carry an interior caret in the same operation.
+inline constexpr std::uint32_t protocol_version = 13;
 
 // Size of the Stage 4B response envelope (one host_incarnation field).
 inline constexpr std::size_t response_envelope_size = 8;
@@ -574,7 +576,10 @@ inline void serialize(std::vector<std::uint8_t> &buf, const BackendOperation &op
   }
   if (op.type == BackendOperation::Type::SetPreedit)
     serialize(buf, op.preedit);
-  detail::write_u8(buf, op.original_key ? 1 : 0);
+  // Keep ordinary operations byte-identical. Bit 1 extends CommitText only.
+  detail::write_u8(buf, op.commit_cursor ? 2 : (op.original_key ? 1 : 0));
+  if (op.commit_cursor)
+    detail::write_u32(buf, *op.commit_cursor);
 }
 
 inline std::optional<BackendOperation> deserialize_operation(detail::Reader &r) {
@@ -598,14 +603,22 @@ inline std::optional<BackendOperation> deserialize_operation(detail::Reader &r) 
       return std::nullopt;
     preedit = std::move(*parsed);
   }
-  auto original_key = r.read_u8();
-  if (!original_key)
+  auto flags = r.read_u8();
+  if (!flags || *flags > 2)
     return std::nullopt;
   BackendOperation op;
   op.type = static_cast<BackendOperation::Type>(*type_byte);
   op.text = std::move(*text);
   op.page = std::move(page);
-  op.original_key = *original_key != 0;
+  op.original_key = *flags == 1;
+  if (*flags == 2) {
+    auto cursor = r.read_u32();
+    if (op.type != BackendOperation::Type::CommitText || !cursor ||
+        !utf16_offset_of_utf8_byte(op.text, *cursor) ||
+        !utf16_offset_of_utf8_byte(op.text, op.text.size()))
+      return std::nullopt;
+    op.commit_cursor = *cursor;
+  }
   op.preedit = std::move(preedit);
   return op;
 }

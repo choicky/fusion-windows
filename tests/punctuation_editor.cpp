@@ -354,12 +354,50 @@ void run(Backend &backend) {
             "one press of # commits ASCII '#' after the full-width row is removed");
   }
   {
-    // The shipped PunctuationConfig leaves TypePairedPunctuationsTogether off, so the addon
-    // alternates the two halves of this one row across presses. That is the observable proof
-    // that AltMapping survived as a pair rather than becoming a second candidate row.
+    constexpr char options[] = "fcitx://config/addon/punctuation";
+    constexpr char key[] = "TypePairedPunctuationsTogether";
+    SettingsSnapshot config;
+    require(backend.settings_get_config(options, config, error) == SettingsStatus::Ok &&
+                config.values.entries.at(key).scalar == "True", "pairing defaults on");
+    auto malformed = SettingsValue::object();
+    malformed.entries[key] = SettingsValue::string("invalid");
+    require(backend.settings_set_config(options, malformed, config, error) == SettingsStatus::Invalid,
+            "reject invalid switch values before saving");
+    auto set_pairing = [&](const char *value) {
+      auto update = SettingsValue::object();
+      update.entries[key] = SettingsValue::string(value);
+      require(backend.settings_set_config(options, update, config, error) == SettingsStatus::Ok &&
+                  config.values == update, "pairing switch saved and read back");
+    };
+    auto expect_pair = [](const BackendBatch &batch, const char *expected) {
+      require(std::count_if(batch.operations.begin(), batch.operations.end(),
+                            [](const auto &op) { return op.commit_cursor == 3u; }) == 1 &&
+                  last_commit(batch) == expected, "one commit with an interior caret");
+    };
+    Scenario direct(backend, 483);
+    const auto quote = direct.character('"');
+    require(commit_count(quote) == 1, "quote is one commit");
+    expect_pair(quote, "“”");
+    Scenario candidate(backend, 484);
+    require(!commit_count(candidate.character('[')), "open punctuation candidates");
+    expect_pair(candidate.character('1'), "【】");
+    Scenario composing(backend, 485);
+    composing.character('n');
+    composing.character('i');
+    const auto combined = composing.character('(');
+    require(commit_count(combined) == 2, "word precedes the pair");
+    expect_pair(combined, "（）");
+
+    set_pairing("False");
     Scenario scenario(backend, 482);
     const auto open = scenario.character('"');
     const auto close = scenario.character('"');
+    for (const auto *batch : {&open, &close})
+      require(commit_count(*batch) == 1 &&
+                  std::none_of(batch->operations.begin(), batch->operations.end(),
+                               [](const auto &op) { return op.commit_cursor.has_value(); }),
+              "switch off keeps ordinary commit records");
+    set_pairing("True");
     require(last_commit(open) == "“" && last_commit(close) == "”",
             "the paired punctuation row still commits both halves through the engine");
   }

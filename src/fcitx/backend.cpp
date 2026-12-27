@@ -111,6 +111,7 @@ constexpr char candidate_presentation_uri[] = "fcitx://config/candidate-presenta
 // profile (dbusmodule.cpp's fcitx://config/addon/<addon>/<subpath> form). The addon remains
 // the only owner of the map: this Host serves the same getSubConfig/setSubConfig/dumpDescription
 // path the controller serves, using the existing GetConfig/SetConfig transport.
+constexpr char punctuation_options_uri[] = "fcitx://config/addon/punctuation";
 constexpr char punctuation_config_uri[] =
     "fcitx://config/addon/punctuation/punctuationmap/zh_CN";
 constexpr char punctuation_sub_path[] = "punctuationmap/zh_CN";
@@ -506,17 +507,18 @@ struct EngineIdentity {
   std::uint32_t owner_pid = 0;
 };
 
-class InputContext final : public fcitx::InputContext {
+class InputContext final : public fcitx::InputContextV2 {
 public:
   InputContext(fcitx::Instance &instance, Binding value,
                const std::atomic<CandidateLayoutPreference> &layout_preference,
                const std::atomic<std::shared_ptr<const CandidateFont>> &font,
                EngineIdentity identity, EngineStateQueue &engine_states)
-      : fcitx::InputContext(instance.inputContextManager(), "fusion-stage3b"), binding(value),
+      : fcitx::InputContextV2(instance.inputContextManager(), "fusion-stage3b"), binding(value),
         layout_preference_(layout_preference), font_(font), identity_(identity),
         engine_states_(engine_states) {
     instance_ = &instance;
-    setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    setCapabilityFlags(fcitx::CapabilityFlags(fcitx::CapabilityFlag::Preedit) |
+                       fcitx::CapabilityFlag::CommitStringWithCursor);
     created();
   }
   entry::Client client;
@@ -635,6 +637,20 @@ public:
     if (preparing_)
       invalid = true;
     observe({BackendOperation::Type::CommitText, text, {}});
+  }
+  void commitStringWithCursorImpl(const std::string &text, std::size_t cursor) override {
+    // Pinyin also uses this callback for ordinary punctuation. An end position
+    // (or a commit filter that shortened the text) needs no special placement.
+    if (text.empty() || cursor >= fcitx::utf8::length(text)) {
+      commitStringImpl(text);
+      return;
+    }
+    if (preparing_)
+      invalid = true;
+    BackendOperation operation{BackendOperation::Type::CommitText, text};
+    operation.commit_cursor =
+        static_cast<std::uint32_t>(fcitx::utf8::ncharByteLength(text.begin(), cursor));
+    observe(std::move(operation));
   }
   // The displayed client preedit: engine outputFilter, segments/format flags and
   // the engine byte cursor (project_client_preedit), never a bare toString().
@@ -1148,10 +1164,12 @@ public:
       }
       return status;
     }
-    if (is_punctuation_config_uri(uri)) {
+    if (uri == punctuation_options_uri || is_punctuation_config_uri(uri)) {
       auto result = std::make_shared<SettingsSnapshot>();
       const auto status =
-          invoke_settings([this, result](std::string &taskError) {
+          invoke_settings([this, result, options = uri == punctuation_options_uri](std::string &taskError) {
+                            if (options)
+                              return punctuation_options_on_loop(nullptr, *result, taskError);
                             return read_punctuation_settings_on_loop(*result, taskError);
                           },
                           error, SettingsStatus::Timeout);
@@ -1162,7 +1180,7 @@ public:
     }
     std::string method;
     if (!parse_supported_input_method_uri(uri, method)) {
-      error = "Only the Global, candidate-presentation, zh_CN punctuation and "
+      error = "Only the Global, candidate-presentation, punctuation and "
               "Pinyin/Shuangpin input-method settings are available.";
       return SettingsStatus::Invalid;
     }
@@ -1213,10 +1231,12 @@ public:
       }
       return status;
     }
-    if (is_punctuation_config_uri(uri)) {
+    if (uri == punctuation_options_uri || is_punctuation_config_uri(uri)) {
       auto result = std::make_shared<SettingsSnapshot>();
       const auto status =
-          invoke_settings([this, submitted, result](std::string &taskError) {
+          invoke_settings([this, submitted, result, options = uri == punctuation_options_uri](std::string &taskError) {
+                            if (options)
+                              return punctuation_options_on_loop(&submitted, *result, taskError);
                             return apply_punctuation_settings_on_loop(submitted, *result,
                                                                       taskError);
                           },
@@ -2502,6 +2522,56 @@ private:
         presentation_config_.layout.value());
     candidate_font_.store(candidate_font_for(presentation_config_));
     return read_presentation_settings_on_loop(snapshot, error);
+  }
+
+  // Only expose the pairing switch. The map uses a separate addon subconfiguration.
+  SettingsStatus punctuation_options_on_loop(const SettingsValue *submitted,
+                                              SettingsSnapshot &snapshot, std::string &error) {
+    constexpr char key[] = "TypePairedPunctuationsTogether";
+    auto *addon = instance_->addonManager().addon("punctuation", true);
+    const auto *config = addon ? addon->getConfig() : nullptr;
+    if (!config)
+      return SettingsStatus::Unsupported;
+    snapshot.types = dump_settings_description(*config);
+    if (snapshot.types.empty())
+      return SettingsStatus::Unsupported;
+    snapshot.types.resize(1);
+    auto &options = snapshot.types.front().options;
+    std::erase_if(options, [&](const auto &option) { return option.name != key; });
+    fcitx::RawConfig raw;
+    config->save(raw);
+    auto field = raw.get(key);
+    if (options.size() != 1 || !field)
+      return SettingsStatus::Unsupported;
+    snapshot.values.entries[key] = SettingsValue::string(field->value());
+    if (!submitted)
+      return SettingsStatus::Ok;
+    auto merged = snapshot.values;
+    if (!merge_schema_values(snapshot.types, snapshot.types.front().name, *submitted, merged, error))
+      return SettingsStatus::Invalid;
+    if (merged == snapshot.values)
+      return SettingsStatus::Ok;
+    // setConfig publishes before its unchecked save. Stage the addon's complete
+    // tree instead, preserving implicit defaults and every unrelated option.
+    const auto &value = merged.entries.at(key);
+    if (value.scalar != "True" && value.scalar != "False") {
+      error = "Expected a Boolean punctuation option.";
+      return SettingsStatus::Invalid;
+    }
+    field->setValue(value.scalar);
+    field->setImplicit(value == options.front().default_value);
+    if (!fcitx::safeSaveAsIni(raw, "conf/punctuation.conf")) {
+      error = "Could not save punctuation settings.";
+      return SettingsStatus::Error;
+    }
+    addon->reloadConfig();
+    fcitx::RawConfig saved;
+    config->save(saved);
+    auto actual = saved.get(key);
+    if (!actual || actual->value() != value.scalar)
+      return SettingsStatus::Error;
+    snapshot.values = std::move(merged);
+    return SettingsStatus::Ok;
   }
 
   // The zh_CN punctuation map is an official addon sub-configuration, not a Fusion file. The

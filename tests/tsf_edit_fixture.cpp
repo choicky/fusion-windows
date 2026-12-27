@@ -1,7 +1,51 @@
 #include "tsf_edit_fixture.hpp"
+#include <iostream>
 
 namespace fusion::test {
 namespace {
+void paired_commit() {
+  for (bool composing : {false, true}) {
+    EditFixture f;
+    auto &store = f.context.store;
+    if (composing)
+      f.start_old_preedit();
+    else
+      store.selection_start = 3;
+    f.queue(Kind::Effect, "😀（）", 0, 7);
+    require(f.service.apply_frontend(*f.entry, 1) == 1 &&
+                store.text == (composing ? L"prefix😀（）" : L"pre😀（）") &&
+                store.caret == store.text.size() - 1 && store.selection_start == store.caret &&
+                !f.entry->composition, "replace selection or composition and count UTF-16 units");
+  }
+  EditFixture delayed;
+  delayed.queue(Kind::Effect, "word");
+  delayed.queue(Kind::Effect, "（）", 0, 3);
+  delayed.service.schedule_async_pump(*delayed.entry);
+  delayed.queue(Kind::Effect, "next");
+  require(delayed.context.store.writes == 0 && delayed.context.grant_one() &&
+              delayed.context.store.text == L"prefixword（next）" &&
+              delayed.context.store.writes == 3 && !delayed.context.grant_one(),
+          "one delayed session sets the caret before the next record");
+
+  EditFixture failed;
+  failed.context.store.refuse_selection = true;
+  failed.queue(Kind::Effect, "（）", 0, 3);
+  require(failed.service.apply_frontend(*failed.entry, 1) == 1 &&
+              failed.service.apply_frontend(*failed.entry, 1) == 0 &&
+              failed.context.store.text == L"prefix（）" && failed.context.store.writes == 1 &&
+              failed.context.store.refused_carets == 1 && failed.entry->semantic.pending().empty() &&
+              failed.entry->semantic.core().records().back().terminal == Terminal::Applied &&
+              failed.entry->recovery.counts().lost == 0, "selection refusal cannot replay a commit");
+  std::cout << "caret refusals=" << failed.context.store.refused_carets << '\n';
+
+  EditFixture denied;
+  denied.context.refuse_async = true;
+  const auto key = denied.queue(Kind::Effect, "（）", 0, 3);
+  denied.service.schedule_async_pump(*denied.entry, key.sequence);
+  require(denied.entry->recovery.counts().lost == 1 && denied.entry->semantic.pending().empty() &&
+              denied.context.store.writes == 0, "one refused commit loses exactly one record");
+}
+
 void commit_after_refused_state(bool has_old_composition) {
   EditFixture f;
   if (has_old_composition) {
@@ -200,6 +244,8 @@ bool run_tsf_edit_case(std::string_view name) {
     external_termination(true);
   else if (name == "termination_clearing_cleanup")
     external_termination(false);
+  else if (name == "paired_commit")
+    paired_commit();
   else if (name == "async_order")
     async_order();
   else

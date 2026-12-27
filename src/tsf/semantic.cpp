@@ -1163,7 +1163,8 @@ void SemanticController::enqueue_state(Key key, std::string text,
   pending_.push_back(PendingWork{Kind::State, key, std::move(text), std::move(preedit)});
 }
 
-void SemanticController::enqueue_effect(Key key, std::string text) {
+void SemanticController::enqueue_effect(Key key, std::string text,
+                                        std::optional<std::uint32_t> cursor) {
   const bool live =
       std::any_of(core_.records().begin(), core_.records().end(), [&](const Record &record) {
         return record.key == key && record.key.binding == core_.binding() &&
@@ -1174,7 +1175,7 @@ void SemanticController::enqueue_effect(Key key, std::string text) {
   if (std::any_of(pending_.begin(), pending_.end(),
                   [&](const PendingWork &w) { return w.key == key; }))
     return;
-  pending_.push_back(PendingWork{Kind::Effect, key, std::move(text)});
+  pending_.push_back(PendingWork{Kind::Effect, key, std::move(text), {}, cursor});
 }
 
 void SemanticController::settle_queued_states(EditResult observed) {

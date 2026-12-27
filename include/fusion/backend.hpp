@@ -384,6 +384,8 @@ struct BackendOperation {
   // Set only for SetPreedit from a frontend that observes the fcitx::Text contract.
   // Absent means plain text with the caret at its end (Mock Backend, test doubles).
   std::optional<FormattedPreedit> preedit;
+  // CommitText only. UTF-8 byte boundary, like preedit. Absent means at the end.
+  std::optional<std::uint32_t> commit_cursor;
 };
 // R76: compact input-mode code carried beside the legacy activity Boolean. Defined once
 // here at the lowest shared layer so the Host (engine-loop sample) and the TIP (display

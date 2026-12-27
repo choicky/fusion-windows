@@ -13,6 +13,8 @@ public static partial class PresentationMap
         Place(OptionDomain.Pinyin, "QuickPhraseTriggerRegex", PagePhrases, Advanced, 10, "触发规则", "每行一条正则表达式。"),
         Place(OptionDomain.Pinyin, "CustomPhrase", PagePhrases, PhraseCustom, 10, EditCustomPhrases,
             CustomPhraseHelp, form: OptionDisplayForm.SecondLevelPage),
+        Place(OptionDomain.Punctuation, "TypePairedPunctuationsTogether", PagePhrases, PhrasePunctuation, 5,
+            "成对输入标点", "输入左引号或左括号时，自动补上右边的，光标停在中间。"),
         Place(OptionDomain.Pinyin, "Punctuation", PagePhrases, PhrasePunctuation, 10, "标点映射", "编辑中文标点的对应关系。", form: OptionDisplayForm.SecondLevelPage),
     ];
 }

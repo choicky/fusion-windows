@@ -78,6 +78,7 @@ public static partial class PresentationMap
         OptionDomain.Global when key.Name.StartsWith("Hotkey/", StringComparison.Ordinal) => PageKeys,
         OptionDomain.Pinyin or OptionDomain.Fuzzy or OptionDomain.Global => PageInput,
         OptionDomain.Presentation => PageAppearance,
+        OptionDomain.Punctuation => PagePhrases,
         _ => null,
     };
 

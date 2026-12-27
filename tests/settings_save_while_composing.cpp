@@ -568,6 +568,10 @@ void check_application_state() {
       require(state.has_value(), "real entry");
       return state->active;
     };
+    // This case checks alternating quote state across an English visit.
+    require(host.settings_set_config("fcitx://config/addon/punctuation",
+                                     value_tree("TypePairedPunctuationsTogether", "False"),
+                                     snapshot, error) == SettingsStatus::Ok, "select alternating quotes");
     BackendStimulus quote{d.binding, 0, BackendStimulus::Type::Character, '"'};
     quote.keysym = '"';
     require(Driver::committed(d.send(quote)) == "“", "open quotation before entry");

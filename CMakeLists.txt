@@ -180,7 +180,7 @@ if(BUILD_TESTING)
       add_test(NAME stage3c_client COMMAND stage3c)
     endif()
 
-    # R76 protocol 12 on private pipes. Only the full build also samples the engine.
+    # R76 protocol 13 on private pipes. Only the full build also samples the engine.
     add_executable(r76_wire_modes
       tests/r76_wire_modes.cpp
       src/ipc/pipe_client.cpp
@@ -447,10 +447,10 @@ if(BUILD_TESTING)
     # cmake/patches/fcitx5-msvc.patch (fcitx-utils/utf8.h). Drives the real Fcitx
     # engine directly; it does not exercise or change TSF key admission.
     add_executable(fcitx_msvc_empty_range_guards tests/fcitx_msvc_empty_range_guards.cpp)
-    target_include_directories(fcitx_msvc_empty_range_guards PRIVATE include)
+    target_include_directories(fcitx_msvc_empty_range_guards PRIVATE include cmake/fcitx-native/compat)
     target_compile_features(fcitx_msvc_empty_range_guards PRIVATE cxx_std_20)
     target_compile_options(fcitx_msvc_empty_range_guards PRIVATE /W4 /WX /utf-8)
-    target_link_libraries(fcitx_msvc_empty_range_guards PRIVATE FusionFcitxHost)
+    target_link_libraries(fcitx_msvc_empty_range_guards PRIVATE FusionFcitxHost Fcitx5::Utils)
     add_test(NAME fcitx_msvc_empty_range_guards COMMAND fcitx_msvc_empty_range_guards)
   elseif(WIN32 AND MSVC AND FUSION_TIP_IPC)
     include(cmake/R69Tests.cmake)
@@ -672,7 +672,7 @@ if(BUILD_TESTING)
     target_include_directories(tsf_orchestration PRIVATE "${FUSION_GENERATED_INCLUDE_DIR}")
     target_compile_definitions(tsf_orchestration PRIVATE FUSION_TSF_COM_FIXTURE UNICODE _UNICODE)
     target_link_libraries(tsf_orchestration PRIVATE ole32 advapi32 user32 gdi32)
-    foreach(test commit_after_refused_preedit commit_after_refused_start commit_cleanup async_order
+    foreach(test commit_after_refused_preedit commit_after_refused_start commit_cleanup async_order paired_commit
                  refused_selection_settext refused_selection_getrange
                  termination_preserving_cleanup termination_clearing_cleanup)
       add_test(NAME tsf_orchestration_${test} COMMAND tsf_orchestration ${test})

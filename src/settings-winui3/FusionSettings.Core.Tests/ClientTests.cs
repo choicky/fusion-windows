@@ -277,10 +277,10 @@ internal static class ClientTests
                 "a different IPC protocol version is refused");
         }
 
-        // R76: explicit v11 <-> v12 refusal in both directions, plus no downgrade or request
-        // attempted by a v12 client against either an older (10/11) or newer (13) transport reply.
-        Harness.CheckEqual(12u, WireLimits.ProtocolVersion, "Settings transport literal is 12");
-        foreach (var refusedProtocol in new uint[] { 10u, 11u, WireLimits.ProtocolVersion + 1 })
+        // R76: explicit v12 <-> v13 refusal in both directions, plus no downgrade or request
+        // attempted by a v13 client against either an older (10/11/12) or newer (14) transport reply.
+        Harness.CheckEqual(13u, WireLimits.ProtocolVersion, "Settings transport literal is 13");
+        foreach (var refusedProtocol in new uint[] { 10u, 11u, 12u, WireLimits.ProtocolVersion + 1 })
         {
             await using var host = FakeHost.Start(FakeHost.UniqueName(), FakeBehaviour.ReplyOk,
                                                   protocol: refusedProtocol);
