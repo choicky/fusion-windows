@@ -36,6 +36,7 @@ public sealed partial class MainWindow : Window
     private const double MinimumHeight = 560;
 
     private readonly SettingsWorkspace _workspace;
+    private DictionaryPageSession? _dictionaries;
     private bool _initialised;
     private string? _currentTag;
     private bool _closeDialogOpen;
@@ -130,7 +131,7 @@ public sealed partial class MainWindow : Window
     {
         if (_currentTag is InputPage.FuzzyTag or ApplicationsPage.PageTag)
             Navigate("input");
-        else if (_currentTag == LearnedWordsPage.PageTag)
+        else if (_currentTag is LearnedWordsPage.PageTag or DictionariesPage.DownloadTag)
             Navigate("dictionaries");
         else if (_currentTag is "punctuation" or CustomPhrasesPage.PageTag or QuickPhrasesPage.PageTag)
             Navigate("phrases");
@@ -166,7 +167,7 @@ public sealed partial class MainWindow : Window
         _workspace.ClearDictionaryNotice();
         _currentTag = tag;
         bool secondLevel = tag is InputPage.FuzzyTag or ApplicationsPage.PageTag or "punctuation" or CustomPhrasesPage.PageTag
-            or QuickPhrasesPage.PageTag or LearnedWordsPage.PageTag;
+            or QuickPhrasesPage.PageTag or LearnedWordsPage.PageTag or DictionariesPage.DownloadTag;
         Navigation.IsBackEnabled = secondLevel;
         Navigation.IsBackButtonVisible = secondLevel ? NavigationViewBackButtonVisible.Visible :
             NavigationViewBackButtonVisible.Collapsed;
@@ -192,7 +193,12 @@ public sealed partial class MainWindow : Window
                 "keys" => new ShortcutsPage(),
                 ApplicationsPage.PageTag => new ApplicationsPage(),
                 InputPage.FuzzyTag => new FuzzyPage(),
-                "dictionaries" => new DictionariesPage(),
+                "dictionaries" or DictionariesPage.DownloadTag => new DictionariesPage(
+                    _dictionaries ??= new DictionaryPageSession(_workspace.Endpoint, message =>
+                    {
+                        if (PageHost.Content is DictionariesPage && !_workspace.IsBusy)
+                            _workspace.Report(message, dictionaryResult: true);
+                    }), tag == DictionariesPage.DownloadTag),
                 LearnedWordsPage.PageTag => new LearnedWordsPage(),
                 "punctuation" => new PunctuationPage(),
                 CustomPhrasesPage.PageTag => new CustomPhrasesPage(),

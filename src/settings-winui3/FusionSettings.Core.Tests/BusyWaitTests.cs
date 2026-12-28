@@ -197,21 +197,85 @@ internal static class BusyWaitTests
         Harness.Check(workspace.SaveConfirmed && workspace.StatusNotice == "", "navigation clears only the notice");
     }
 
+    internal static async Task PredictionOptionsAsync()
+    {
+        Harness.Section("prediction options stay available across switch changes");
+        var endpoint = FakeHost.UniqueName();
+        string[] names = ["PredictionSize", "KeepCurrentContext", "BackspaceBehaviorOnPrediction"];
+        string[] types = ["Integer", "Boolean", "String"];
+        string[] initial = ["5", "False", "Only Clear candidates"];
+        string[] edited = ["6", "True", "Clear candidates & backspace"];
+        byte[] Snapshot(string[] values) => Bytes.SnapshotPayload(
+            Bytes.Map(("Prediction", Bytes.Scalar("False")), (names[0], Bytes.Scalar(values[0])),
+                (names[1], Bytes.Scalar(values[1])), (names[2], Bytes.Scalar(values[2]))),
+            ("Pinyin", new[] { Bytes.Option("Prediction", "Boolean", Bytes.Scalar("False"), Bytes.EmptyProperties()),
+                Bytes.Option(names[0], types[0], Bytes.Scalar(initial[0]), Bytes.EmptyProperties()),
+                Bytes.Option(names[1], types[1], Bytes.Scalar(initial[1]), Bytes.EmptyProperties()),
+                Bytes.Option(names[2], types[2], Bytes.Scalar(initial[2]), Bytes.EmptyProperties()) }));
+        await using var peer = FakeHost.StartScripted(endpoint, (type, _) => type switch
+        {
+            MessageType.SettingsGetConfigRequest => Snapshot(initial),
+            MessageType.SettingsSetConfigRequest => Snapshot(edited),
+            MessageType.SettingsGetImListRequest => ImListBody(OldOrder, OldOrder),
+            _ => null,
+        });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var workspace = new SettingsWorkspace(endpoint);
+        Harness.Check(await workspace.InitializeAsync(deadline.Token).ConfigureAwait(false), "loaded");
+        var toggle = WorkspaceOption.Bind(workspace, PresentationMap.PredictionKey)!;
+        void Verify(string[] expected, bool expanded)
+        {
+            var rows = PresentationMap.RowsFor(PresentationMap.PageInput, WorkspaceOption.Keys(workspace))
+                .Where(row => row.Dependency?.Controller == PresentationMap.PredictionKey)
+                .OrderBy(row => row.Placement.Order).ToArray();
+            Harness.Check(rows.Select(row => row.Key.Name).SequenceEqual(names), "three ordered children");
+            Harness.CheckEqual(expanded, PresentationMap.ExpandPredictionOptions(rows,
+                key => WorkspaceOption.Bind(workspace, key)!.HasChanges), "initial expansion follows child drafts");
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var dependency = rows[i].Dependency!;
+                Harness.Check(dependency.DisabledValue == "False" && dependency.Reason == "打开“联想”后可用", "off reason");
+                Harness.CheckEqual(expected[i], WorkspaceOption.Bind(workspace, rows[i].Key)!.Value.Scalar, "value retained");
+            }
+        }
+        Verify(initial, false);
+        toggle.TrySet(SettingsValue.Text("True"));
+        Verify(initial, false);
+        for (int i = 0; i < names.Length; i++)
+            Harness.Check(workspace.TrySet(SettingsTarget.Pinyin, names[i], SettingsValue.Text(edited[i])), "edit child");
+        toggle.TrySet(SettingsValue.Text("False"));
+        Verify(edited, true);
+        Harness.CheckEqual(3, workspace.PendingChangeCount, "children still count");
+        toggle.TrySet(SettingsValue.Text("True"));
+        Verify(edited, true);
+        workspace.Discard();
+        Verify(initial, false);
+        toggle.TrySet(SettingsValue.Text("True"));
+        for (int i = 0; i < names.Length; i++)
+            workspace.TrySet(SettingsTarget.Pinyin, names[i], SettingsValue.Text(edited[i]));
+        toggle.TrySet(SettingsValue.Text("False"));
+        await workspace.SaveAsync(deadline.Token).ConfigureAwait(false);
+        Harness.Check(workspace.SaveConfirmed, "save with prediction off");
+        Verify(edited, false);
+    }
+
     internal static async Task PlacementsShareOneWriteAsync()
     {
         Harness.Section("placements: one workspace value, dirty marker and save");
         var endpoint = FakeHost.UniqueName();
         var writes = 0;
-        var acceptedValue = "5";
+        var acceptedValue = "False";
+        byte[] Snapshot() => Bytes.SnapshotPayload(Bytes.Map(("SpellEnabled", Bytes.Scalar(acceptedValue))),
+            ("Pinyin", new[] { Bytes.Option("SpellEnabled", "Boolean", Bytes.Scalar("False"), Bytes.EmptyProperties()) }));
         await using var peer = FakeHost.StartScripted(endpoint, (type, _) =>
         {
             switch (type)
             {
                 case MessageType.SettingsGetConfigRequest:
-                    return ConfigurableSnapshotBody(acceptedValue);
+                    return Snapshot();
                 case MessageType.SettingsSetConfigRequest:
                     ++writes;
-                    return ConfigurableSnapshotBody(acceptedValue);
+                    return Snapshot();
                 case MessageType.SettingsGetImListRequest:
                     return ImListBody(OldOrder, OldOrder);
                 default:
@@ -222,7 +286,7 @@ internal static class BusyWaitTests
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var workspace = new SettingsWorkspace(endpoint);
         Harness.Check(await workspace.InitializeAsync(cancellation.Token).ConfigureAwait(false), "workspace loaded");
-        var key = new PresentedOptionKey(OptionDomain.Pinyin, "PageSize");
+        var key = new PresentedOptionKey(OptionDomain.Pinyin, "SpellEnabled");
         var primary = WorkspaceOption.Bind(workspace, key)!;
         var secondary = WorkspaceOption.Bind(workspace, key)!;
         SettingsValue? observed = null;
@@ -236,14 +300,15 @@ internal static class BusyWaitTests
             }
         };
 
-        Harness.Check(secondary.TrySet(SettingsValue.Text("6")), "secondary edit accepted");
-        Harness.CheckEqual("6", observed?.Scalar, "primary observes the edit in the same notification");
+        Harness.Check(secondary.TrySet(SettingsValue.Text("True")), "secondary edit accepted");
+        Harness.CheckEqual("True", observed?.Scalar, "primary observes the edit in the same notification");
         Harness.Check(observedDirty && primary.HasChanges && secondary.HasChanges, "both placements show unsaved");
         Harness.CheckEqual(1, workspace.PendingChangeCount, "the status counts the shared setting once");
         Harness.Check(!workspace.SaveConfirmed, "an edit alone has no save confirmation");
-        Harness.Check(primary.TrySet(SettingsValue.Text("7")), "primary edit accepted");
-        Harness.CheckEqual("7", secondary.Value.Scalar, "secondary reads the latest edit");
-        acceptedValue = "7";
+        Harness.Check(primary.TrySet(SettingsValue.Text("False")), "primary edit accepted");
+        Harness.CheckEqual("False", secondary.Value.Scalar, "secondary reads the latest edit");
+        Harness.Check(secondary.TrySet(SettingsValue.Text("True")), "secondary re-edited");
+        acceptedValue = "True";
         await workspace.SaveAsync(cancellation.Token).ConfigureAwait(false);
         Harness.CheckEqual(1, writes, "one save request after edits through both placements");
         Harness.Check(!primary.HasChanges && !secondary.HasChanges, "one response clears both markers");

@@ -102,14 +102,17 @@ public sealed partial class SettingsRow : UserControl
         }
     }
 
-    public void SetExpandableContent(string label, FrameworkElement? content)
+    public void SetExpandableContent(string label, FrameworkElement? content, bool initiallyExpanded = false)
     {
         ExpanderHost.Header = label;
+        ExpanderHost.IsExpanded = initiallyExpanded;
         AutomationProperties.SetName(ExpanderHost, label);
         ExpanderHost.Content = content;
         ExpanderHost.Visibility = Shown(content is not null);
-        HeaderGrid.Visibility = Shown(content is null || Header.Length > 0 ||
-            Description.Length > 0 || Actions is not null);
+        bool standalone = content is not null && Header.Length == 0 && Description.Length == 0 &&
+            Actions is null && Details is null && LeadingControl is null;
+        HeaderGrid.Visibility = Shown(!standalone);
+        Card.Style = standalone ? null : (Style)Resources["RowCard"];
         if (Header.Length == 0 && content is not null)
             AutomationProperties.SetName(this, label);
     }

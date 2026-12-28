@@ -46,15 +46,12 @@ internal sealed class CatalogDictionarySection : ContentControl
                 session.Installed?.Entries ?? Array.Empty<DictionaryEntry>());
             recommendation.Severity = enabled.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
             recommendation.Title = enabled.Count > 0 ? PresentationMap.DictionaryGeneralWarning(enabled) : string.Empty;
-            foreach (var row in generalRows.Concat(properRows))
-                row.RenderState();
         }
 
         Loaded += (_, _) => { session.Changed += Render; Render(); };
         Unloaded += (_, _) => session.Changed -= Render;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        Content = DictionaryControls.Section("第三方词库",
-            PageChrome.Note(PresentationMap.DictionarySwitchHint), contents);
+        Content = contents;
         Render();
     }
 }

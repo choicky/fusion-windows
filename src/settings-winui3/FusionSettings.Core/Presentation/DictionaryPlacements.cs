@@ -6,7 +6,7 @@ namespace Fusion.Settings.Presentation;
 
 public static partial class PresentationMap
 {
-    public const string DictionarySwitchHint = "开关后立即生效，不用点“保存”。";
+    public const string DictionarySwitchHint = "导入和下载的词库开关立即生效。标有“未保存”的设置需要点“保存”。";
 
     // Only the composition refusal identifies a live input. Other Busy replies can
     // mean a concurrent request. A lost reply or a failed reload may follow a write.
@@ -42,16 +42,15 @@ public static partial class PresentationMap
 
     private static PrimaryOptionPlacement[] DictionaryPlacements() =>
     [
-        Place(OptionDomain.Pinyin, "ExtBEnabled", PageDictionaries, DictionaryBase, 10, "CJK 扩展 B 词库", "收录不常用的生僻字（扩展 B 区及以后）。一般无需开启。"),
-        Place(OptionDomain.Pinyin, "DictManager", PageDictionaries, DictionaryBase, 20, "词库管理", null, form: OptionDisplayForm.SecondLevelPage),
+        Place(OptionDomain.Pinyin, "ExtBEnabled", PageDictionaries, Advanced, 10, "CJK 扩展 B 词库", "用来打不常用的生僻字。默认打开，一般不用改。"),
+        Place(OptionDomain.Pinyin, "DictManager", PageDictionaries, DictionaryInstalled, 20, "词库管理", null, form: OptionDisplayForm.SecondLevelPage),
         Place(OptionDomain.Pinyin, "Learning", PageDictionaries, DictionaryLearning, 10, "启用学习", "根据你的选择调整候选顺序。"),
-        Place(OptionDomain.Global, "Behavior/AutoSavePeriod", PageDictionaries, DictionaryLearning, 20, "自动保存间隔（分钟）"),
-        Place(OptionDomain.Pinyin, "ForgetWord", PageDictionaries, DictionaryLearning, 30, "忘记词语", "把光标放在词语上按此键，从学习记录中移除。"),
+        Place(OptionDomain.Global, "Behavior/AutoSavePeriod", PageDictionaries, Advanced, 20, "自动保存间隔（分钟）"),
     ];
 
     private static SecondaryOptionPlacement[] DictionarySecondaryPlacements() =>
     [
-        new(new(OptionDomain.Pinyin, "SpellEnabled"), new(PageDictionaries, DictionaryEnglish, 10,
+        new(new(OptionDomain.Pinyin, "SpellEnabled"), new(PageDictionaries, DictionaryInstalled, 10,
             "也可在“中英混输”中设置。")),
     ];
 }

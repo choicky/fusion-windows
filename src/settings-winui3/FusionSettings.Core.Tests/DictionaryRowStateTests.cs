@@ -13,27 +13,59 @@ internal static class DictionaryRowStateTests
         var disabled = new DictionaryEntry("a", "user", false, 10);
         var enabled = disabled with { Enabled = true };
         void Check(DictionaryState state, DictionaryActions actions, DictionaryEntry? installed = null,
-            DictionaryTransfer transfer = DictionaryTransfer.Idle, bool connected = true, string? hash = null)
+            DictionaryTransfer transfer = DictionaryTransfer.Idle, string? hash = null)
         {
-            var actual = DictionaryRowState.Resolve(entry, installed, hash, transfer, connected);
-            Harness.CheckEqual(state, actual.State, "catalog state");
-            Harness.CheckEqual(actions, actual.Actions, "allowed actions for " + state);
+            foreach (bool connected in new[] { true, false })
+            foreach (bool busy in new[] { false, true })
+            {
+                var actual = DictionaryRowState.Resolve(entry, installed, hash, transfer, connected, busy);
+                string scenario = $"{state} connected={connected} busy={busy}";
+                Harness.CheckEqual(state, actual.State, scenario);
+                Harness.CheckEqual(actions, actual.Offered, "visible " + scenario);
+                var expected = transfer == DictionaryTransfer.Active || (connected && !busy)
+                    ? actions : busy ? DictionaryActions.None : actions & DictionaryActions.Cancel;
+                Harness.CheckEqual(expected, actual.Actions, "usable " + scenario);
+            }
         }
+        var installing = DictionaryRowState.Resolve(entry, null, null, DictionaryTransfer.Active,
+            connected: true, busy: true, installing: true);
+        Harness.Check(installing.Offers(DictionaryActions.Pause | DictionaryActions.Cancel) &&
+            installing.Actions == DictionaryActions.None, "install keeps disabled controls");
 
         const DictionaryActions installedActions = DictionaryActions.Toggle | DictionaryActions.Delete;
         Check(DictionaryState.NotInstalled, DictionaryActions.Download);
-        Check(DictionaryState.NotInstalled, DictionaryActions.None, connected: false);
         Check(DictionaryState.Downloading, DictionaryActions.Pause | DictionaryActions.Cancel,
             transfer: DictionaryTransfer.Active);
         Check(DictionaryState.Paused, DictionaryActions.Resume | DictionaryActions.Cancel,
             disabled, DictionaryTransfer.Paused);
-        Check(DictionaryState.Paused, DictionaryActions.Cancel, transfer: DictionaryTransfer.Paused, connected: false);
         Check(DictionaryState.InstalledDisabled, installedActions | DictionaryActions.CheckUpdate, disabled);
         Check(DictionaryState.Enabled, installedActions | DictionaryActions.CheckUpdate, enabled);
-        Check(DictionaryState.Enabled, DictionaryActions.None, enabled, connected: false);
         Check(DictionaryState.UpdateAvailable, installedActions | DictionaryActions.Update, enabled with { Size = 9 });
         Check(DictionaryState.UpdateAvailable, installedActions | DictionaryActions.Update, enabled, hash: "old-hash");
         Check(DictionaryState.Enabled, installedActions | DictionaryActions.CheckUpdate, enabled, hash: entry.ArtifactHash);
+
+        foreach (var transfer in new[] { DictionaryTransfer.Active, DictionaryTransfer.Paused, DictionaryTransfer.PendingInstall })
+        {
+            Harness.Check(DictionaryRowState.ShowInMore(null, transfer), "visible on parent during transfer");
+            Harness.Check(!DictionaryRowState.ShowInMore(disabled, transfer), "update is listed only under installed");
+            var state = DictionaryRowState.Resolve(entry, null, null, transfer, true);
+            Harness.Check(!state.Allows(DictionaryActions.Download), "no second download");
+        }
+        Check(DictionaryState.PendingInstall, DictionaryActions.RetryInstall | DictionaryActions.Cancel,
+            transfer: DictionaryTransfer.PendingInstall);
+        using var progress = new DictionaryProgress(entry.Id);
+        long first = 0;
+        void Observe(long value) => first = value;
+        progress.Changed += Observe;
+        progress.Report(3);
+        progress.Changed -= Observe;
+        progress.Report(5);
+        Harness.Check(first == 3 && progress.Bytes == 5, "next page resumes at latest progress");
+        progress.Pause();
+        Harness.Check(progress.PauseToken.IsCancellationRequested && !progress.CancelToken.IsCancellationRequested,
+            "pause belongs to the shared transfer");
+        progress.Cancel();
+        Harness.Check(progress.CancelToken.IsCancellationRequested, "cancel from the other page");
 
         var another = Entry("b", DictionaryCategory.General);
         var proper = Entry("z", DictionaryCategory.ProperNoun);
