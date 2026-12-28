@@ -99,15 +99,16 @@ public:
     return true;
   }
 
-  // After both session requests failed, recovery may have rejected the watched effect.
+  // Retire only an unwritten effect removed by recovery or external termination.
   template <class Queue>
-  void after_refusal(void *entry, std::uint64_t generation, const Queue &remaining) {
+  void after_queue_change(void *entry, std::uint64_t generation, const Queue &remaining,
+                          Result reason) {
     if (!target_ || applied_ || target_->entry != entry || target_->generation != generation)
       return;
     for (const auto &work : remaining)
       if (work.key == target_->key)
         return;
-    cancel(Result::Write);
+    cancel(reason);
   }
 
   template <class Clock, class Read, class Send> Result pump(Clock clock, Read read, Send send) {

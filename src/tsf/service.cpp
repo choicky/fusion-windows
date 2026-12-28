@@ -1639,6 +1639,8 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ecWrite,
       }
       // External authority event (D072 §9): settle stale queued work explicitly.
       entry.semantic.note_composition_terminated();
+      pair_left_.after_queue_change(&entry, entry.generation, entry.semantic.pending(),
+                                    PairLeft::Result::Cancelled);
       entry.recovery.composition_terminated(entry.semantic.context_id(), before.queued,
                                             recovery_log);
       diag::diagf("COMPOSITION_TERMINATED",
@@ -2305,7 +2307,8 @@ void TextService::schedule_async_pump(ContextEntry &entry, std::uint64_t sync_re
           static_cast<unsigned long>(inner));
     if (sync_refused_through != 0) {
       entry.recovery.no_session(entry.semantic, sync_refused_through, recovery_log);
-      pair_left_.after_refusal(&entry, entry.generation, entry.semantic.pending());
+      pair_left_.after_queue_change(&entry, entry.generation, entry.semantic.pending(),
+                                    PairLeft::Result::Write);
     }
   }
 }

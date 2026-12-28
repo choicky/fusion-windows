@@ -149,6 +149,27 @@ void pair_motion() {
   }
   require(calls == 5, "never retry the send");
 
+  // The application ends composition before the asynchronous grant arrives.
+  {
+    EditFixture f;
+    f.start_old_preedit();
+    auto &pending = f.service.fixture_pair_left();
+    pending = Motion([](R result) { reports.push_back(result); });
+    const auto pair = f.queue(Kind::Effect, "（）");
+    auto origin = pending.begin();
+    origin.focus = window;
+    origin.foreground = root;
+    pending.watch({origin, f.entry, f.entry->generation, pair});
+    f.service.schedule_async_pump(*f.entry);
+    require(SUCCEEDED(f.service.OnCompositionTerminated(1, &f.context.composition)) &&
+                f.entry->semantic.pending().empty(),
+            "external termination removes the waiting effect");
+    reported(R::Cancelled);
+    require(f.context.grant_one() && !f.context.insertions, "late grant cannot insert");
+    pending.cancel();
+    require(reports.empty(), "no second report after cancellation");
+  }
+
   // Use actual edit grants and readback, but pump only into a local sender.
   for (int outcome = 0; outcome < 6; ++outcome) {
     EditFixture f;
