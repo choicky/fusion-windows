@@ -69,4 +69,3 @@ try {
 } finally {
     $env:LOCALAPPDATA = $original
 }
-

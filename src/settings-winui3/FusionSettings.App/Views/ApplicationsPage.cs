@@ -1,14 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Fusion.Settings.App.Controls;
+using Fusion.Settings.App.Services;
 using Fusion.Settings.Ipc;
 using Fusion.Settings.Model;
 using Fusion.Settings.Presentation;
 using Fusion.Settings.Workspace;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Windows.Storage.Pickers;
 using P = Fusion.Settings.Presentation.PresentationMap;
 
 namespace Fusion.Settings.App.Views;
@@ -130,11 +131,17 @@ public sealed class ApplicationsPage : SettingsPageBase
         {
             if ((Application.Current as App)?.MainWindow is not { } window)
                 return;
-            var picker = new FileOpenPicker();
-            picker.FileTypeFilter.Add(".exe");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
-            if (await picker.PickSingleFileAsync() is { } file)
-                name.Text = file.Name;
+            try
+            {
+                var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
+                picker.FileTypeFilter.Add(".exe");
+                if (await picker.PickSingleFileAsync() is { Path: { Length: > 0 } path })
+                    name.Text = Path.GetFileName(path);
+            }
+            catch (Exception error)
+            {
+                Trace.WriteFailure("browse application", error);
+            }
         };
         buttons.Children.Add(browse);
         foreach (var state in new[] { ApplicationState.Chinese, ApplicationState.English })

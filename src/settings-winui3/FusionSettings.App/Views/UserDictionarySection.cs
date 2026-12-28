@@ -10,7 +10,6 @@ using Fusion.Settings.Model;
 using Fusion.Settings.Presentation;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Windows.Storage.Pickers;
 
 namespace Fusion.Settings.App.Views;
 
@@ -54,22 +53,15 @@ internal sealed class UserDictionarySection : ContentControl
         if ((Application.Current as App)?.MainWindow is not MainWindow window)
             return;
 
-        var picker = new FileOpenPicker();
+        var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
         picker.FileTypeFilter.Add(".dict");
         picker.FileTypeFilter.Add(".txt");
         picker.FileTypeFilter.Add(".scel");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
         var selected = await picker.PickMultipleFilesAsync();
         if (selected is null)
             return;
         foreach (var file in selected)
         {
-            if (file.Path.Length == 0)
-            {
-                session.Report(file.Name + "：这个来源没有本机路径，无法导入。", InfoBarSeverity.Error);
-                continue;
-            }
-
             if (string.Equals(Path.GetExtension(file.Path), ".scel", StringComparison.OrdinalIgnoreCase))
             {
                 if (!await ImportScelAsync(window, file.Path))

@@ -10,7 +10,6 @@ using Fusion.Settings.Model;
 using Fusion.Settings.Workspace;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Windows.Storage.Pickers;
 
 namespace Fusion.Settings.App.Views;
 
@@ -100,7 +99,6 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
             if ((Application.Current as App)?.MainWindow is not { } window)
                 return;
 
-            var handle = WinRT.Interop.WindowNative.GetWindowHandle(window);
             if (export)
             {
                 // WinAppSDK returns a path without creating or truncating the target.
@@ -122,9 +120,8 @@ internal sealed class BackupSection(SettingsWorkspace workspace, FrameworkElemen
             }
             else
             {
-                var picker = new FileOpenPicker();
+                var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
                 picker.FileTypeFilter.Add(".zip");
-                WinRT.Interop.InitializeWithWindow.Initialize(picker, handle);
                 if (await picker.PickSingleFileAsync() is { } file && file.Path.Length > 0)
                     await PreviewAsync(data, file.Path);
             }
