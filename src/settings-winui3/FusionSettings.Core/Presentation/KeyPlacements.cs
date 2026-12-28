@@ -10,7 +10,7 @@ public static partial class PresentationMap
 
     private static PrimaryOptionPlacement[] KeyPlacements() =>
     [
-        Place(OptionDomain.Pinyin, "ForgetWord", PageKeys, KeysFunctions, 30, "忘记词语", "把光标放在词语上按此键，从学习记录中移除。"),
+        Place(OptionDomain.Pinyin, "ForgetWord", PageKeys, KeysFunctions, 30, "忘记词语", "把光标放在词语上按此键，从学习记录中移除。也可在“词库 → 学过的词”中删除。"),
         Place(OptionDomain.Pinyin, "PrevPage", PageKeys, KeysPaging, 10, "上一页", null, form: OptionDisplayForm.PresetCheckbox),
         Place(OptionDomain.Pinyin, "NextPage", PageKeys, KeysPaging, 20, "下一页", null, form: OptionDisplayForm.PresetCheckbox),
         Place(OptionDomain.Pinyin, "SecondCandidate", PageKeys, KeysCandidates, 30, "选择第二个候选", null, form: OptionDisplayForm.PresetCheckbox),

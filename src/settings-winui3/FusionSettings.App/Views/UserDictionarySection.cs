@@ -18,6 +18,7 @@ internal sealed class UserDictionarySection : ContentControl
     private readonly DictionaryPageSession session;
     private readonly StackPanel rows = new() { Spacing = 8 };
     private readonly Button import;
+    private DictionaryList? displayed;
 
     public UserDictionarySection(DictionaryPageSession session, StackPanel installed)
     {
@@ -35,17 +36,25 @@ internal sealed class UserDictionarySection : ContentControl
     private void Render()
     {
         import.IsEnabled = session.Installed != null && !session.Busy;
+        if (session.Busy && ReferenceEquals(displayed, session.Installed))
+        {
+            foreach (var child in rows.Children.OfType<UserDictionaryRow>())
+                child.IsEnabled = !session.Busy;
+            return;
+        }
+        displayed = session.Installed;
         rows.Children.Clear();
         if (session.Installed is not { } list)
             return;
 
-        var userEntries = list.Entries.Where(entry => entry.IsUser && !session.IsCatalogEntry(entry.Name)).ToArray();
-        if (userEntries.Length == 0)
-            rows.Children.Add(PageChrome.Note("还没有自行导入的词库。"));
-
-        foreach (var entry in userEntries)
+        foreach (var entry in list.Entries.Where(item => item.IsUser))
         {
-            rows.Children.Add(new UserDictionaryRow(session, entry));
+            var catalog = session.Catalog.Entries.FirstOrDefault(item =>
+                string.Equals(item.Id, entry.Name, StringComparison.OrdinalIgnoreCase));
+            if (catalog is null)
+                rows.Children.Add(new UserDictionaryRow(session, entry));
+            else
+                rows.Children.Add(new CatalogDictionaryRow(session, catalog));
         }
     }
 

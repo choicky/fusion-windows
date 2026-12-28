@@ -12,7 +12,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Fusion.Settings.App.Services;
 
-/// <summary>One page's authoritative Host replies, verified catalog, and private cache.</summary>
+/// <summary>Both dictionary pages share the same Host replies, verified catalog, and private cache.</summary>
 internal sealed class DictionaryPageSession
 {
     private static readonly HttpClient Http = new();
@@ -65,6 +65,12 @@ internal sealed class DictionaryPageSession
     {
         Result = new InfoBar { IsClosable = true, Message = Result.Message,
             Severity = Result.Severity, IsOpen = Result.IsOpen };
+        Result.Visibility = Result.IsOpen ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        Result.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (sender, _) =>
+        {
+            var bar = (InfoBar)sender;
+            bar.Visibility = bar.IsOpen ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        });
         return Result;
     }
 
@@ -139,6 +145,23 @@ internal sealed class DictionaryPageSession
 
     public bool IsCatalogEntry(string name) => Catalog.Entries.Any(entry =>
         string.Equals(name, entry.Id, StringComparison.OrdinalIgnoreCase));
+
+    public DictionaryProgress? Active { get; private set; }
+
+    public void SetActive(DictionaryProgress? progress)
+    {
+        Active = progress;
+        Changed?.Invoke();
+    }
+
+    public DictionaryTransfer TransferFor(DictionaryCatalogEntry entry)
+    {
+        if (Active?.Id == entry.Id)
+            return DictionaryTransfer.Active;
+        if (Downloader?.HasPendingInstall(entry) == true)
+            return DictionaryTransfer.PendingInstall;
+        return Downloader?.GetPausedBytes(entry) > 0 ? DictionaryTransfer.Paused : DictionaryTransfer.Idle;
+    }
 
     public DictionaryEntry? FindInstalled(DictionaryCatalogEntry entry) =>
         Installed?.Entries.FirstOrDefault(item => item.IsUser &&

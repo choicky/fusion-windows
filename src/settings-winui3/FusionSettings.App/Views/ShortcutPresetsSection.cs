@@ -27,7 +27,7 @@ internal static class ShortcutPresetsSection
                 rows.Add(Create(workspace, preset, bindings));
         }
 
-        PageChrome.AddSection(body, group, null, rows);
+        PageChrome.AddSection(body, group, group == PresentationMap.KeysPaging ? "勾选即把这一对加入翻页键。" : null, rows);
     }
 
     private static SettingsRow Create(SettingsWorkspace workspace, ShortcutPreset preset,

@@ -27,6 +27,10 @@ public enum DictionaryTransfer { Idle, Active, Paused, PendingInstall }
 /// </summary>
 public readonly record struct DictionaryRowState(DictionaryState State, DictionaryActions Actions)
 {
+    // Updates already have a row in the installed section.
+    public static bool ShowInMore(DictionaryEntry? installed, DictionaryTransfer transfer) =>
+        installed is null && transfer != DictionaryTransfer.Idle;
+
     public bool Allows(DictionaryActions action) => (Actions & action) == action;
 
     public static DictionaryRowState Resolve(DictionaryCatalogEntry entry, DictionaryEntry? installed,

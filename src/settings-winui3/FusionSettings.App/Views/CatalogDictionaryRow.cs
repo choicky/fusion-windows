@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using Fusion.Settings.App.Controls;
@@ -22,8 +21,7 @@ internal sealed class CatalogDictionaryRow : ContentControl
     private readonly StackPanel transferDetails = new() { Spacing = 4 };
     private readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     private readonly ProgressBar progress;
-    private CancellationTokenSource? cancel;
-    private CancellationTokenSource? pause;
+    private DictionaryProgress? active;
     private DictionaryTermsResult? terms;
 
     public CatalogDictionaryRow(DictionaryPageSession session, DictionaryCatalogEntry entry)
@@ -37,17 +35,30 @@ internal sealed class CatalogDictionaryRow : ContentControl
         row = new SettingsRow { Header = label, Actions = actions };
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         Content = row;
-        Unloaded += (_, _) => pause?.Cancel();
+        Loaded += (_, _) => { session.Changed += RenderState; RenderState(); };
+        Unloaded += (_, _) =>
+        {
+            session.Changed -= RenderState;
+            Follow(null);
+        };
     }
 
-    public void RenderState()
+    private void Follow(DictionaryProgress? next)
+    {
+        if (active != null)
+            active.Changed -= SetProgress;
+        active = next;
+        if (active != null)
+            active.Changed += SetProgress;
+    }
+
+    private void RenderState()
     {
         var installed = session.FindInstalled(entry);
-        var saved = session.Downloader?.GetPausedBytes(entry) ?? 0;
-        var transfer = pause != null ? DictionaryTransfer.Active :
-            saved > 0 ? DictionaryTransfer.Paused :
-            session.Downloader?.HasPendingInstall(entry) == true ? DictionaryTransfer.PendingInstall : DictionaryTransfer.Idle;
-        var state = DictionaryRowState.Resolve(entry, installed, session.InstalledHash(entry),
+        var transfer = session.TransferFor(entry);
+        Follow(transfer == DictionaryTransfer.Active ? session.Active : null);
+        var receipt = session.InstalledHash(entry);
+        var state = DictionaryRowState.Resolve(entry, installed, receipt,
             transfer, session.Installed != null && !session.Busy);
         var description = state.State switch
         {
@@ -57,9 +68,16 @@ internal sealed class CatalogDictionaryRow : ContentControl
             DictionaryState.UpdateAvailable => " · 有更新",
             _ => string.Empty,
         };
-        row.Secondary = string.Create(CultureInfo.CurrentCulture,
+        var origin = installed is null ? string.Empty :
+            receipt is null or "manual" ? "自行导入 · " : "已下载 · ";
+        row.Secondary = origin + string.Create(CultureInfo.CurrentCulture,
             $"{entry.Size / 1_000_000.0:N1} MB · {entry.EntryCount:N0} 条{description}");
         actions.Children.Clear();
+        if (active?.Installing == true)
+        {
+            row.Details = PageChrome.Note("正在安装…");
+            return;
+        }
         void Add(DictionaryActions action, string text, Func<Task> run, bool available = true)
         {
             if (state.Allows(action))
@@ -67,13 +85,11 @@ internal sealed class CatalogDictionaryRow : ContentControl
         }
 
         Add(DictionaryActions.Download, "下载", () => DownloadAsync(update: false), session.Downloader != null);
-        Add(DictionaryActions.Pause, "暂停", () => { pause?.Cancel(); return Task.CompletedTask; });
+        Add(DictionaryActions.Pause, "暂停", () => { active?.Pause(); return Task.CompletedTask; });
         Add(DictionaryActions.Resume, "继续", () => DownloadAsync(update: installed != null));
         Add(DictionaryActions.RetryInstall, PresentationMap.DictionaryRetryInstall,
             () => DownloadAsync(update: installed != null));
-        Add(DictionaryActions.Cancel, "取消", CancelAsync, !session.Busy || cancel != null);
-        if (installed is not null && state.Allows(DictionaryActions.Toggle))
-            actions.Children.Add(DictionaryControls.Toggle(session, installed, label));
+        Add(DictionaryActions.Cancel, "取消", CancelAsync, !session.Busy || active != null);
         var menu = new List<MenuFlyoutItem>
         {
             DictionaryControls.MenuItem(PresentationMap.DictionaryTerms + "…", ShowLicenseAsync, session.Downloader != null && !session.Busy),
@@ -89,9 +105,10 @@ internal sealed class CatalogDictionaryRow : ContentControl
         var overflow = DictionaryControls.Overflow(label, menu.ToArray());
         overflow.IsEnabled = !session.Busy && session.Downloader != null;
         actions.Children.Add(overflow);
+        if (installed is not null && state.Allows(DictionaryActions.Toggle))
+            actions.Children.Add(DictionaryControls.Toggle(session, installed, label));
         row.Details = transfer is DictionaryTransfer.Active or DictionaryTransfer.Paused ? transferDetails : null;
-        if (pause == null)
-            SetProgress(saved);
+        SetProgress(active?.Bytes ?? session.Downloader?.GetPausedBytes(entry) ?? 0);
     }
 
     private void SetProgress(long bytes)
@@ -169,9 +186,9 @@ internal sealed class CatalogDictionaryRow : ContentControl
 
     private Task CancelAsync()
     {
-        if (cancel != null)
+        if (active != null)
         {
-            cancel.Cancel();
+            active.Cancel();
             return Task.CompletedTask;
         }
 
@@ -208,20 +225,16 @@ internal sealed class CatalogDictionaryRow : ContentControl
         if (XamlRoot == null)
             return;
 
-        using var cancelSource = new CancellationTokenSource();
-        using var pauseSource = new CancellationTokenSource();
-        cancel = cancelSource;
-        pause = pauseSource;
-        RenderState();
+        using var transfer = new DictionaryProgress(entry.Id);
         try
         {
+            session.SetActive(transfer);
             using var result = await downloader.DownloadAsync(entry,
-                new Progress<long>(SetProgress), cancelSource.Token, pauseSource.Token);
-            if (result.Path is { } path && !cancelSource.IsCancellationRequested)
+                new Progress<long>(transfer.Report), transfer.CancelToken, transfer.PauseToken);
+            if (result.Path is { } path && !transfer.CancelToken.IsCancellationRequested)
             {
-                cancel = null;
-                pause = null;
-                RenderState();
+                transfer.Installing = true;
+                session.SetActive(transfer);
                 bool overwrite = result.PendingOverwrite ?? update;
                 var reply = await session.Client.ImportDictionaryAsync(path, overwrite,
                     enabledAfterImport: false, default);
@@ -235,8 +248,7 @@ internal sealed class CatalogDictionaryRow : ContentControl
         }
         finally
         {
-            cancel = null;
-            pause = null;
+            session.SetActive(null);
         }
     });
 

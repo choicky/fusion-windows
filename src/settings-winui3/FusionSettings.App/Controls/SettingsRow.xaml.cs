@@ -102,9 +102,10 @@ public sealed partial class SettingsRow : UserControl
         }
     }
 
-    public void SetExpandableContent(string label, FrameworkElement? content)
+    public void SetExpandableContent(string label, FrameworkElement? content, bool initiallyExpanded = false)
     {
         ExpanderHost.Header = label;
+        ExpanderHost.IsExpanded = initiallyExpanded;
         AutomationProperties.SetName(ExpanderHost, label);
         ExpanderHost.Content = content;
         ExpanderHost.Visibility = Shown(content is not null);

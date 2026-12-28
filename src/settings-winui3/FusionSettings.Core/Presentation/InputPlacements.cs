@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Fusion.Settings.Presentation;
 
@@ -46,9 +47,9 @@ public static partial class PresentationMap
         Place(OptionDomain.Global, "Behavior/ActiveByDefault", PageInput, InputState, 10, "默认状态", "新打开的窗口先用哪种状态。", labels: new Dictionary<string, string> { ["True"] = Chinese, ["False"] = English }),
         Place(OptionDomain.Pinyin, "SwitchInputMethodBehavior", PageInput, InputPreedit, 50, "切换输入法时未上屏的内容", null, labels: new Dictionary<string, string> { ["Clear"] = "清空", ["Commit current preedit"] = "上屏拼音串", ["Commit default selection"] = "上屏首选" }),
         Place(OptionDomain.Pinyin, "PreeditMode", PageInput, InputPreedit, 10, "在文中显示正在输入的内容", null, labels: new Dictionary<string, string> { ["Do not show"] = "不显示", ["Composing pinyin"] = "显示拼音", ["Commit preview"] = "显示将要上屏的文字" }),
-        Place(OptionDomain.Pinyin, "PinyinInPreedit", PageInput, InputPreedit, 20, "显示完整拼音"),
-        Place(OptionDomain.Pinyin, "PreeditCursorPositionAtBeginning", PageInput, InputPreedit, 30, "光标停在开头"),
-        Place(OptionDomain.Global, "Behavior/PreeditEnabledByDefault", PageInput, InputPreedit, 40, "默认在应用中显示"),
+        Place(OptionDomain.Pinyin, "PinyinInPreedit", PageInput, InputPreedit, 20, "显示完整拼音", "在拼音串中显示能还原的完整拼音，例如把双拼编码展开成全拼。"),
+        Place(OptionDomain.Pinyin, "PreeditCursorPositionAtBeginning", PageInput, InputPreedit, 30, "光标停在开头", "在文中显示拼音或上屏预览时，光标停在这段内容的开头。"),
+        Place(OptionDomain.Global, "Behavior/PreeditEnabledByDefault", PageInput, InputPreedit, 40, "默认在应用中显示", "默认允许在应用的输入位置显示尚未上屏的内容。"),
         Place(OptionDomain.Pinyin, "WordCandidateLimit", PageInput, Advanced, 10, "词组候选数量"),
         Place(OptionDomain.Pinyin, "LongWordLengthLimit", PageInput, Advanced, 20, "长词提示长度"),
         Place(OptionDomain.Pinyin, "Number of sentence", PageInput, Advanced, 30, "整句候选数量"),
@@ -67,6 +68,12 @@ public static partial class PresentationMap
     [
         new(AltTriggerKeys, new(PageInput, InputState, 40, "也可在“快捷键”中设置。")),
     ];
+
+    public const string PredictionOptions = "联想选项";
+    public static readonly PresentedOptionKey PredictionKey = new(OptionDomain.Pinyin, "Prediction");
+
+    public static bool ExpandPredictionOptions(IEnumerable<PresentedRow> rows, System.Func<PresentedOptionKey, bool> dirty) =>
+        rows.Any(row => row.Dependency?.Controller == PredictionKey && dirty(row.Key));
 
     private static OptionDependency PredictionOff() =>
         new(new(OptionDomain.Pinyin, "Prediction"), "False", "打开“联想”后可用");

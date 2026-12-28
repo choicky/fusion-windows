@@ -35,6 +35,29 @@ internal static class DictionaryRowStateTests
         Check(DictionaryState.UpdateAvailable, installedActions | DictionaryActions.Update, enabled, hash: "old-hash");
         Check(DictionaryState.Enabled, installedActions | DictionaryActions.CheckUpdate, enabled, hash: entry.ArtifactHash);
 
+        foreach (var transfer in new[] { DictionaryTransfer.Active, DictionaryTransfer.Paused, DictionaryTransfer.PendingInstall })
+        {
+            Harness.Check(DictionaryRowState.ShowInMore(null, transfer), "visible on parent during transfer");
+            Harness.Check(!DictionaryRowState.ShowInMore(disabled, transfer), "update is listed only under installed");
+            var state = DictionaryRowState.Resolve(entry, null, null, transfer, true);
+            Harness.Check(!state.Allows(DictionaryActions.Download), "no second download");
+        }
+        Check(DictionaryState.PendingInstall, DictionaryActions.RetryInstall | DictionaryActions.Cancel,
+            transfer: DictionaryTransfer.PendingInstall);
+        using var progress = new DictionaryProgress(entry.Id);
+        long first = 0;
+        void Observe(long value) => first = value;
+        progress.Changed += Observe;
+        progress.Report(3);
+        progress.Changed -= Observe;
+        progress.Report(5);
+        Harness.Check(first == 3 && progress.Bytes == 5, "next page resumes at latest progress");
+        progress.Pause();
+        Harness.Check(progress.PauseToken.IsCancellationRequested && !progress.CancelToken.IsCancellationRequested,
+            "pause belongs to the shared transfer");
+        progress.Cancel();
+        Harness.Check(progress.CancelToken.IsCancellationRequested, "cancel from the other page");
+
         var another = Entry("b", DictionaryCategory.General);
         var proper = Entry("z", DictionaryCategory.ProperNoun);
         var groups = DictionaryRowState.Group([proper, another, entry]);

@@ -1,5 +1,6 @@
 using System.Threading.Tasks;
 using System.Linq;
+using Fusion.Settings.Dictionaries;
 using Fusion.Settings.App.Controls;
 using Microsoft.UI.Xaml.Controls;
 using Fusion.Settings.Presentation;
@@ -10,36 +11,65 @@ namespace Fusion.Settings.App.Views;
 
 public sealed class DictionariesPage : SettingsPageBase
 {
-    private DictionaryPageSession? session;
+    internal const string DownloadTag = "downloads";
+    private readonly DictionaryPageSession session;
+    private readonly bool downloads;
 
-    protected override bool CanRefresh => session?.Busy != true;
+    internal DictionariesPage(DictionaryPageSession session, bool downloads)
+    {
+        this.session = session;
+        this.downloads = downloads;
+    }
 
-    internal Task ReloadDictionariesAsync() =>
-        session?.RefreshAsync(reload: true) ?? Task.CompletedTask;
+    protected override bool CanRefresh => !session.Busy;
+
+    internal Task ReloadDictionariesAsync() => session.RefreshAsync(reload: true);
 
     protected override UIElement BuildContent()
     {
-        session ??= new DictionaryPageSession(Workspace.Endpoint, message =>
-        {
-            // A download may finish after navigation. Keep its result on its own page.
-            if (IsLoaded && !Workspace.IsBusy)
-                Workspace.Report(message, dictionaryResult: true);
-        });
-        var page = PageChrome.Create("词库", "用哪些词、怎么学", out var body, maximumWidth: 1100);
+        var page = PageChrome.Create(downloads ? "下载词库" : "词库",
+            downloads ? "选择要下载的通用词库和专有名词词库。" : "用哪些词、怎么学", out var body, maximumWidth: 1100);
         body.Children.Add(session.CreateResultBar());
+        page.Loaded += async (_, _) => await session.RefreshAsync();
+        if (downloads)
+        {
+            body.Children.Add(new CatalogDictionarySection(session));
+            return page;
+        }
+
         const string entry = PresentationMap.PageDictionaries;
         var words = Link(PresentationMap.LearnedWords, "查看、修改或导出输入法学过的中文词。", "管理…",
             LearnedWordsPage.PageTag);
         PageChrome.AddSection(body, PresentationMap.DictionaryLearning, null,
             Rows(entry, PresentationMap.DictionaryLearning).Prepend(words));
         var installed = new StackPanel { Spacing = 8 };
-        installed.Children.Add(new SettingsRow { Header = "简体中文基础词库", Actions = new TextBlock { Text = "必需" } });
+        installed.Children.Add(new SettingsRow { Header = "简体中文基础词库", Secondary = "内置", Actions = new TextBlock { Text = "必需" } });
         foreach (var row in Rows(entry, PresentationMap.DictionaryInstalled))
             installed.Children.Add(new EnglishDictionarySection(row));
         body.Children.Add(new UserDictionarySection(session, installed));
-        body.Children.Add(new CatalogDictionarySection(session));
+        var more = new StackPanel { Spacing = 8 };
+        more.Children.Add(Link("下载词库", "浏览通用词库和专有名词词库。", "查看…", DownloadTag));
+        more.Children.Add(new TransferRows(session));
+        body.Children.Add(DictionaryControls.Section("更多词库", more));
         AddAdvanced(body, entry);
-        page.Loaded += async (_, _) => await session.RefreshAsync();
         return page;
+    }
+}
+
+internal sealed class TransferRows : StackPanel
+{
+    public TransferRows(DictionaryPageSession session)
+    {
+        Spacing = 8;
+        void Render()
+        {
+            Children.Clear();
+            foreach (var entry in session.Catalog.Entries)
+                if (DictionaryRowState.ShowInMore(session.FindInstalled(entry), session.TransferFor(entry)))
+                    Children.Add(new CatalogDictionaryRow(session, entry));
+            Visibility = Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+        Loaded += (_, _) => { session.Changed += Render; Render(); };
+        Unloaded += (_, _) => session.Changed -= Render;
     }
 }

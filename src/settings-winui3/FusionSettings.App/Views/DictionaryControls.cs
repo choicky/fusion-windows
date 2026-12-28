@@ -29,8 +29,9 @@ internal static class DictionaryControls
         var toggle = Name(new ToggleSwitch
         {
             IsOn = entry.Enabled,
-            OnContent = "开",
-            OffContent = "关",
+            OnContent = null,
+            OffContent = null,
+            MinWidth = 0,
         }, label + " 启用");
         toggle.Toggled += async (_, _) =>
         {

@@ -51,7 +51,7 @@ public sealed class ApplicationsPage : SettingsPageBase
         if (draft is null)
             return page;
 
-        var enabled = new ToggleSwitch { IsOn = draft.Enabled, OnContent = "开", OffContent = "关" };
+        var enabled = new ToggleSwitch { IsOn = draft.Enabled, OnContent = null, OffContent = null, MinWidth = 0 };
         enabled.Toggled += (_, _) =>
         {
             Workspace.EditApplicationOptions(enabled.IsOn, draft.FirstOnly);

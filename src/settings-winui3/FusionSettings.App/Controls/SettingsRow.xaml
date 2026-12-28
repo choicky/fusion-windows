@@ -7,13 +7,13 @@
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
             CornerRadius="{ThemeResource ControlCornerRadius}" Padding="16,10">
         <StackPanel Spacing="8">
-            <Grid x:Name="HeaderGrid" MinHeight="46" ColumnSpacing="12">
+            <Grid x:Name="HeaderGrid" MinHeight="46">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <ContentPresenter x:Name="IconHost" VerticalAlignment="Center" Visibility="Collapsed"/>
+                <ContentPresenter x:Name="IconHost" Margin="0,0,12,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                 <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                     <TextBlock x:Name="TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap"/>
                     <TextBlock x:Name="DescriptionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -27,7 +27,7 @@
                                TextWrapping="Wrap" Visibility="Collapsed"><Run x:Name="AttentionLabel" FontWeight="SemiBold"
                                Foreground="{ThemeResource SystemFillColorCautionBrush}"/><Run x:Name="AttentionDetail"/></TextBlock>
                 </StackPanel>
-                <ContentPresenter x:Name="ActionHost" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                <ContentPresenter x:Name="ActionHost" Margin="12,0,0,0" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
             <ContentPresenter x:Name="DetailHost" HorizontalContentAlignment="Stretch" Visibility="Collapsed"/>
             <Expander x:Name="ExpanderHost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
