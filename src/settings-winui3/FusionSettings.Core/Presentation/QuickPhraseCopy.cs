@@ -3,7 +3,7 @@ namespace Fusion.Settings.Presentation;
 public static partial class PresentationMap
 {
     public const string EditQuickPhrases = "编辑快捷短语";
-    public const string QuickPhraseHelp = "输入输入码后，短语会出现在候选中。保存只写入你自己的副本，安装目录中的文件不会被修改。";
+    public const string QuickPhraseHelp = "打出输入码后，短语会出现在候选中。保存只写入你自己的副本，安装目录中的文件不会被修改。";
     public const string QuickPhraseSets = "短语集";
     public const string QuickPhraseKeyword = "输入码";
     public const string QuickPhraseValue = "短语内容";

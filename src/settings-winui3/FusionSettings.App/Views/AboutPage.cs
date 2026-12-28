@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Linq;
 using System.Net.Http;
 using System.Reflection;
 using System.Threading;
@@ -91,8 +90,9 @@ public sealed class AboutPage : SettingsPageBase
         technical.Children.Add(new SettingsRow { Header = "本次运行的诊断记录", Details = diagnostics });
         body.Children.Add(Expandable("诊断与技术信息", technical));
 
-        PageChrome.AddSection(body, "本版本暂不支持的设置", null, PresentationMap.Unsupported
-            .Select(item => new SettingsRow
+        var unsupported = new StackPanel { Spacing = 8 };
+        foreach (var item in PresentationMap.Unsupported)
+            unsupported.Children.Add(new SettingsRow
             {
                 Header = item.Name,
                 Description = item.Reason,
@@ -101,7 +101,8 @@ public sealed class AboutPage : SettingsPageBase
                     Content = "使用指南",
                     NavigateUri = new Uri(item.Guide),
                 },
-            }));
+            });
+        body.Children.Add(Expandable("本版本暂不支持的设置", unsupported));
         return page;
     }
 }

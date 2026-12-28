@@ -261,15 +261,19 @@ try {
   }
   Assert-Equal (Get-FusionTokenLanguage $legacy.ToLowerInvariant()) '0409' 'case-independent token'
   $script:listWrites = 0
-  $script:mockList = @([pscustomobject]@{
+  $script:mockList = [Collections.Generic.List[object]]::new()
+  $script:mockList.Add([pscustomobject]@{
       LanguageTag='zh-Hans-CN'; InputMethodTips=[Collections.Generic.List[string]]::new()
       Handwriting=$true
     })
   $tips = $script:mockList[0].InputMethodTips
   $tips.Add('0409:00000409')
   $tips.Add("0804:$other")
-  function Get-WinUserLanguageList { if ($script:badList) { throw 'fixture' }; $script:mockList }
-  function Set-WinUserLanguageList { param($LanguageList,[switch]$Force) ++$script:listWrites }
+  function Get-WinUserLanguageList { if ($script:badList) { throw 'fixture' }; return ,$script:mockList }
+  function Set-WinUserLanguageList { param($LanguageList,[switch]$Force)
+    $script:written = $LanguageList
+    ++$script:listWrites
+  }
   function Test-FusionSessionUser { $script:sameUser }
   function Get-FusionStoredOverride { if ($script:badSetting) { throw 'fixture' }; $script:stored }
   function Get-WinDefaultInputMethodOverride {
@@ -426,6 +430,45 @@ try {
   Remove-FusionUninstallRegistrationKeys -Keys @($machine)
   Assert-Equal (Get-FusionProfileStores $roots).Machine.Status 'Absent' 'machine tree removed without loaded English'
 
+  # Windows PowerShell emits the entire typed list as one pipeline object.
+  $original = $script:mockList
+  foreach ($case in 'zh-CN','zh-Hans-CN,en-US','en-US,zh-Hans-CN','en-US,zh-Hant-TW','','error') {
+    $script:mockList = [Collections.Generic.List[object]]::new()
+    $script:badList = $case -eq 'error'
+    $tags = @($case -split ',' | Where-Object { $_ -and !$script:badList })
+    foreach ($tag in $tags) {
+      $entries = [Collections.Specialized.StringCollection]::new()
+      $entries.AddRange([string[]]@($legacy,"$zh!"))
+      $script:mockList.Add([pscustomobject]@{LanguageTag=$tag; InputMethodTips=$entries})
+    }
+    $before = ConvertTo-Json -InputObject $script:mockList -Depth 5 -Compress
+    $hasChinese = $tags -contains 'zh-CN' -or $tags -contains 'zh-Hans-CN'
+    if ($hasChinese) {
+      foreach ($item in $script:mockList) {
+        if ($item.LanguageTag -ne 'en-US') { [void]$item.InputMethodTips.Add($zh) }
+      }
+    }
+    $script:written = $null
+    $script:listWrites = 0
+    $state = (Get-FusionUserInputState $roots.HkcuTip).LanguageList
+    $status = if ($script:badList) { 'Unreadable' } elseif ($tags.Count) { 'Present' } else { 'Absent' }
+    Assert-Equal $state.Status $status "list status [$case]"
+    Assert-True (($script:badList -and $null -eq $state.Chinese) -or
+      (!$script:badList -and $hasChinese -eq $state.Chinese)) "Chinese detection [$case]"
+    $rows = $state.PSObject.Properties['Languages']
+    Assert-True ($null -ne $rows -and $rows.Value.Count -eq $tags.Count -and
+      (@(foreach ($row in $rows.Value) { $row.LanguageTag }) -join ',') -eq ($tags -join ',') -and
+      @(foreach ($row in $rows.Value) {
+        if (($row.Tips -join ';') -ne ($script:mockList[$tags.IndexOf($row.LanguageTag)].InputMethodTips -join ';')) { 1 }
+      }).Count -eq 0) "snapshot languages and tips [$case]"
+    $removed = Remove-FusionUserInputState -TipRoot $roots.HkcuTip
+    Assert-True ($script:listWrites -eq [int]$hasChinese -and $removed.LanguageTipRemoved -eq $hasChinese -and
+      [bool]$removed.Warning -eq $script:badList -and (!$hasChinese -or
+        [object]::ReferenceEquals($script:written,$script:mockList))) "write original list only on removal [$case]"
+    Assert-Equal (ConvertTo-Json -InputObject $script:mockList -Depth 5 -Compress) $before "preserve list [$case]"
+  }
+  $script:badList = $false
+  $script:mockList = $original
   # Exercise only the registration function from the parsed installer.
   # Substitute both regsvr32 calls. The two scratch stores must stay distinct.
   $setup = $installAst.Find({

@@ -19,7 +19,7 @@ public sealed class InputPage : SettingsPageBase
         var draft = Workspace.Output;
         var toggle = new ToggleSwitch
         {
-            IsOn = draft?.Enabled == true, OnContent = "开", OffContent = "关",
+            IsOn = draft?.Enabled == true, OnContent = null, OffContent = null, MinWidth = 0,
             IsEnabled = draft is { RequiresReload: false, Problem.Length: 0 }
         };
         var row = new SettingsRow { Header = PresentationMap.Traditional, Actions = toggle };
@@ -50,9 +50,45 @@ public sealed class InputPage : SettingsPageBase
                 Refresh();
             });
         profile.PlaceholderText = "请选择";
-        var standard = new SettingsRow { Header = PresentationMap.Standard, Actions = profile };
+        var standard = new SettingsRow { Header = PresentationMap.Standard };
+        if (!draft.Enabled)
+            standard.Description = "打开“输出繁体中文”后可用";
+        if (!draft.Enabled && draft.Problem.Length > 0)
+        {
+            // The Host refuses to enable an invalid configuration until a profile is chosen and saved.
+            profile.Header = "重新选择繁体标准以修复设置";
+            row.Details = profile;
+            standard.IsEnabled = false;
+        }
+        else
+        {
+            profile.IsEnabled = draft.Enabled;
+            standard.Actions = profile;
+        }
         standard.SetAttention(draft.ProfileChanged ? "未保存" : "");
         rows.Add(standard);
+    }
+
+    private IEnumerable<SettingsRow> CandidateRows()
+    {
+        var items = Placements(Entry, PresentationMap.InputCandidates).ToArray();
+        var controller = items.FirstOrDefault(item => item.Key == PresentationMap.PredictionKey);
+        var options = items.Where(item => controller != null && item.Dependency?.Controller == controller.Key).ToArray();
+        foreach (var item in items)
+        {
+            if (options.Contains(item) || Setting(item) is not { } row)
+                continue;
+            if (item == controller && options.Length > 0)
+            {
+                var panel = new StackPanel { Spacing = 8 };
+                foreach (var option in options)
+                    if (Setting(option) is { } child)
+                        panel.Children.Add(child);
+                row.SetExpandableContent(PresentationMap.PredictionOptions, panel,
+                    PresentationMap.ExpandPredictionOptions(options, key => WorkspaceOption.Bind(Workspace, key)?.HasChanges == true));
+            }
+            yield return row;
+        }
     }
 
     protected override UIElement BuildContent()
@@ -88,7 +124,7 @@ public sealed class InputPage : SettingsPageBase
         AddOutputRows(rows);
         PageChrome.AddSection(body, PresentationMap.InputMethods, "选择打字方式。双拼后面直接选方案。",
             rows);
-        AddGroup(body, Entry, PresentationMap.InputCandidates);
+        PageChrome.AddSection(body, PresentationMap.InputCandidates, null, CandidateRows());
         body.Children.Add(Link("模糊拼音", PresentationMap.FuzzyPageHelp, "设置…", FuzzyTag));
         var stateRows = new List<FrameworkElement>();
         foreach (var item in Placements(Entry, PresentationMap.InputState))

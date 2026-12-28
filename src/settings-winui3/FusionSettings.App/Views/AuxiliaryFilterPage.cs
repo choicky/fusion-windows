@@ -14,7 +14,8 @@ public sealed class AuxiliaryFilterPage : SettingsPageBase
             Header = "怎么筛选",
             Description = "出现候选后按触发键，再输入辅助码收窄候选。",
         });
-        AddGroup(body, PresentationMap.PageAuxiliary, PresentationMap.AuxiliaryGroup);
+        foreach (var row in Rows(PresentationMap.PageAuxiliary, PresentationMap.AuxiliaryGroup))
+            body.Children.Add(row);
         AddAdvanced(body, PresentationMap.PageAuxiliary);
         return page;
     }

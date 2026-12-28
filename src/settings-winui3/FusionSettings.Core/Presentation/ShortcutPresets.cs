@@ -36,7 +36,7 @@ public static partial class PresentationMap
     ];
 
     private static ShortcutPreset Paging(string name, string previousKey, string nextKey) =>
-        Preset(KeysPaging, name, "勾选即把这一对加入翻页键。", "PrevPage", "NextPage", previousKey, nextKey);
+        Preset(KeysPaging, name, null, "PrevPage", "NextPage", previousKey, nextKey);
 
     private static ShortcutPreset Preset(string group, string name, string? description,
         string first, string second, string firstKey, string secondKey) =>

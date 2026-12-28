@@ -118,6 +118,7 @@ internal static class Program
         WireTests.Run();
         ModelTests.Run();
         KeyTests.Run();
+        WrapLayoutTests.Run();
         WindowsKeyDeliveryTests.Run();
         ShortcutPresetTests.Run();
         ImListAndEndpointTests.Run();
@@ -144,6 +145,7 @@ internal static class Program
         // One save, and a Host that is busy because a buffer is live: the window waits and
         // resubmits, and only that answer is ever retried.
         await BusyWaitTests.RunAsync().ConfigureAwait(false);
+        await BusyWaitTests.PredictionOptionsAsync().ConfigureAwait(false);
         await BusyWaitTests.PlacementsShareOneWriteAsync().ConfigureAwait(false);
 
         // The workspace path needs a real Host; it skips without one.

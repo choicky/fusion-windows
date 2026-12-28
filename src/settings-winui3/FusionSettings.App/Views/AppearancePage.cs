@@ -207,11 +207,10 @@ public sealed class AppearancePage : SettingsPageBase
         };
 
         var ticks = new Grid();
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 2; i++)
             ticks.ColumnDefinitions.Add(new ColumnDefinition());
         AddMark($"最小 {minimum}", 0, HorizontalAlignment.Left);
-        AddMark($"默认 {defaultSize}", 1, HorizontalAlignment.Center);
-        AddMark($"最大 {maximum}", 2, HorizontalAlignment.Right);
+        AddMark($"最大 {maximum}", 1, HorizontalAlignment.Right);
 
         var markers = new Grid { Margin = new Thickness(7, 0, 7, 0) };
         markers.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(defaultSize - minimum, GridUnitType.Star) });
@@ -221,7 +220,7 @@ public sealed class AppearancePage : SettingsPageBase
         AddMarker(1, HorizontalAlignment.Right, "TextFillColorSecondaryBrush");
 
         var currentLabel = new TextBlock();
-        void UpdateLabel() => currentLabel.Text = $"{slider.Value:0} 磅";
+        void UpdateLabel() => currentLabel.Text = $"{slider.Value:0} 磅（默认 {defaultSize}）";
         UpdateLabel();
         slider.ValueChanged += (_, args) =>
         {

@@ -12,7 +12,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Fusion.Settings.App.Services;
 
-/// <summary>One page's authoritative Host replies, verified catalog, and private cache.</summary>
+/// <summary>Both dictionary pages share the same Host replies, verified catalog, and private cache.</summary>
 internal sealed class DictionaryPageSession
 {
     private static readonly HttpClient Http = new();
@@ -57,6 +57,7 @@ internal sealed class DictionaryPageSession
     public CatalogResult Catalog { get; }
     public DictionaryDownloader? Downloader { get; }
     public DictionaryList? Installed { get; private set; }
+    public bool ListAvailable { get; private set; }
     public bool Busy { get; private set; }
     public event Action? Changed;
     private InfoBar Result { get; set; } = new() { IsClosable = true };
@@ -65,6 +66,12 @@ internal sealed class DictionaryPageSession
     {
         Result = new InfoBar { IsClosable = true, Message = Result.Message,
             Severity = Result.Severity, IsOpen = Result.IsOpen };
+        Result.Visibility = Result.IsOpen ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        Result.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (sender, _) =>
+        {
+            var bar = (InfoBar)sender;
+            bar.Visibility = bar.IsOpen ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        });
         return Result;
     }
 
@@ -104,7 +111,7 @@ internal sealed class DictionaryPageSession
             ? await Client.ReloadDictionariesAsync(default)
             : await Client.ListDictionariesAsync(default);
         if (!Apply(result, reload ? "已重新加载词库。" : null))
-            Installed = null;
+            ListAvailable = false;
     });
 
     public bool Apply(SettingsResult<DictionaryList> result, string? message = null)
@@ -112,6 +119,7 @@ internal sealed class DictionaryPageSession
         if (result.Status == SettingsStatus.Ok && result.Value is { } list)
         {
             Installed = list;
+            ListAvailable = true;
             if (message != null)
                 Report(message, InfoBarSeverity.Success);
             return true;
@@ -130,6 +138,7 @@ internal sealed class DictionaryPageSession
         }
 
         Installed = import.List;
+        ListAvailable = true;
         Report($"已导入 {import.Entry.Name}（{import.Entry.SizeLabel}）。", InfoBarSeverity.Success);
         var catalogEntry = entry ?? Catalog.Entries.FirstOrDefault(item =>
             string.Equals(item.Id, import.Entry.Name, StringComparison.OrdinalIgnoreCase));
@@ -139,6 +148,23 @@ internal sealed class DictionaryPageSession
 
     public bool IsCatalogEntry(string name) => Catalog.Entries.Any(entry =>
         string.Equals(name, entry.Id, StringComparison.OrdinalIgnoreCase));
+
+    public DictionaryProgress? Active { get; private set; }
+
+    public void SetActive(DictionaryProgress? progress)
+    {
+        Active = progress;
+        Changed?.Invoke();
+    }
+
+    public DictionaryTransfer TransferFor(DictionaryCatalogEntry entry)
+    {
+        if (Active?.Id == entry.Id)
+            return DictionaryTransfer.Active;
+        if (Downloader?.HasPendingInstall(entry) == true)
+            return DictionaryTransfer.PendingInstall;
+        return Downloader?.GetPausedBytes(entry) > 0 ? DictionaryTransfer.Paused : DictionaryTransfer.Idle;
+    }
 
     public DictionaryEntry? FindInstalled(DictionaryCatalogEntry entry) =>
         Installed?.Entries.FirstOrDefault(item => item.IsUser &&

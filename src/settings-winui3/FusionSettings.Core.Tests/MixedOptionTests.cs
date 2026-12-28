@@ -98,14 +98,14 @@ internal static class MixedOptionTests
             Harness.CheckEqual(PresentationMap.PageMixed, english.Primary.Page, "English is primary on 中英混输");
             var secondary = english.Secondary.Single();
             Harness.CheckEqual(PresentationMap.PageDictionaries, secondary.Page, "English is secondary on 词库");
-            Harness.CheckEqual(PresentationMap.DictionaryEnglish, secondary.Section, "English is in the dictionary English group");
+            Harness.CheckEqual(PresentationMap.DictionaryInstalled, secondary.Section, "English is in installed dictionaries");
             var row = PresentationMap.RowsFor(PresentationMap.PageDictionaries, new[] { english.Key }).Single();
             Harness.CheckEqual(english.Primary.Label, row.Placement.Label, "both English rows use the same label");
         }
 
         var extension = PresentationMap.FindPinyin("ExtBEnabled");
         Harness.CheckEqual(PresentationMap.PageDictionaries, extension?.Page, "CJK Ext B has one dictionary switch");
-        Harness.CheckEqual("基础词库", extension?.Section, "CJK Ext B is a base dictionary option");
+        Harness.CheckEqual(PresentationMap.Advanced, extension?.Section, "CJK Ext B is advanced");
 
         // The keys of the enums whose stored strings are not their C++ identifiers. Written
         // out here because these are the ones a later editor is most likely to "tidy" back to
@@ -134,9 +134,21 @@ internal static class MixedOptionTests
 
         var pageSize = new PresentedOptionKey(OptionDomain.Pinyin, "PageSize");
         var primary = PresentationMap.RowsFor(PresentationMap.PageAppearance, new[] { pageSize }).Single();
-        var secondaryPage = PresentationMap.RowsFor(PresentationMap.PageInput, new[] { pageSize }).Single();
-        Harness.Check(!primary.IsSecondary && secondaryPage.IsSecondary, "page count is primary on 外观 and secondary on 输入");
-        Harness.CheckEqual(primary.Placement.Label, secondaryPage.Placement.Label, "page count label is shared");
+        Harness.Check(!primary.IsSecondary && primary.Placement.Section == PresentationMap.AppearanceWindow,
+            "page count is primary on appearance");
+        Harness.Check(!PresentationMap.RowsFor(PresentationMap.PageInput, new[] { pageSize }).Any(),
+            "page count does not appear in input");
+        foreach (var (key, page, section) in new[]
+        {
+            (new PresentedOptionKey(OptionDomain.Pinyin, "ForgetWord"), PresentationMap.PageKeys, PresentationMap.KeysFunctions),
+            (new PresentedOptionKey(OptionDomain.Global, "Hotkey/TriggerKeys"), PresentationMap.PageKeys, PresentationMap.KeysCustom),
+            (new PresentedOptionKey(OptionDomain.Global, "Behavior/AutoSavePeriod"), PresentationMap.PageDictionaries, PresentationMap.Advanced),
+        })
+        {
+            var location = PresentationMap.Find(key);
+            Harness.Check(location?.Primary.Page == page && location.Primary.Section == section &&
+                location.Secondary.Count == 0, key.Name + " has exactly its intended location");
+        }
     }
 
     /// <summary>The same three settings against a real Host with a disposable profile.</summary>

@@ -26,7 +26,6 @@ public sealed class ShortcutsPage : SettingsPageBase
         ShortcutPresetsSection.AddTo(body, Workspace, PresentationMap.KeysPaging);
         ShortcutPresetsSection.AddTo(body, Workspace, PresentationMap.KeysCandidates);
         AddGroup(body, Entry, PresentationMap.KeysFunctions);
-        AddGroup(body, Entry, PresentationMap.KeysSwitch);
         var custom = new StackPanel { Spacing = 8 };
         foreach (var row in Rows(Entry, PresentationMap.KeysCustom))
             custom.Children.Add(row);

@@ -10,6 +10,7 @@ public static partial class PresentationMap
 
     private static PrimaryOptionPlacement[] KeyPlacements() =>
     [
+        Place(OptionDomain.Pinyin, "ForgetWord", PageKeys, KeysFunctions, 30, "忘记词语", "把光标放在词语上按此键，从学习记录中移除。也可在“词库 → 学过的词”中删除。"),
         Place(OptionDomain.Pinyin, "PrevPage", PageKeys, KeysPaging, 10, "上一页", null, form: OptionDisplayForm.PresetCheckbox),
         Place(OptionDomain.Pinyin, "NextPage", PageKeys, KeysPaging, 20, "下一页", null, form: OptionDisplayForm.PresetCheckbox),
         Place(OptionDomain.Pinyin, "SecondCandidate", PageKeys, KeysCandidates, 30, "选择第二个候选", null, form: OptionDisplayForm.PresetCheckbox),
@@ -21,7 +22,7 @@ public static partial class PresentationMap
         Place(OptionDomain.Pinyin, "ChooseCharFromPhrase", PageKeys, KeysCustom, 90, "从候选中逐字选择", "第 N 个绑定选择当前候选的第 N 个字，顺序有意义，不会被排序。"),
         Place(OptionDomain.Pinyin, "ChooseLastCharFromPhrase", PageKeys, KeysCustom, 100, "选择候选的最后一个字"),
         Place(OptionDomain.Pinyin, "BackSpaceToUnselect", PageKeys, KeysCustom, 110, "用退格取消已选的字"),
-        Place(OptionDomain.Global, "Hotkey/TriggerKeys", PageKeys, KeysSwitch, 10, "切换输入法"),
+        Place(OptionDomain.Global, "Hotkey/TriggerKeys", PageKeys, KeysCustom, 125, "切换输入法"),
         Place(AltTriggerKeys.Domain, AltTriggerKeys.Name, PageKeys, KeysLanguage, 10, ShiftPresetLabel,
             ShiftPresetDescription, form: OptionDisplayForm.PresetCheckbox),
         Place(OptionDomain.Global, "Hotkey/ActivateKeys", PageKeys, KeysCustom, 130, "启用输入法"),
@@ -46,7 +47,6 @@ public static partial class PresentationMap
         new(AltTriggerKeys, new(PageKeys, KeysCustom, 120, "编辑中英文切换的完整按键列表。也可在“中英文切换”中设置。")),
         new(new(OptionDomain.Pinyin, "FilterByStroke"), new(PageKeys, KeysFunctions, 10, "也可在“辅助筛选”中设置。")),
         new(new(OptionDomain.Pinyin, "QuickPhraseKey"), new(PageKeys, KeysFunctions, 20, "也可在“短语与符号”中设置。")),
-        new(new(OptionDomain.Pinyin, "ForgetWord"), new(PageKeys, KeysFunctions, 30, "也可在“词库 → 自学习”中设置。")),
         new(new(OptionDomain.Pinyin, "PrevPage"), new(PageKeys, KeysCustom, 10, "也可在上方勾选常用组合。")),
         new(new(OptionDomain.Pinyin, "NextPage"), new(PageKeys, KeysCustom, 20, "也可在上方勾选常用组合。")),
         new(new(OptionDomain.Pinyin, "SecondCandidate"), new(PageKeys, KeysCustom, 30, "也可在上方勾选常用组合。")),
