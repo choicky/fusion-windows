@@ -1175,6 +1175,10 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
   handling_key_ = true;
   const std::uint64_t seq =
       diag::enabled() ? measure::data().pairing.on_key_up(measure::identity(lparam)) : 0;
+  // A configured candidate shortcut may select on modifier release. Only
+  // admitted, standalone releases reach here. A modifier used with a key
+  // has already lost its release route and cannot cancel that key's motion.
+  const auto origin = pair_left_.begin();
   const SemanticDecision decision = entry->semantic.release_key(action);
   if (const char *mod = modifier_name(wparam, lparam)) {
     diag::diagf("BACKEND", "mod=%s up sent=%d result=%s route=%s ops=%zu seq=%" PRIu64, mod,
@@ -1192,7 +1196,7 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
     // order, once; `pfEaten` is left false because the release owns no pass barrier of
     // its own (there is no physical key to hand back: the application's `Shift` key-up
     // was already claimed in T).
-    enqueue_frontend_work(*entry, decision);
+    enqueue_frontend_work(*entry, decision, origin);
     request_pending_work(*entry);
     if (decision.eaten) {
       *pfEaten = TRUE;

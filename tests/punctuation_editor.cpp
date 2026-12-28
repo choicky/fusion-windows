@@ -519,6 +519,44 @@ void run(Backend &backend) {
             "the paired punctuation row still commits both halves through the engine");
   }
 
+  // Modifier-only shortcuts select on release, after the press has passed.
+  {
+    constexpr char pinyin[] = "fcitx://config/inputmethod/pinyin";
+    SettingsSnapshot current;
+    require(backend.settings_get_config(pinyin, current, error) == SettingsStatus::Ok,
+            "load candidate shortcut");
+    auto update = SettingsValue::object();
+    auto &shortcut = update.entries["SecondCandidate"];
+    shortcut = SettingsValue::object();
+    shortcut.entries["0"] = SettingsValue::string("Shift_R");
+    SettingsSnapshot saved;
+    require(backend.settings_set_config(pinyin, update, saved, error) == SettingsStatus::Ok,
+            "set modifier-only second candidate");
+    const std::vector<Row> choices{{"[", "!", ""}, {"[", "【", ""}};
+    require(backend.settings_set_config(uri, value_of(choices), saved, error) == SettingsStatus::Ok,
+            "pair as second candidate");
+    {
+      Scenario editor(backend, 490);
+      using Type = BackendStimulus::Type;
+      require(editor.enter().has_value() && !commit_count(editor.character('[')),
+              "show punctuation choices");
+      require(!commit_count(editor.special(Type::Return, 0xffe2)), "no commit on modifier press");
+      const auto release = editor.special(Type::KeyRelease, 0xffe2);
+      require(release.disposition == BackendBatch::Disposition::Consumed &&
+                  commit_count(release) == 1 && last_commit(release) == "【】" &&
+                  std::count_if(release.operations.begin(), release.operations.end(),
+                                [](const auto &op) { return op.pair_left; }) == 1,
+              "modifier release selects a paired candidate with one motion");
+    }
+    const auto &previous = current.values.entries.at("SecondCandidate");
+    // Fcitx reads an empty key list as an empty scalar but writes an empty map.
+    shortcut = previous.is_map ? previous : SettingsValue::object();
+    require(backend.settings_set_config(pinyin, update, saved, error) == SettingsStatus::Ok,
+            "restore candidate shortcut");
+    require(backend.settings_set_config(uri, value_of(rows), saved, error) == SettingsStatus::Ok,
+            "restore edited map");
+  }
+
   // A genuine write refusal: hold the Fcitx data file open without delete sharing, submit a
   // valid additional row, and require an honest failure with no live or on-disk change.
   const auto path = data_file();
