@@ -188,7 +188,8 @@ struct Fixture {
 void pair_typing() {
   using Type = BackendOperation::Type;
   static unsigned left, right;
-  auto run = [](WPARAM key, bool composing, const char *inside, bool erase) {
+  auto run = [](WPARAM key, bool composing, const char *inside, bool erase,
+                const char *pair = "（）", const char *close = "）", bool report_end = false) {
     Fixture owner;
     auto &f = owner.fixture;
     auto &backend = *owner.backend;
@@ -205,11 +206,14 @@ void pair_typing() {
         ++right;
       return count;
     };
-    backend.operations = {{Type::CommitText, "（）"}};
+    backend.operations = {{Type::CommitText, pair}};
     backend.operations.front().pair_left = true;
     require(f.claim('A') && f.press('A'), "admitted opening");
     f.service.fixture_pump();
     require(left == 1 && f.service.fixture_open().active(), "open before typing");
+    const wchar_t closing = std::string_view(close) == "）"  ? L'）'
+                            : std::string_view(close) == "”" ? L'”'
+                                                             : L'’';
     store.selection_start = --store.caret;
     if (composing) {
       backend.operations = {{Type::SetPreedit, "old"}};
@@ -260,18 +264,25 @@ void pair_typing() {
         store.selection_start = store.caret;
       }
     } else if (composing) {
-      backend.operations = {{Type::CommitText, "word"}, {Type::SetPreedit, ""}};
+      backend.operations = {{Type::CommitText, report_end ? "nihao" : "word"},
+                            {Type::SetPreedit, ""}};
       require(f.claim(key) && f.press(key) && !f.entry->composition, "engine uses editing key");
     } else {
       require(!f.claim(key) && !f.service.fixture_open().active(), "native key ends placement");
       return;
     }
     const auto writes = store.writes;
-    backend.operations = {{Type::CommitText, "）"}};
-    backend.operations.front().pass_over = "）";
+    if (report_end)
+      require(store.text.substr(7, store.caret - 7) == (key == VK_RETURN ? L"nihao" : L"WORD"),
+              "letters inside before the closing key");
+    store.report_end = report_end;
+    const bool quote = std::string_view(close) != "）";
+    backend.operations = {{Type::CommitText, quote ? pair : close}};
+    backend.operations.front().pair_left = quote;
+    backend.operations.front().pass_over = close;
     require(f.claim('C') && f.press('C'), "admitted closing");
     f.service.fixture_pump();
-    require(left == 1 && right == 1 && store.writes == writes && store.text.back() == L'）' &&
+    require(left == 1 && right == 1 && store.writes == writes && store.text.back() == closing &&
                 !f.service.fixture_open().active(),
             "one Right and no duplicate after typing");
   };
@@ -288,6 +299,11 @@ void pair_typing() {
   for (bool composing : {false, true})
     run(VK_SHIFT, composing, nullptr, false);
   run(VK_SHIFT, true, nullptr, true);
+  for (auto key : {VK_SHIFT, VK_RETURN}) {
+    run(key, key == VK_RETURN, nullptr, false, "（）", "）", true);
+    run(key, key == VK_RETURN, nullptr, false, "“”", "”", true);
+    run(key, key == VK_RETURN, nullptr, false, "‘’", "’", true);
+  }
 }
 
 CandidatePage make_scroll_page() {

@@ -2568,6 +2568,19 @@ bool TextService::prepare_close(ContextEntry &entry, TfEditCookie ec, Key key,
   return true;
 }
 
+static pair_edit::Next check_next(ITfContext *context, TfEditCookie ec, wchar_t mark, bool move,
+                                  bool first) {
+  using pair_edit::Next;
+  const auto next = pair_edit::next(context, ec, mark, move);
+  if (first)
+    diag::summary("PAIR_CHECK", next == Next::Match       ? "match"
+                                : next == Next::End       ? "end"
+                                : next == Next::Other     ? "other"
+                                : next == Next::Selection ? "selection"
+                                                          : "unknown");
+  return next;
+}
+
 TextService::Placement TextService::try_right(ContextEntry &entry, TfEditCookie ec,
                                               const PairMotion::Target &target,
                                               const std::wstring &mark, const PendingWork &work,
@@ -2576,8 +2589,12 @@ TextService::Placement TextService::try_right(ContextEntry &entry, TfEditCookie 
   const bool eligible = target.same_link(entry.semantic.link_status()) && mark.size() == 1 &&
                         open_pairs_.next(mark.front()) &&
                         prepare_close(entry, ec, target.key, reset);
-  const bool mismatch = eligible && pair_edit::next(entry.context, ec, mark.front(), false) ==
-                                        pair_edit::Next::Different;
+  // Some stores report the caret as the end even with our closing mark ahead.
+  using pair_edit::Next;
+  const auto next = eligible
+                        ? check_next(entry.context, ec, mark.front(), false, !work.closing_only)
+                        : Next::Unknown;
+  const bool mismatch = next == Next::Selection || next == Next::Other;
   // Reading the store can re-enter TSF. Never cancel a newer target.
   if (!pair_motion_.current(target.origin))
     return Placement::Write;
@@ -2657,7 +2674,7 @@ std::size_t TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
       std::optional<Key> reset;
       if (!passed && mark.size() == 1 && !work.motion && !tracked &&
           prepare_close(entry, ec, work.key, reset))
-        passed = pair_edit::next(entry.context, ec, mark.front(), true) == pair_edit::Next::Match;
+        passed = check_next(entry.context, ec, mark.front(), true, true) == pair_edit::Next::Match;
       bool positioned = false;
       observed = passed ? EditResult::AppliedReadback
                         : apply_effect_text(entry, ec, closing ? mark : text, mutated, cursor,

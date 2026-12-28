@@ -26,6 +26,7 @@ struct Store {
   unsigned writes = 0;
   bool unreadable = false;
   bool empty_read = false;
+  bool report_end = false; // hide the suffix without changing the document
   unsigned selection_reads = 0;
   std::vector<std::wstring> undo;
   bool refuse_selection = false;
@@ -101,7 +102,7 @@ public:
     return S_OK;
   }
   STDMETHODIMP ShiftEnd(TfEditCookie, LONG count, LONG *moved, const TF_HALTCOND *) override {
-    *moved = (std::min)(count, static_cast<LONG>(store_.text.size() - end));
+    *moved = store_.report_end ? 0 : (std::min)(count, static_cast<LONG>(store_.text.size() - end));
     end += *moved;
     return S_OK;
   }
@@ -341,7 +342,7 @@ public:
   void release_sessions() { admitted_.clear(); }
   STDMETHODIMP GetEnd(TfEditCookie, ITfRange **out) override {
     auto *range = new Range(store, true);
-    range->start = range->end = store.text.size();
+    range->start = range->end = store.report_end ? store.caret : store.text.size();
     *out = range;
     return S_OK;
   }

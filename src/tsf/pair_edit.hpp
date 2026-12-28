@@ -17,7 +17,7 @@ inline ComRef<ITfRange> selection(ITfContext *context, TfEditCookie ec) {
   return range;
 }
 
-enum class Next { Match, Different, Unknown };
+enum class Next { Match, End, Other, Selection, Unknown };
 
 // Read a clone, never expand the application's selection in place. Some text
 // stores return no characters for both end-of-document and unavailable text.
@@ -27,7 +27,7 @@ inline Next next(ITfContext *context, TfEditCookie ec, wchar_t mark, bool move) 
   if (!caret || caret->IsEmpty(ec, &empty) != S_OK)
     return Next::Unknown;
   if (!empty)
-    return Next::Different;
+    return Next::Selection;
   ComRef<ITfRange> range;
   LONG moved = 0;
   if (caret->Clone(range.out()) != S_OK || !range ||
@@ -40,15 +40,15 @@ inline Next next(ITfContext *context, TfEditCookie ec, wchar_t mark, bool move) 
     BOOL equal = FALSE;
     return context->GetEnd(ec, end.out()) == S_OK && end &&
                    caret->IsEqualStart(ec, end.get(), TF_ANCHOR_END, &equal) == S_OK && equal
-               ? Next::Different
+               ? Next::End
                : Next::Unknown;
   }
   if (value != mark)
-    return Next::Different;
+    return Next::Other;
   if (move) {
     TF_SELECTION after{range.get(), {TF_AE_NONE, FALSE}};
     if (range->Collapse(ec, TF_ANCHOR_END) != S_OK || context->SetSelection(ec, 1, &after) != S_OK)
-      return Next::Different;
+      return Next::Unknown;
   }
   return Next::Match;
 }

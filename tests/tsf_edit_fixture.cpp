@@ -520,9 +520,10 @@ void pass_motion() {
   using Motion = tsf::PairMotion;
   static unsigned presses, repairs, accepted;
   static bool release_ok;
-  auto run = [](int mode, std::wstring_view pair, const char *commit, const char *mark) {
+  auto run = [](int mode, std::wstring_view pair, const char *commit, const char *mark,
+                bool report_end = false) {
     const bool quote = std::string_view(commit) != mark;
-    const bool opening = quote && (mode == 4 || mode == 6 || mode == 7);
+    const bool opening = quote && (mode == 4 || mode == 7);
     EditFixture f;
     auto &s = f.context.store;
     auto &motion = f.service.fixture_pair_motion();
@@ -561,6 +562,7 @@ void pass_motion() {
       s.empty_read = true;
     if (mode == 6)
       s.caret = s.selection_start = s.text.size();
+    s.report_end = report_end;
     if (mode == 7)
       --s.selection_start;
     if (mode == 8)
@@ -640,13 +642,17 @@ void pass_motion() {
     f.service.fixture_pump();
     f.context.grant_one();
     f.service.fixture_pump();
-    const bool attempt = mode <= 3 || mode == 5 || mode == 9 || mode == 19;
+    const bool attempt = mode <= 3 || mode == 5 || mode == 6 || mode == 9 || mode == 19;
     const bool passed = attempt && accepted;
     require(presses == unsigned(attempt) && repairs == unsigned(attempt && accepted == 1) &&
                 s.writes == unsigned(!passed && mode != 17) && !motion.target() &&
                 f.entry->semantic.pending().empty() &&
                 f.entry->recovery.counts().lost == unsigned(mode == 17),
             "one outcome through the original FIFO including recovery");
+    if (mode == 6 || report_end)
+      require(!open.active() && s.text == L"prefix" + std::wstring(pair) +
+                                              (passed ? L"" : std::wstring(1, pair.back())),
+              "reported end: pass once or write only the close");
     if (quote && !passed && mode != 17)
       require(s.text.size() == 9 && s.text[7] == pair.back() && !open.active(),
               "an armed quote falls back to just the closing mark");
@@ -655,6 +661,11 @@ void pass_motion() {
     run(mode, L"（）", "）", "）");
     run(mode, L"“”", "“”", "”");
     run(mode, L"‘’", "‘’", "’");
+  }
+  for (int mode : {9, 10, 11, 21}) { // release, next key, focus loss, timeout
+    run(mode, L"（）", "）", "）", true);
+    run(mode, L"“”", "“”", "”", true);
+    run(mode, L"‘’", "‘’", "’", true);
   }
   tsf::OpenPairs open;
   auto push = [&](wchar_t mark) { open.push(&open, 1, {1, 1, 1}, nullptr, nullptr, mark); };
@@ -675,6 +686,56 @@ void pass_motion() {
     push(L'）');
     open.add(text);
     require(!open.active(), "uncertain deletion ends tracking");
+  }
+}
+
+void reported_end(const char *commit, const char *mark, std::wstring expected) {
+  static unsigned sends;
+  for (bool motion : {false, true}) {
+    for (bool candidate : {false, true}) {
+      EditFixture f;
+      auto &s = f.context.store;
+      if (candidate)
+        f.start_old_preedit();
+      const auto writes = s.writes;
+      auto &facts = f.service.fixture_conditions;
+      facts = {true,
+               true,
+               true,
+               true,
+               false,
+               reinterpret_cast<HWND>(f.entry),
+               reinterpret_cast<HWND>(&f)};
+      sends = 0;
+      f.service.fixture_send = [](INPUT *events, UINT count) {
+        require(events->ki.wVk == VK_RIGHT && count == 2, "candidate Right only");
+        ++sends;
+        return count;
+      };
+      const auto key = f.queue(Kind::Effect, candidate ? mark : commit, 0, {}, mark, motion);
+      if (candidate) {
+        f.queue(Kind::State, "");
+        if (motion) {
+          auto &pending = f.service.fixture_pair_motion();
+          auto origin = pending.begin();
+          origin.focus = facts.focus;
+          origin.foreground = facts.foreground;
+          f.service.fixture_open().push(f.entry, f.entry->generation, key.binding, facts.focus,
+                                        facts.foreground, expected.back());
+          pending.watch({origin, f.entry, f.entry->generation, key, expected.back(), true});
+        }
+      }
+      f.service.apply_frontend(*f.entry, 1);
+      f.service.fixture_pump();
+      f.service.fixture_pump();
+      const bool pass = motion && candidate;
+      const auto typed = candidate ? std::wstring(1, expected.back()) : expected;
+      require(sends == unsigned(pass) &&
+                  s.writes == writes + unsigned(candidate) + unsigned(!pass) &&
+                  !f.service.fixture_open().active() && f.entry->semantic.pending().empty() &&
+                  !f.entry->composition && s.text == (pass ? L"prefix" : L"prefix" + typed),
+              "end needs a tracked motion pair");
+    }
   }
 }
 
@@ -752,6 +813,9 @@ void paired_commit() {
   candidate_close();
   native_inside_pair();
   pass_motion();
+  reported_end("）", "）", L"）");
+  reported_end("“”", "”", L"“”");
+  reported_end("‘’", "’", L"‘’");
   pair_edits();
   pair_motion();
   for (bool composing : {false, true}) {

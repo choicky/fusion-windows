@@ -917,9 +917,11 @@ with a caret. Settings API remains 7.
   after a claim is counted and never queued.
 - For the four motion clients, a complete Left starts tracking just the closing mark
   and the number of intervening characters. A matching Right stays at the FIFO head
-  while waiting. A same-key quote opens a pair if the first read contradicts the
-  prediction. Once Right is armed, interruption or refusal writes just the closing
-  mark through normal recovery. An unreadable document can hide a mouse move.
+  while waiting. Only a selection or a different character contradicts the
+  prediction and makes a same-key quote open a new pair on the first check.
+  A reported end, like unavailable text, still permits Right for a tracked pair.
+  Once Right is armed, interruption or refusal writes just the closing mark through
+  normal recovery. A missed mouse move can leave the mark missing at the end.
   Engine-owned navigation and a standalone Shift toggle with a genuine reply
   preserve tracking, even when the engine forwards the release. Native navigation,
   other shortcuts, resets, link changes and uncertain character boundaries end it.
@@ -930,6 +932,8 @@ with a caret. Settings API remains 7.
 - A marked down/up batch is sent once. Zero accepted events leaves the text path in
   charge. One accepted event gets a single release-only repair, even if that repair
   fails. No press is repeated. PAIR_MOTION reports only the outcome and skip reason.
+  With diagnostics enabled, PAIR_CHECK records the first check once per close
+  (match, end, other, selection or unknown).
 
 All other clients, including unknown identities and unmatched classes, receive single marks.
 The Host uses the punctuation addon's own per-context and per-key state for alternating quotes.
