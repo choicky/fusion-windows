@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Linq;
 using Fusion.Settings.Dictionaries;
@@ -21,7 +22,7 @@ public sealed class DictionariesPage : SettingsPageBase
         this.downloads = downloads;
     }
 
-    protected override bool CanRefresh => !session.Busy;
+    protected override bool CanRefresh => Content is null || !session.Busy;
 
     internal Task ReloadDictionariesAsync() => session.RefreshAsync(reload: true);
 
@@ -61,12 +62,28 @@ internal sealed class TransferRows : StackPanel
     public TransferRows(DictionaryPageSession session)
     {
         Spacing = 8;
+        var rows = new Dictionary<DictionaryCatalogEntry, CatalogDictionaryRow>();
         void Render()
         {
-            Children.Clear();
+            // RunAsync announces Busy before invoking the clicked row. Keep its XamlRoot attached.
+            int index = 0;
             foreach (var entry in session.Catalog.Entries)
+            {
                 if (DictionaryRowState.ShowInMore(session.FindInstalled(entry), session.TransferFor(entry)))
-                    Children.Add(new CatalogDictionaryRow(session, entry));
+                {
+                    if (!rows.ContainsKey(entry))
+                    {
+                        var row = new CatalogDictionaryRow(session, entry);
+                        rows.Add(entry, row);
+                        Children.Insert(index, row);
+                    }
+                    index++;
+                }
+                else if (rows.Remove(entry, out var removed))
+                {
+                    Children.Remove(removed);
+                }
+            }
             Visibility = Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
         Loaded += (_, _) => { session.Changed += Render; Render(); };
