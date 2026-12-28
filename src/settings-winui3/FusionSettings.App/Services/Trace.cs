@@ -4,7 +4,7 @@ using System.IO;
 namespace Fusion.Settings.App.Services;
 
 /// <summary>
-/// A one-line-per-event startup trace, written next to the executable.
+/// Startup events and failure diagnostics in the local Settings trace.
 /// </summary>
 /// <remarks>
 /// WinUI surfaces a fault inside the XAML host as an access violation, which a managed
@@ -20,7 +20,8 @@ public static class Trace
 
     private static string BuildPath()
     {
-        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var root = Environment.GetEnvironmentVariable("LOCALAPPDATA") ??
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var folder = System.IO.Path.Combine(root, "fusion-settings");
         try
         {
@@ -34,6 +35,14 @@ public static class Trace
         }
 
         return System.IO.Path.Combine(folder, "trace.log");
+    }
+
+    public static void WriteFailure(string operation, Exception? exception)
+    {
+        // Messages may include a selected file path. Omit source file paths as well.
+        Write(exception is null ? operation :
+            $"{operation}: {exception.GetType().FullName} HResult=0x{exception.HResult:X8}{Environment.NewLine}" +
+            new System.Diagnostics.StackTrace(exception, false));
     }
 
     public static void Write(string message)
@@ -60,6 +69,9 @@ public static class Trace
         {
             lock (Gate)
             {
+                if (File.Exists(Path))
+                    File.Move(Path, System.IO.Path.ChangeExtension(Path, "previous.log"), overwrite: true);
+
                 File.WriteAllText(Path, $"{DateTime.Now:HH:mm:ss.fff} start{Environment.NewLine}");
             }
         }
