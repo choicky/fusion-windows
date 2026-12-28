@@ -1,7 +1,7 @@
 # Inputs: none. Run in 64-bit Windows PowerShell as the signed-in user whose
 # language list and profile should be checked.
 # Output: one JSON snapshot of TIP/COM, effective DLL, version directories,
-# language-list membership, HKCU TIP enablement, the FusionHost task and profile file counts/bytes.
+# ordered LanguageInventory.Languages with tips per language, HKCU TIP enablement, the FusionHost task and profile file counts/bytes.
 # Does not open or hash profile files, inspect the running Host or change state.
 # Missing roots are reported as absent. Directory links are not traversed.
 # Filesystem/registry read errors fail the snapshot. Task/language-list queries

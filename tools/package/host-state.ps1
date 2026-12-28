@@ -604,11 +604,22 @@ function Get-FusionTokenLanguage([string]$Token, $Identity = (Get-FusionTsfIdent
   }
 }
 
+function Get-FusionLanguageList {
+  # Windows PowerShell returns one List[WinUserLanguage]. Keep it intact for
+  # Set-WinUserLanguageList, including when it has zero or one entries.
+  $list = Get-WinUserLanguageList -ErrorAction Stop
+  return ,$list
+}
+
 function Get-FusionLanguageState {
-  $state = [pscustomobject]@{ Status = 'Unreadable'; Chinese = $false; Tips = @(); Fusion = @() }
+  $state = [pscustomobject]@{ Status = 'Unreadable'; Chinese = $false; Tips = @(); Fusion = @(); Languages = @() }
   try {
-    $list = @(Get-WinUserLanguageList -ErrorAction Stop)
+    $list = Get-FusionLanguageList
     foreach ($language in $list) {
+      $state.Languages += [pscustomobject]@{
+        LanguageTag = $language.LanguageTag
+        Tips = @($language.InputMethodTips)
+      }
       if ($language.LanguageTag -in 'zh-Hans-CN','zh-CN') { $state.Chinese = $true }
       foreach ($token in $language.InputMethodTips) {
         $state.Tips += [string]$token
@@ -847,7 +858,7 @@ function Remove-FusionUserInputState {
   # touch settings for nothing, and a failure here must not fail an uninstall.
   try {
     $target = @{ Clsid = $Clsid; Profile = $Profile }
-    $list = @(Get-WinUserLanguageList -ErrorAction Stop)
+    $list = Get-FusionLanguageList
     $found = $false
     foreach ($language in $list) {
       # InputMethodTips is a get-only StringCollection: remove from it, do not assign.
