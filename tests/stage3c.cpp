@@ -1754,7 +1754,10 @@ int main() {
       require(press.forward && press.frontend.empty(), "the engine did not hand the Shift back");
       release.release = true;
       require(english.routes_release(release), "a lone Shift release is relayed");
-      english_doc.apply(english, english.release_key(release));
+      const auto toggle = english.release_key(release);
+      require(toggle.backend_session_id && !toggle.transport_generated && toggle.forward,
+              "genuine composing toggle can forward the release");
+      english_doc.apply(english, toggle);
       require(english.raw_buffer().empty(), "the toggle left a projection");
       // The first letter after the toggle is the one that carries the answer: the engine is now
       // in its off state and hands the character back, while the cached mode still says the key
@@ -1800,7 +1803,11 @@ int main() {
       const auto press_back = english.begin_key(back_release, true);
       require(press_back.frontend.empty(), "the returning Shift press produced callbacks");
       back_release.release = true;
-      english_doc.apply(english, english.release_key(back_release));
+      const auto toggle_back = english.release_key(back_release);
+      require(toggle_back.backend_session_id && !toggle_back.transport_generated &&
+                  toggle_back.forward,
+              "genuine idle toggle can forward the release");
+      english_doc.apply(english, toggle_back);
       require(english.engine_has_work_for(letter),
               "the engine's on state was not learned back from its own batch");
       const auto before = english_doc.committed.size();

@@ -920,6 +920,9 @@ with a caret. Settings API remains 7.
   while waiting. A same-key quote opens a pair if the first read contradicts the
   prediction. Once Right is armed, interruption or refusal writes just the closing
   mark through normal recovery. An unreadable document can hide a mouse move.
+  Engine-owned navigation and a standalone Shift toggle with a genuine reply
+  preserve tracking, even when the engine forwards the release. Native navigation,
+  other shortcuts, resets, link changes and uncertain character boundaries end it.
 - A closing candidate consumes its selection gesture. The TIP clears its own preedit
   and verifies that the composition ended and the selection collapsed at that site.
   Only the empty reset already satisfied by that cleanup can trail a waiting Right.

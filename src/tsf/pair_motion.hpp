@@ -83,7 +83,9 @@ public:
     // In particular, never count surrogates, ZWJ sequences or combining marks.
     for (const auto ch : text) {
       if (!((ch >= 0x20 && ch <= 0x7e) || (ch >= 0x3400 && ch <= 0x9fff) ||
-            (ch >= 0x3000 && ch <= 0x303f) || (ch >= 0xff01 && ch <= 0xff5e))) {
+            (ch >= 0x3000 && ch <= 0x3029) || (ch >= 0x3030 && ch <= 0x303f) ||
+            (ch >= 0xff01 && ch <= 0xff5e) || ch == 0x00b7 || (ch >= 0x2010 && ch <= 0x2027) ||
+            (ch >= 0xffe0 && ch <= 0xffe6))) {
         clear();
         return;
       }

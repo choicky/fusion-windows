@@ -1275,6 +1275,8 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lpa
   // application's, exactly as before. The answer is the same predicate OnKeyUp uses, so T
   // never claims a release K would refuse.
   *pfEaten = release_admissible(*entry, action);
+  if (!*pfEaten && entry->semantic.routes_release(action))
+    open_pairs_.clear();
   const std::uint64_t seq =
       diag::enabled() ? measure::data().pairing.on_test_key_up(measure::identity(lparam)) : 0;
   if (const char *mod = modifier_name(wparam, lparam)) {
@@ -1322,6 +1324,7 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
   // settled out of order — the engine's own ModifierOnlyKeyTimeout expires the press it
   // recorded.
   if (!release_admissible(*entry, action)) {
+    open_pairs_.clear();
     if (const char *mod = modifier_name(wparam, lparam)) {
       // A declined release is the event R52 needs: which modifier, and which of the three
       // gates it stopped at. Same fields, one shape that survives the privacy policy.
@@ -1347,8 +1350,21 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
   // has already lost its release route and cannot cancel that key's motion.
   interrupt_motion(false);
   const auto origin = pair_motion_.begin();
-  open_pairs_.clear(); // A standalone modifier shortcut may switch the input mode.
+  const auto binding = entry->semantic.core().binding();
+  const auto link = entry->semantic.link_status();
   const SemanticDecision decision = entry->semantic.release_key(action);
+  const auto after = entry->semantic.link_status();
+  // A successful toggle can still return Forward for the modifier release.
+  // Preserve its routing answer and count any commit through the normal FIFO.
+  if ((action.keysym != kKeysymShiftL && action.keysym != kKeysymShiftR) ||
+      !decision.backend_session_id || decision.transport_generated ||
+      after.state != LinkState::Established || link.host_incarnation != after.host_incarnation ||
+      link.connection_generation != after.connection_generation ||
+      entry->semantic.core().binding() != binding || !entry->semantic.semantic_ready() ||
+      decision.route == SemanticDecision::Route::Reject ||
+      decision.route == SemanticDecision::Route::CancelledRecovery ||
+      decision.route == SemanticDecision::Route::FailOpen)
+    open_pairs_.clear();
   if (const char *mod = modifier_name(wparam, lparam)) {
     diag::diagf("BACKEND", "mod=%s up sent=%d result=%s route=%s ops=%zu seq=%" PRIu64, mod,
           decision.backend_session_id != 0 ? 1 : 0, dispatch_result(decision),
@@ -1456,9 +1472,10 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
     }
     entry->fresh.reset();
   }
-  if (!policy_allows || !entry_ready || ctrl || alt || win || wparam == VK_RETURN ||
-      wparam == VK_TAB || wparam == VK_ESCAPE || wparam == VK_DELETE ||
-      (wparam >= VK_PRIOR && wparam <= VK_DOWN))
+  // Navigation and editing can belong to the engine. Only a native result
+  // below (or an uncertain dispatch) can move the application's caret.
+  if (!policy_allows || !entry_ready || ctrl || alt || win || wparam == VK_CONTROL ||
+      wparam == VK_MENU || wparam == VK_LWIN || wparam == VK_RWIN)
     open_pairs_.clear();
   diag_key_arrival(pic, wparam, lparam, entry->semantic.context_id(), seq);
   diag::diagf("CLASSIFY", "type=%d policy=%d ctrl=%d alt=%d win=%d", static_cast<int>(action.type),
@@ -1494,6 +1511,7 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
       return !routed;
     });
     if (routed) {
+      open_pairs_.clear();
       if (KeySample::current)
         KeySample::current->fail_open = true;
       sync_candidate_view(entry);
@@ -1504,6 +1522,10 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
     entry.semantic.observe_key_down(action);
     decision.route = SemanticDecision::Route::FailOpen;
   }
+  if (decision.route == SemanticDecision::Route::FailOpen ||
+      decision.route == SemanticDecision::Route::CancelledRecovery ||
+      decision.route == SemanticDecision::Route::Reject || decision.transport_generated)
+    open_pairs_.clear();
   if (KeySample::current)
     KeySample::current->fail_open = decision.route == SemanticDecision::Route::FailOpen;
   if (mod != nullptr) {
@@ -1538,10 +1560,12 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
   if (entry.semantic.real_frontend() && decision.route != SemanticDecision::Route::FailOpen &&
       decision.route != SemanticDecision::Route::CancelledRecovery) {
     enqueue_frontend_work(entry, decision, origin);
-    if (decision.forward)
+    if (decision.forward) {
       *pfEaten = finish_forwarded_key(entry, action, policy_allows,
                                       KeyRecovery::engine_gave_no_decision(decision));
-    else {
+      if (*pfEaten)
+        open_pairs_.clear(); // recovery took ownership of the would-be native press
+    } else {
       entry.recovery.note_owned(was_waiting, decision.frontend.size());
       request_pending_work(entry);
       *pfEaten = TRUE;
@@ -2065,6 +2089,8 @@ void TextService::note_openclose_change() {
   // identity that owns it is the thread, which every log line already carries as `tid=`.
   diag::diagf("OPENCLOSE", "old=%s new=%s source=%s", old_state, new_state,
         take_openclose_self_write() ? "self" : "other");
+  if (previous != openclose_state_.load())
+    interrupt_motion(true);
   // Observed Ctrl+Space close -> 英 on the observed change; reopen recomputes.
   refresh_input_indicator();
 }
@@ -2481,6 +2507,7 @@ void TextService::schedule_async_pump(ContextEntry &entry, std::uint64_t sync_re
     diag::diagf("ASYNC_REFUSED", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
           static_cast<unsigned long>(inner));
     if (sync_refused_through != 0) {
+      open_pairs_.clear();
       entry.recovery.no_session(entry.semantic, sync_refused_through, recovery_log);
       pair_motion_.after_queue_change(&entry, entry.generation, entry.semantic.pending(),
                                       PairMotion::Result::Write);
@@ -2687,6 +2714,12 @@ void TextService::enqueue_frontend_work(ContextEntry &entry, const SemanticDecis
                                         PairMotion::Origin origin) {
   if (!decision.frontend.empty() && !origin.epoch)
     interrupt_motion(false);
+#ifdef FUSION_TSF_COM_FIXTURE
+  if (fixture_conditions.focus) {
+    origin.focus = fixture_conditions.focus;
+    origin.foreground = fixture_conditions.foreground;
+  }
+#endif
   open_pairs_.check(&entry, entry.generation, entry.semantic.core().binding(), origin.focus,
                     origin.foreground);
   if (open_pairs_.active() && (!entry.semantic.pair_target_matches() || !origin.epoch))
@@ -3042,6 +3075,7 @@ void TextService::request_backend_reset(ContextEntry &entry, ResetSource source)
   // a pipe round trip. Arm and hand the wake-up to this thread's message loop instead.
   if (!entry.semantic.backend_reset_pending())
     return; // nothing armed: the key path or a boundary already settled it
+  open_pairs_.clear();
   if (!deferred_resets_.request(hold_entry(&entry), entry.generation, source))
     return; // a wake-up for this batch is already in flight
   (void)post_deferred_reset_wakeup();
@@ -3078,6 +3112,8 @@ bool TextService::prepare_input(ContextEntry &entry, bool from_key) {
   if (!entry.entry_needed && !entry_work_.due() && controller.semantic_ready() &&
       !controller.backend_reset_pending())
     return true;
+  if (!controller.semantic_ready() || controller.backend_reset_pending())
+    open_pairs_.clear();
   const auto generation = entry_work_.generation();
   const bool ok = controller.prepare_entry({folder_window(entry.context),
                                             entry.composition || entry.cleanup.pending()},

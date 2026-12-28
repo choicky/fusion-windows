@@ -670,7 +670,8 @@ void pass_motion() {
   require(open.next(L'）'), "nested width and erased text");
   open.backspace();
   require(!open.active(), "opening deleted");
-  for (const auto *text : {L"😀", L"a\u0301", L"\r", L"\t", L"\u200d"}) {
+  for (const auto *text :
+       {L"😀", L"a\u0301", L"\r", L"\t", L"\u200d", L"\u200e", L"\u202e", L"\u2067", L"\u302a"}) {
     push(L'）');
     open.add(text);
     require(!open.active(), "uncertain deletion ends tracking");

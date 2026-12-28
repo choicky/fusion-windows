@@ -188,12 +188,7 @@ public:
   UINT (*fixture_send)(INPUT *, UINT) = nullptr;
   bool fixture_input = false;
   void fixture_enqueue(ContextEntry &entry, const SemanticDecision &decision) {
-    auto origin = pair_motion_.begin();
-    if (fixture_conditions.focus) {
-      origin.focus = fixture_conditions.focus;
-      origin.foreground = fixture_conditions.foreground;
-    }
-    enqueue_frontend_work(entry, decision, origin);
+    enqueue_frontend_work(entry, decision, pair_motion_.begin());
   }
   void fixture_pump() { pump_pair_motion(); }
   OpenPairs &fixture_open() { return open_pairs_; }
@@ -209,7 +204,8 @@ public:
   void fixture_backend(std::unique_ptr<Backend> backend) { backend_ = std::move(backend); }
   bool fixture_key(ContextEntry &entry, const KeyAction &action) {
     BOOL eaten = FALSE;
-    dispatch_key_action(entry, action, &eaten, true, nullptr);
+    interrupt_motion(false);
+    dispatch_key_action(entry, action, &eaten, true, nullptr, true, pair_motion_.begin());
     refresh_input_indicator();
     return eaten != FALSE;
   }

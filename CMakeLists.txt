@@ -301,7 +301,7 @@ if(BUILD_TESTING)
       "${FUSION_GENERATED_INCLUDE_DIR}")
     target_compile_features(candidate_refresh PRIVATE cxx_std_20)
     target_compile_definitions(candidate_refresh PRIVATE FUSION_WITH_FCITX5 FUSION_R69_FIXTURE
-      UNICODE _UNICODE)
+      FUSION_TSF_COM_FIXTURE UNICODE _UNICODE)
     target_compile_options(candidate_refresh PRIVATE /W4 /WX /utf-8)
     if(FUSION_WITH_FCITX5)
       target_link_libraries(candidate_refresh PRIVATE MockBackend FusionFcitxHost ole32 advapi32
@@ -311,7 +311,7 @@ if(BUILD_TESTING)
       target_link_libraries(candidate_refresh PRIVATE MockBackend ole32 advapi32 user32 gdi32)
     endif()
     add_test(NAME candidate_refresh_ownership COMMAND candidate_refresh ownership)
-    foreach(mode dpi_key dpi_action reverse posted two_changes feedback burst)
+    foreach(mode dpi_key dpi_action reverse posted two_changes feedback burst pair_typing)
       add_test(NAME candidate_refresh_${mode} COMMAND candidate_refresh ${mode})
     endforeach()
 
@@ -319,6 +319,7 @@ if(BUILD_TESTING)
 
   if(FUSION_WITH_FCITX5)
     add_test(NAME candidate_refresh_grouping COMMAND candidate_refresh grouping)
+    add_test(NAME candidate_refresh_engine_pair COMMAND candidate_refresh engine_pair)
 
     # The enhanced Chinese runtime inside the Host: the packed English lexicon supplies a
     # candidate for a Latin word and commits it, a Chinese syllable still commits the
