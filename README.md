@@ -11,7 +11,7 @@
 ## 特色
 
 - **中英文混合输入**：不用切换到英文，拼音和英文可以连着打。例如全拼输入 `woxiangmaiiphone`，候选里就有“我想买iPhone”。
-- **词库管理**：在设置里直接下载雾凇、白霜、万象、中文维基等第三方词库，也可以导入自己的 `.dict` 或 `.txt` 词库。每个词库都能单独启用、停用或删除，下载的词库还能更新。
+- **词库管理**：在设置里直接下载雾凇、白霜、万象、中文维基等第三方词库，也可以导入自己的 `.dict`、`.txt` 或搜狗 `.scel` 词库。每个词库都能单独启用、停用或删除，下载的词库还能更新。
 - **墨奇辅助码筛选**：同音字太多时，按筛选键再输入一两位墨奇码，就能缩小候选范围。也可以改用笔画筛选，或者关闭。
 - **每个软件有自己的默认中英文**：终端默认英文，其他软件默认中文，可以在设置或托盘菜单里修改。
 - **管理自己的数据**：查找、添加、修改和删除学过的词，备份和恢复设置、学过的词与短语。
@@ -27,7 +27,7 @@
 | 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文、按应用设置默认中英文、数字后的标点保持半角、输出繁体中文（设置或托盘切换） |
 | 中英混输 | 英文单词候选、中英混合候选、中英文之间自动加空格（可选） |
 | 候选窗口 | 三种布局、字体和字号、每页候选数、鼠标点选、长候选查看全文、深色模式、彩色表情、齿轮按钮直接打开设置 |
-| 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看词库来源与许可证，导入自己的词库（开发版也支持搜狗 `.scel` 文件），自动学习，忘记词语。在“学过的词”里按汉字或拼音查找、添加词、改拼音、批量删除和导出 |
+| 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看词库来源与许可证，导入自己的词库（包括搜狗 `.scel` 文件），自动学习，忘记词语。在“学过的词”里按汉字或拼音查找、添加词、改拼音、批量删除和导出 |
 | 筛选 | 笔画或墨奇辅助码筛选（可选） |
 | 短语与符号 | 自定义短语、快捷短语、中文标点映射、符号和表情候选 |
 | 数据 | 把设置、学过的词和短语备份成一个 ZIP 文件，并从中恢复。备份文件没有加密 |
@@ -104,7 +104,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 ## Highlights
 
 - **Mixed Chinese–English typing.** Type Pinyin and English together without switching modes. In full Pinyin, `woxiangmaiiphone` offers 我想买iPhone as a candidate.
-- **Dictionary management.** Download third-party dictionaries such as Rime Ice, Rime Frost, Wanxiang and Chinese Wikipedia from the settings app, or import your own `.dict` or `.txt` files. Each one can be enabled, disabled or removed separately, and downloaded ones can be updated.
+- **Dictionary management.** Download third-party dictionaries such as Rime Ice, Rime Frost, Wanxiang and Chinese Wikipedia from the settings app, or import your own `.dict`, `.txt` or Sogou `.scel` files. Each one can be enabled, disabled or removed separately, and downloaded ones can be updated.
 - **MoQi auxiliary-code filtering.** When many characters share a reading, press the filter key and type one or two MoQi code letters to narrow the list. You can use stroke filtering instead or turn it off.
 - **Default language per application.** Terminals start in English and other applications in Chinese. Change this in Settings or the tray menu.
 - **Your own data.** Find, add, correct and delete learned words. Back up and restore settings, learned words and phrases.
@@ -120,7 +120,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 | Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English, a default language per application, half-width punctuation after numbers, Traditional Chinese output from Settings or the tray |
 | Mixed input | English word candidates, mixed Chinese–English candidates, optional automatic spacing |
 | Candidate window | Three layouts, font and size, candidates per page, mouse selection, full text for long candidates, dark mode, colour emoji, a gear button that opens Settings |
-| Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own (including local Sogou `.scel` files in the development build), learning, forget a word. Use 学过的词 to search by characters or pinyin, add words, correct readings, delete several words and export the list |
+| Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own (including Sogou `.scel` files), learning, forget a word. Use 学过的词 to search by characters or pinyin, add words, correct readings, delete several words and export the list |
 | Filtering | Optional stroke or MoQi auxiliary-code filtering |
 | Phrases and symbols | Custom phrases, quick phrases, punctuation mapping, symbol and emoji candidates |
 | Data | Back up settings, learned words and phrases to one ZIP file and restore them. The file is not encrypted |
