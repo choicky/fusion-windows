@@ -416,7 +416,7 @@ public sealed partial class MainWindow : Window
             catch (Exception exception)
             {
                 // Moving focus is a convenience; the direct commit below is what has to work.
-                Trace.Write("commit focus failed: " + exception.Message);
+                Trace.WriteFailure("commit focus failed", exception);
             }
         }
 

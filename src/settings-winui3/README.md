@@ -27,7 +27,7 @@ does not download or install the update. Tests use a fake HTTP handler.
 ## Personal backup and restore
 
 Save or discard drafts first. Under **备份与恢复**, choose where to save an
-unencrypted ZIP or review one before replacing either group. The archive contains personal
+unencrypted ZIP or select a local ZIP to preview before replacing either group. The archive contains personal
 words and application names. Dictionaries are listed only. A verified catalog match supplies
 the version, otherwise the version is unknown. Backup asks the running Host to save and copy learned data on the engine
 thread. Settings reads those copies under `%LOCALAPPDATA%\fusion-settings\backups\learned`
@@ -52,6 +52,12 @@ in Windows PowerShell for the worker's mock task, SID and restart checks. The Ap
 on a private pipe. For engine validation use a separate writable profile, private endpoint
 and matching private stop scope. Never use the installed task or marker for these checks.
 
+Settings writes startup events to `%LOCALAPPDATA%\fusion-settings\trace.log`.
+Startup keeps the last run as `trace.previous.log`. A process-local LOCALAPPDATA
+override takes precedence over the known folder, as for the dictionary cache.
+For exceptions the trace records the type, HResult and stack without the exception
+message or source file names. The global XAML handler only records the failure.
+
 ## Behaviour the core guarantees
 
 These are the properties the presentation may rely on, each covered by a check:
@@ -64,9 +70,13 @@ These are the properties the presentation may rely on, each covered by a check:
   Application rules use the same save bar. API 6 compares the original rules with the
   live policy before replacing it. If the tray changed the policy, the page keeps the
   draft until the user chooses to reload. The Host supplies built-ins, their display names and recent names.
+  Browse accepts an `.exe` and fills in only its file name. Cancel or a picker failure
+  leaves the field unchanged. A failure is recorded in the private trace.
   The expandable terminal list includes unused defaults without adding editable rules.
   CJK Extension B waits for 保存. Catalog and imported dictionary switches apply immediately.
-  In 词库 → 导入词库, Settings accepts local `.dict`, `.txt` and Sogou `.scel` files.
+  In 词库 → 导入词库, select one or more local `.dict`, `.txt` and Sogou `.scel` files.
+  Import, restore and application browsing use the Windows App SDK file picker bound to
+  the Settings window. They consume local paths directly. Cancel makes no changes.
   For SCEL, Core runs the packaged converter in a private dictionary-cache folder
   (32 MiB source, 64 MiB output, 45 seconds). It discards both console streams.
   A successful conversion uses the original stem for the existing text import and
@@ -74,6 +84,8 @@ These are the properties the presentation may rely on, each covered by a check:
   the next conversion. Unmarked crash leftovers age for an hour, and active conversions
   are protected while waiting for confirmation. The converter can skip individual invalid
   records. Empty output or a dictionary without usable entries cannot replace one.
+  If a dictionary operation fails unexpectedly, Settings reports the error and
+  releases the busy state. Use 重新加载 to check what the Host actually applied.
   Opening 词库 → 学过的词 requests the first page. Each edit takes effect immediately, including
   each confirmed deletion in a batch. The first failure stops the batch and the page shows
   the confirmed count. Export writes all words as UTF-8 text, one word and its tab-separated
@@ -168,6 +180,15 @@ dotnet publish src/settings-winui3/FusionSettings.App/FusionSettings.App.csproj 
 `publish` does not carry the compiled XAML resource index, and the published app then fails
 with "Cannot locate resource from ms-appx:///MainWindow.xaml". The project copies
 `FusionSettings.pri` across in a post-publish target, so the published folder is complete.
+
+To exercise the unexpected-error path, use a disposable source copy. In the
+`ImportAsync` lambda, immediately before constructing the file picker, insert
+`await Task.FromException(new InvalidOperationException("private-fixture-path"));`
+and publish that copy separately in Release. Run `tools/test/settings-import-failure.ps1`
+with `-SettingsExe` pointing to that copy, `-PipeName` set to a private Host's
+`fusion-import-test-` name followed by 32 lowercase hex digits, and `-RunRoot`
+containing the redirected profile and AppData folders. The test checks the error,
+reload, trace redaction and rotation across three launches. Never ship this copy.
 
 Exit code 0 means every check passed, and the count depends on the runtime the Host is built
 from, so each figure belongs to the machine and the revision that printed it. Against an enhanced
