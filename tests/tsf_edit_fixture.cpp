@@ -1,11 +1,19 @@
 #include "tsf_edit_fixture.hpp"
 #include <iostream>
+#include <vector>
 
 namespace fusion::test {
 namespace {
 void pair_motion() {
   using Motion = tsf::PairLeft;
-  Motion motion;
+  using R = Motion::Result;
+  static std::vector<R> reports;
+  reports.clear();
+  Motion motion([](R result) { reports.push_back(result); });
+  auto reported = [](R expected) {
+    require(reports.size() == 1 && reports.front() == expected, "one terminal pair reason");
+    reports.clear();
+  };
   for (int key : {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN})
     require(Motion::modifiers_held([key](int vk) { return vk == key; }),
             "each modifier independently prevents sending");
@@ -52,10 +60,14 @@ void pair_motion() {
   pump();
   pump();
   require(calls == 1, "exactly once after actual write");
+  reported(R::Sent);
   watch();
   motion.settle(&entry, 1, effect, false, now);
   pump();
   require(calls == 1, "refused write");
+  reported(R::Write);
+  constexpr R reasons[] = {R::Context, R::Queue, R::Composition, R::Class,
+                           R::Focus, R::Foreground, R::Cancelled, R::Timeout};
   for (int condition = 0; condition < 8; ++condition) {
     watch();
     applied();
@@ -89,30 +101,51 @@ void pair_motion() {
       now += Motion::limit_ms;
       break;
     }
-    pump();
+    require(pump() == (condition == 6 ? R::None : reasons[condition]), "pump reason");
     facts = good;
-    pump();
+    require(pump() == R::None, "terminal outcome is consumed");
+    reported(reasons[condition]);
     require(calls == 1, "recheck every condition after wait, never retry a cancellation");
   }
   watch();
   applied();
   facts.modifiers = true;
   pump();
-  now += 10;
+  now += Motion::limit_ms - 1;
   facts = good;
   pump();
   require(calls == 2, "modifier release in time");
+  reported(R::Sent);
+  watch();
+  applied();
+  facts.modifiers = true;
+  require(pump() == R::Wait, "wait before late release");
+  now += Motion::limit_ms + 1;
+  facts = good;
+  require(pump() == R::Timeout && calls == 2, "release just after deadline");
+  reported(R::Timeout);
+  watch();
+  applied();
+  const auto reentered = motion.pump([&] { return now; }, [&](const auto &) {
+    motion.cancel();
+    return good;
+  }, [&](auto &) { ++calls; return 2u; });
+  require(reentered == R::Cancelled && calls == 2, "reentrant cancellation during checks");
+  reported(R::Cancelled);
   watch();
   applied();
   watch();
+  reported(R::Cancelled);
   applied();
   pump();
   require(calls == 3, "second pair cancels first pending motion");
+  reported(R::Sent);
   for (sent = 0; sent < 2; ++sent) {
     watch();
     applied();
     require(pump() == Motion::Result::Failed, "failed or partial");
     pump();
+    reported(R::Failed);
   }
   require(calls == 5, "never retry the send");
 
@@ -149,8 +182,8 @@ void pair_motion() {
           ++attempts;
           return 2u;
         });
-    require(attempts == unsigned(outcome == 0),
-            "only intact delayed write without a new press or focus change can send");
+    require(attempts == unsigned(outcome == 0 || outcome == 2 || outcome == 3),
+            "accepted write suffices despite readback or caret refusal, unless cancelled");
   }
 
   // A real effect barrier would claim an ordinary arrow. The marked one must
@@ -213,7 +246,13 @@ void paired_commit() {
   EditFixture denied;
   denied.context.refuse_async = true;
   const auto key = denied.queue(Kind::Effect, "（）", 0, 3);
+  auto &pending = denied.service.fixture_pair_left();
+  auto origin = pending.begin();
+  origin.focus = origin.foreground = reinterpret_cast<HWND>(&denied);
+  pending.watch({origin, denied.entry, denied.entry->generation, key});
   denied.service.schedule_async_pump(*denied.entry, key.sequence);
+  require(!pending.settle(denied.entry, denied.entry->generation, key, true, 0),
+          "double refusal retires the motion");
   require(denied.entry->recovery.counts().lost == 1 && denied.entry->semantic.pending().empty() &&
               denied.context.store.writes == 0, "one refused commit loses exactly one record");
 }

@@ -153,11 +153,10 @@ public:
                                       const std::wstring &text, bool &mutated,
                                       const PreeditPresentation *presentation = nullptr);
   // Returns the fusion EditResult observed by the real mutation, and whether an
-  // effect mutation happened (verified by readback) for reconcile purposes.
+  // effect mutation happened (write succeeded) for reconcile purposes.
   fusion::EditResult apply_effect_text(ContextEntry &entry, TfEditCookie ec,
                                        const std::wstring &text, bool &mutated,
-                                       std::optional<std::size_t> cursor = {},
-                                       bool *intact = nullptr);
+                                       std::optional<std::size_t> cursor = {});
   bool end_composition(ContextEntry &entry, TfEditCookie ec);
   bool clear_composition_text(ContextEntry &entry, TfEditCookie ec);
   bool request_sync_session(ContextEntry &entry, ITfEditSession *session, HRESULT &outer,

@@ -724,13 +724,56 @@ private:
   TextService *service_;
 };
 
+void report_pair_motion(PairLeft::Result result) {
+  using R = PairLeft::Result;
+  const char *details = nullptr;
+  switch (result) {
+  case R::None:
+  case R::Wait:
+    return;
+  case R::Sent:
+    details = "result=sent";
+    break;
+  case R::Failed:
+    details = "send=failed-or-partial";
+    break;
+  case R::Context:
+    details = "result=skipped reason=context";
+    break;
+  case R::Queue:
+    details = "result=skipped reason=queue";
+    break;
+  case R::Composition:
+    details = "result=skipped reason=composition";
+    break;
+  case R::Class:
+    details = "result=skipped reason=class";
+    break;
+  case R::Focus:
+    details = "result=skipped reason=focus";
+    break;
+  case R::Foreground:
+    details = "result=skipped reason=foreground";
+    break;
+  case R::Timeout:
+    details = "result=skipped reason=timeout";
+    break;
+  case R::Cancelled:
+    details = "result=skipped reason=cancelled";
+    break;
+  case R::Write:
+    details = "result=skipped reason=write";
+    break;
+  }
+  diag::summary("PAIR_MOTION", details);
+}
 } // namespace
 
 // ---------------------------------------------------------------------------
 // TextService — IUnknown
 // ---------------------------------------------------------------------------
 
-TextService::TextService() {
+TextService::TextService() : pair_left_(report_pair_motion) {
   wchar_t module_path[1024] = {};
   HMODULE module = nullptr;
   GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
@@ -2111,10 +2154,8 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
 
 fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCookie ec,
                                                   const std::wstring &text, bool &mutated,
-                                                  std::optional<std::size_t> cursor, bool *intact) {
+                                                  std::optional<std::size_t> cursor) {
   mutated = false;
-  if (intact)
-    *intact = false;
   if (entry.composition != nullptr) {
     ITfRange *range = nullptr;
     if (FAILED(entry.composition->GetRange(&range)) || range == nullptr) {
@@ -2134,14 +2175,11 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
         length != text.size() || readback.compare(0, length, text) != 0) {
       host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "readback", length,
                     text.size());
-    } else if (intact)
-      *intact = true;
+    }
     // Committed text keeps no composition styling (presentation only).
     if (!clear_display_attributes(entry.context, composition_range.get(), ec))
       diag::diagf("DISPLAY_ATTRIBUTE", "clear-failed");
     if (!move_caret(entry.context, composition_range.get(), ec, cursor)) {
-      if (intact)
-        *intact = false;
       if (cursor)
         diag::summary("EFFECT_HOST_MODIFIED", "reason=commit-caret");
       host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "caret", length,
@@ -2190,11 +2228,8 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
       length != text.size() || readback.compare(0, length, text) != 0) {
     host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "readback", length,
                   text.size());
-  } else if (intact)
-    *intact = true;
+  }
   if (!move_caret(entry.context, inserted_range.get(), ec, cursor)) {
-    if (intact)
-      *intact = false;
     if (cursor)
       diag::summary("EFFECT_HOST_MODIFIED", "reason=commit-caret");
     host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "caret", length, text.size());
@@ -2268,8 +2303,10 @@ void TextService::schedule_async_pump(ContextEntry &entry, std::uint64_t sync_re
   } else {
     diag::diagf("ASYNC_REFUSED", "outer=0x%08lX inner=0x%08lX", static_cast<unsigned long>(outer),
           static_cast<unsigned long>(inner));
-    if (sync_refused_through != 0)
+    if (sync_refused_through != 0) {
       entry.recovery.no_session(entry.semantic, sync_refused_through, recovery_log);
+      pair_left_.after_refusal(&entry, entry.generation, entry.semantic.pending());
+    }
   }
 }
 
@@ -2300,10 +2337,9 @@ std::size_t TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
         break;
       const auto cursor = work.commit_cursor ? utf16_offset_of_utf8_byte(work.text, *work.commit_cursor)
                                              : std::nullopt;
-      bool intact = false;
-      observed = apply_effect_text(entry, ec, widen(work.text), mutated, cursor, &intact);
+      observed = apply_effect_text(entry, ec, widen(work.text), mutated, cursor);
       settled = entry.semantic.settle_effect(*ticket, observed);
-      const bool applied_pair = settled == Result::Accepted && mutated && intact &&
+      const bool applied_pair = settled == Result::Accepted &&
                                 observed == EditResult::AppliedReadback;
       if (pair_left_.settle(&entry, entry.generation, work.key, applied_pair,
                             GetTickCount64()) &&
@@ -2348,14 +2384,20 @@ void TextService::enqueue_frontend_work(ContextEntry &entry, const SemanticDecis
                   decision.stimulus_id, work.key.sequence, static_cast<int>(work.operation.type));
     if (work.operation.type == BackendOperation::Type::CommitText) {
       entry.semantic.enqueue_effect(work.key, work.operation.text, work.operation.commit_cursor);
+      if (last_effect && last_effect->operation.pair_left)
+        report_pair_motion(PairLeft::Result::Queue);
       last_effect = &work;
     } else
       entry.semantic.enqueue_state(work.key, work.operation.text, work.operation.preedit);
   }
   // A candidate may clear preedit after committing. Track the final effect,
   // then require the entire queue (including that state) to have drained.
-  if (last_effect && last_effect->operation.pair_left && !decision.forward)
-    pair_left_.watch({origin, &entry, entry.generation, last_effect->key});
+  if (last_effect && last_effect->operation.pair_left) {
+    if (decision.forward)
+      report_pair_motion(PairLeft::Result::Cancelled);
+    else
+      pair_left_.watch({origin, &entry, entry.generation, last_effect->key});
+  }
 }
 
 bool TextService::finish_forwarded_key(ContextEntry &entry, const KeyAction &action,
@@ -2442,16 +2484,18 @@ PairLeft::Conditions TextService::pair_conditions(const PairLeft::Target &target
   facts.idle = !entry->composition && !entry->cleanup.pending() && entry->semantic.pair_idle();
   BYTE keys[256]{};
   if (!GetKeyboardState(keys))
-    return facts;
+    return {};
   facts.modifiers = PairLeft::modifiers_held(
       [&](int vk) { return (keys[vk] & 0x80) || (GetAsyncKeyState(vk) & 0x8000); });
   facts.class_matches = entry->semantic.pair_target_matches();
   facts.focus = GetFocus();
-  if (!facts.focus || GetWindowThreadProcessId(facts.focus, nullptr) != GetCurrentThreadId())
-    return {};
+  if (!facts.focus || GetWindowThreadProcessId(facts.focus, nullptr) != GetCurrentThreadId()) {
+    facts.focus = nullptr;
+    return facts;
+  }
   facts.foreground = GetForegroundWindow();
   if (GetAncestor(facts.focus, GA_ROOT) != facts.foreground)
-    return {};
+    facts.foreground = nullptr;
   return facts;
 }
 
@@ -2463,8 +2507,6 @@ void TextService::pump_pair_left() {
     if (!deferred_reset_window_ ||
         !SetTimer(deferred_reset_window_, pair_timer, USER_TIMER_MINIMUM, nullptr))
       pair_left_.cancel();
-  } else if (result == PairLeft::Result::Failed) {
-    diag::summary("PAIR_MOTION", "send=failed-or-partial");
   }
 }
 

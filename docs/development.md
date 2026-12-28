@@ -896,14 +896,21 @@ An empty requirement means the executable suffices. For a required class the TIP
 focused window on its own thread at every dispatch, including candidate clicks. Bit 7 of
 the preceding-input byte carries the match. A tab change needs no new entry.
 
-Tag 3 inserts at the end. Only a settled pair with matching text readback and a successful
-selection can request one extended Left. The TIP checks the current TSF context, focus,
+Tag 3 inserts at the end. A successful write (AppliedReadback) and accepted settlement
+allow one extended Left. A readback mismatch or refused selection is still recorded but
+does not veto the motion. The TIP checks the current TSF context, focus,
 foreground, required class, queue and composition on its own message window. With a modifier
-held it checks again on a timer for up to 250 ms from settlement. A new press, focus change
+held it checks again on a timer for up to 1000 ms from settlement. A new press, focus change
 or new work cancels the request. One marked down/up call passes through the TIP, and failed
 or partial sends are counted without retry. Windows cannot bind `SendInput` to a window,
 so a focus change between the last synchronous check and the call can direct one Left
 to the new window.
+
+With TIP diagnostics enabled, each tag 3 pair gets one PAIR_MOTION summary after the
+decision or send. The details are `result=sent`, `send=failed-or-partial` or
+`result=skipped reason=…`. The reasons are context, queue, composition, class, focus,
+foreground, timeout, cancelled and write. Waiting has no summary. No input, window title
+or class name is included.
 
 All other clients, including unknown identities and unmatched classes, receive single marks.
 The Host uses the punctuation addon's own per-context and per-key state for alternating quotes.

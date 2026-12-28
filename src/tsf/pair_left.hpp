@@ -29,7 +29,7 @@ inline bool pair_class_matches(std::string_view expected) {
 class PairLeft {
 public:
   static constexpr ULONG_PTR marker = 0x46554c54;
-  static constexpr ULONGLONG limit_ms = 250;
+  static constexpr ULONGLONG limit_ms = 1000;
   struct Origin {
     std::uint64_t epoch;
     HWND focus;
@@ -58,17 +58,33 @@ public:
            static_cast<ULONG_PTR>(GetMessageExtraInfo()) == marker;
   }
 
-  void cancel() {
+  enum class Result {
+    None, Wait, Sent, Failed, Context, Queue, Composition, Class, Focus, Foreground,
+    Timeout, Cancelled, Write
+  };
+  using Report = void (*)(Result);
+  explicit PairLeft(Report report = nullptr) : report_(report) {}
+
+  void cancel(Result reason = Result::Cancelled) {
+    const bool pending = target_.has_value();
     ++epoch_;
     target_.reset();
     applied_.reset();
+    if (pending)
+      finish(reason);
   }
   Origin begin() {
     cancel();
     return {epoch_, GetFocus(), GetForegroundWindow()};
   }
   void watch(Target target) {
-    if (target.origin.epoch == epoch_ && target.origin.focus && target.origin.foreground)
+    if (target.origin.epoch != epoch_)
+      finish(Result::Cancelled);
+    else if (!target.origin.focus)
+      finish(Result::Focus);
+    else if (!target.origin.foreground)
+      finish(Result::Foreground);
+    else
       target_ = target;
   }
   bool settle(void *entry, std::uint64_t generation, Key key, bool success, ULONGLONG now) {
@@ -76,17 +92,27 @@ public:
         target_->key != key || applied_)
       return false;
     if (!success) {
-      cancel();
+      cancel(Result::Write);
       return false;
     }
     applied_ = now;
     return true;
   }
 
-  enum class Result { Done, Wait, Failed };
+  // After both session requests failed, recovery may have rejected the watched effect.
+  template <class Queue>
+  void after_refusal(void *entry, std::uint64_t generation, const Queue &remaining) {
+    if (!target_ || applied_ || target_->entry != entry || target_->generation != generation)
+      return;
+    for (const auto &work : remaining)
+      if (work.key == target_->key)
+        return;
+    cancel(Result::Write);
+  }
+
   template <class Clock, class Read, class Send> Result pump(Clock clock, Read read, Send send) {
     if (!target_ || !applied_)
-      return Result::Done;
+      return Result::None;
     // TSF lookups may re-enter the service. Detach before them, and recheck
     // the epoch afterwards. Never replay a failed or partial send.
     const auto target = *target_;
@@ -102,19 +128,38 @@ public:
     }
     events[1].ki.dwFlags |= KEYEVENTF_KEYUP;
     const auto facts = read(target);
-    if (epoch_ != target.origin.epoch || !facts.same_context || !facts.queue_empty || !facts.idle ||
-        !facts.class_matches || facts.focus != target.origin.focus ||
-        facts.foreground != target.origin.foreground || clock() - start >= limit_ms)
-      return Result::Done;
+    if (epoch_ != target.origin.epoch)
+      return finish(Result::Cancelled);
+    if (!facts.same_context)
+      return finish(Result::Context);
+    if (!facts.queue_empty)
+      return finish(Result::Queue);
+    if (!facts.idle)
+      return finish(Result::Composition);
+    if (!facts.class_matches)
+      return finish(Result::Class);
+    if (facts.focus != target.origin.focus)
+      return finish(Result::Focus);
+    if (facts.foreground != target.origin.foreground)
+      return finish(Result::Foreground);
+    if (clock() - start >= limit_ms)
+      return finish(Result::Timeout);
     if (facts.modifiers) {
       target_ = target;
       applied_ = start;
       return Result::Wait;
     }
-    return send(events) == 2 ? Result::Done : Result::Failed;
+    return finish(send(events) == 2 ? Result::Sent : Result::Failed);
   }
 
 private:
+  Result finish(Result result) const {
+    if (report_)
+      report_(result);
+    return result;
+  }
+
+  Report report_;
   std::uint64_t epoch_ = 1;
   std::optional<Target> target_;
   std::optional<ULONGLONG> applied_;
