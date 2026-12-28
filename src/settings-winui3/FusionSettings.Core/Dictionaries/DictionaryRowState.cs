@@ -23,37 +23,46 @@ public enum DictionaryTransfer { Idle, Active, Paused, PendingInstall }
 /// Resolves a catalog row from the Host's installed entry and the client's transfer state.
 /// An active, paused or pending transfer takes precedence over installation state. When idle, the
 /// verified installed hash identifies updates when available; size covers older installations.
-/// Host mutations are offered only with a current Host list.
+/// Offered determines layout. Actions is the subset usable with the current list and session.
 /// </summary>
-public readonly record struct DictionaryRowState(DictionaryState State, DictionaryActions Actions)
+public readonly record struct DictionaryRowState(DictionaryState State, DictionaryActions Offered, DictionaryActions Actions)
 {
     // Updates already have a row in the installed section.
     public static bool ShowInMore(DictionaryEntry? installed, DictionaryTransfer transfer) =>
         installed is null && transfer != DictionaryTransfer.Idle;
 
+    public bool Offers(DictionaryActions action) => (Offered & action) == action;
     public bool Allows(DictionaryActions action) => (Actions & action) == action;
 
     public static DictionaryRowState Resolve(DictionaryCatalogEntry entry, DictionaryEntry? installed,
-        string? installedHash, DictionaryTransfer transfer, bool connected)
+        string? installedHash, DictionaryTransfer transfer, bool connected, bool busy = false, bool installing = false)
     {
+        DictionaryRowState Row(DictionaryState state, DictionaryActions offered)
+        {
+            // The current download owns the busy session. Other cached transfers must wait.
+            var usable = state == DictionaryState.Downloading
+                ? (installing ? DictionaryActions.None : offered)
+                : busy ? DictionaryActions.None
+                : connected ? offered : offered & DictionaryActions.Cancel;
+            return new(state, offered, usable);
+        }
+
         if (transfer == DictionaryTransfer.Active)
-            return new(DictionaryState.Downloading, DictionaryActions.Pause | DictionaryActions.Cancel);
+            return Row(DictionaryState.Downloading, DictionaryActions.Pause | DictionaryActions.Cancel);
         if (transfer == DictionaryTransfer.Paused)
-            return new(DictionaryState.Paused, DictionaryActions.Cancel |
-                (connected ? DictionaryActions.Resume : DictionaryActions.None));
+            return Row(DictionaryState.Paused, DictionaryActions.Resume | DictionaryActions.Cancel);
         if (transfer == DictionaryTransfer.PendingInstall)
-            return new(DictionaryState.PendingInstall, DictionaryActions.Cancel |
-                (connected ? DictionaryActions.RetryInstall : DictionaryActions.None));
+            return Row(DictionaryState.PendingInstall, DictionaryActions.RetryInstall | DictionaryActions.Cancel);
         if (installed is null)
-            return new(DictionaryState.NotInstalled, connected ? DictionaryActions.Download : DictionaryActions.None);
+            return Row(DictionaryState.NotInstalled, DictionaryActions.Download);
 
         bool hasUpdate = installed.Size != entry.Size || (installedHash is not null &&
             !string.Equals(installedHash, entry.ArtifactHash, StringComparison.OrdinalIgnoreCase));
-        var actions = connected ? DictionaryActions.Toggle | DictionaryActions.Delete : DictionaryActions.None;
+        const DictionaryActions common = DictionaryActions.Toggle | DictionaryActions.Delete;
         return hasUpdate
-            ? new(DictionaryState.UpdateAvailable, actions | (connected ? DictionaryActions.Update : DictionaryActions.None))
-            : new(installed.Enabled ? DictionaryState.Enabled : DictionaryState.InstalledDisabled,
-                actions | (connected ? DictionaryActions.CheckUpdate : DictionaryActions.None));
+            ? Row(DictionaryState.UpdateAvailable, common | DictionaryActions.Update)
+            : Row(installed.Enabled ? DictionaryState.Enabled : DictionaryState.InstalledDisabled,
+                common | DictionaryActions.CheckUpdate);
     }
 
     /// <summary>Returns the two category groups in catalog display order.</summary>

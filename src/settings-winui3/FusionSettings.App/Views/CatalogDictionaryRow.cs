@@ -59,10 +59,10 @@ internal sealed class CatalogDictionaryRow : ContentControl
         Follow(transfer == DictionaryTransfer.Active ? session.Active : null);
         var receipt = session.InstalledHash(entry);
         var state = DictionaryRowState.Resolve(entry, installed, receipt,
-            transfer, session.Installed != null && !session.Busy);
+            transfer, session.ListAvailable, session.Busy, active?.Installing == true);
         var description = state.State switch
         {
-            DictionaryState.NotInstalled => " · 未安装",
+            DictionaryState.NotInstalled when session.ListAvailable => " · 未安装",
             DictionaryState.Paused => " · 已暂停",
             DictionaryState.PendingInstall => " · " + PresentationMap.DictionaryPendingInstall,
             DictionaryState.UpdateAvailable => " · 有更新",
@@ -73,41 +73,37 @@ internal sealed class CatalogDictionaryRow : ContentControl
         row.Secondary = origin + string.Create(CultureInfo.CurrentCulture,
             $"{entry.Size / 1_000_000.0:N1} MB · {entry.EntryCount:N0} 条{description}");
         actions.Children.Clear();
-        if (active?.Installing == true)
+        void Add(DictionaryActions action, string text, Func<Task> run)
         {
-            row.Details = PageChrome.Note("正在安装…");
-            return;
-        }
-        void Add(DictionaryActions action, string text, Func<Task> run, bool available = true)
-        {
-            if (state.Allows(action))
-                actions.Children.Add(DictionaryControls.Button(text, label + " " + text, run, available));
+            if (state.Offers(action))
+                actions.Children.Add(DictionaryControls.Button(text, label + " " + text, run, state.Allows(action)));
         }
 
-        Add(DictionaryActions.Download, "下载", () => DownloadAsync(update: false), session.Downloader != null);
+        Add(DictionaryActions.Download, "下载", () => DownloadAsync(update: false));
         Add(DictionaryActions.Pause, "暂停", () => { active?.Pause(); return Task.CompletedTask; });
         Add(DictionaryActions.Resume, "继续", () => DownloadAsync(update: installed != null));
         Add(DictionaryActions.RetryInstall, PresentationMap.DictionaryRetryInstall,
             () => DownloadAsync(update: installed != null));
-        Add(DictionaryActions.Cancel, "取消", CancelAsync, !session.Busy || active != null);
+        Add(DictionaryActions.Cancel, "取消", CancelAsync);
         var menu = new List<MenuFlyoutItem>
         {
             DictionaryControls.MenuItem(PresentationMap.DictionaryTerms + "…", ShowLicenseAsync, session.Downloader != null && !session.Busy),
         };
-        if (state.Allows(DictionaryActions.Update))
-            menu.Add(DictionaryControls.MenuItem("更新", () => DownloadAsync(update: true), session.Downloader != null));
-        if (state.Allows(DictionaryActions.CheckUpdate))
-            menu.Add(DictionaryControls.MenuItem("检查更新", CheckUpdateAsync));
-        if (installed is not null && state.Allows(DictionaryActions.Delete))
+        if (state.Offers(DictionaryActions.Update))
+            menu.Add(DictionaryControls.MenuItem("更新", () => DownloadAsync(update: true), state.Allows(DictionaryActions.Update)));
+        if (state.Offers(DictionaryActions.CheckUpdate))
+            menu.Add(DictionaryControls.MenuItem("检查更新", CheckUpdateAsync, state.Allows(DictionaryActions.CheckUpdate)));
+        if (installed is not null && state.Offers(DictionaryActions.Delete))
             menu.Add(DictionaryControls.MenuItem("删除…",
                 () => DictionaryControls.DeleteAsync(session, XamlRoot, installed, label,
-                    "删除后如需使用，需要重新下载。")));
+                    "删除后如需使用，需要重新下载。"), state.Allows(DictionaryActions.Delete)));
         var overflow = DictionaryControls.Overflow(label, menu.ToArray());
         overflow.IsEnabled = !session.Busy && session.Downloader != null;
         actions.Children.Add(overflow);
-        if (installed is not null && state.Allows(DictionaryActions.Toggle))
-            actions.Children.Add(DictionaryControls.Toggle(session, installed, label));
-        row.Details = transfer is DictionaryTransfer.Active or DictionaryTransfer.Paused ? transferDetails : null;
+        if (installed is not null && state.Offers(DictionaryActions.Toggle))
+            actions.Children.Add(DictionaryControls.Toggle(session, installed, label, state.Allows(DictionaryActions.Toggle)));
+        row.Details = active?.Installing == true ? PageChrome.Note("正在安装…") :
+            transfer is DictionaryTransfer.Active or DictionaryTransfer.Paused ? transferDetails : null;
         SetProgress(active?.Bytes ?? session.Downloader?.GetPausedBytes(entry) ?? 0);
     }
 

@@ -35,7 +35,7 @@ internal sealed class UserDictionarySection : ContentControl
 
     private void Render()
     {
-        import.IsEnabled = session.Installed != null && !session.Busy;
+        import.IsEnabled = session.ListAvailable && !session.Busy;
         if (session.Busy && ReferenceEquals(displayed, session.Installed))
         {
             foreach (var child in rows.Children.OfType<UserDictionaryRow>())

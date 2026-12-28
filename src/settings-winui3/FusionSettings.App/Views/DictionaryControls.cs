@@ -24,17 +24,22 @@ internal static class DictionaryControls
         return button;
     }
 
-    public static ToggleSwitch Toggle(DictionaryPageSession session, DictionaryEntry entry, string label)
+    public static ToggleSwitch Toggle(DictionaryPageSession session, DictionaryEntry entry, string label, bool usable = true)
     {
         var toggle = Name(new ToggleSwitch
         {
             IsOn = entry.Enabled,
+            IsEnabled = usable,
             OnContent = null,
             OffContent = null,
             MinWidth = 0,
         }, label + " 启用");
+        if (!usable)
+            return toggle;
         toggle.Toggled += async (_, _) =>
         {
+            if (!toggle.IsEnabled || toggle.IsOn == entry.Enabled)
+                return;
             bool enabled = toggle.IsOn;
             await session.RunAsync(async () =>
             {

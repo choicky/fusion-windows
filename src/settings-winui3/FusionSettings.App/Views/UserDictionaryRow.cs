@@ -11,7 +11,7 @@ internal sealed class UserDictionaryRow : ContentControl
     {
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var toggle = DictionaryControls.Toggle(session, entry, entry.Name);
-        IsEnabled = !session.Busy;
+        IsEnabled = session.ListAvailable && !session.Busy;
         actions.Children.Add(DictionaryControls.Overflow(entry.Name, DictionaryControls.MenuItem("删除…",
             () => DictionaryControls.DeleteAsync(session, XamlRoot, entry, entry.Name,
                 "删除后无法恢复，需要重新导入。"))));

@@ -57,6 +57,7 @@ internal sealed class DictionaryPageSession
     public CatalogResult Catalog { get; }
     public DictionaryDownloader? Downloader { get; }
     public DictionaryList? Installed { get; private set; }
+    public bool ListAvailable { get; private set; }
     public bool Busy { get; private set; }
     public event Action? Changed;
     private InfoBar Result { get; set; } = new() { IsClosable = true };
@@ -110,7 +111,7 @@ internal sealed class DictionaryPageSession
             ? await Client.ReloadDictionariesAsync(default)
             : await Client.ListDictionariesAsync(default);
         if (!Apply(result, reload ? "已重新加载词库。" : null))
-            Installed = null;
+            ListAvailable = false;
     });
 
     public bool Apply(SettingsResult<DictionaryList> result, string? message = null)
@@ -118,6 +119,7 @@ internal sealed class DictionaryPageSession
         if (result.Status == SettingsStatus.Ok && result.Value is { } list)
         {
             Installed = list;
+            ListAvailable = true;
             if (message != null)
                 Report(message, InfoBarSeverity.Success);
             return true;
@@ -136,6 +138,7 @@ internal sealed class DictionaryPageSession
         }
 
         Installed = import.List;
+        ListAvailable = true;
         Report($"已导入 {import.Entry.Name}（{import.Entry.SizeLabel}）。", InfoBarSeverity.Success);
         var catalogEntry = entry ?? Catalog.Entries.FirstOrDefault(item =>
             string.Equals(item.Id, import.Entry.Name, StringComparison.OrdinalIgnoreCase));
