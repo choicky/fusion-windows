@@ -737,7 +737,7 @@ and both accept `-TranscriptPath <file>` so the whole run — including the part
 log. A version directory that a process still holds is kept and reported, never force-deleted; a `.ps1` call is checked
 with `$?`/`try`/`catch`, never with `$LASTEXITCODE` (a script call does not set it unless the callee calls `exit`).
 
-Settings and the Host check the exact IPC protocol version during Hello. Protocol 13 carries an optional UTF-8 byte offset in CommitText. The TIP converts it to UTF-16 and sets the selection in the insertion session. A refused caret move leaves the inserted text in place. With diagnostics enabled, the TIP summary counts each such refusal as `EFFECT_HOST_MODIFIED reason=commit-caret`. Sign out after upgrading to unload older TIPs. Protocol 13 supports Settings API 1 through 7. API 7 adds a status-only reply to an empty save-personal-data request for live backup. It also adds learned word search and edits (0x35–0x38). The Host lists and edits through the pinned pinyin addon on the engine thread. A page cursor detects changes to the ordered results between requests. Quick phrases require 5. API 6 adds configuration trees for application overrides and the session-only recent list. Only the application policy SetConfig takes Expected and Next trees. A stale baseline returns Conflict without changing any rule. The Host migrates ActiveByDefault to Chinese before recording the one-time marker in conf/fusion-application-state.conf. Relaunch components from the same build after upgrading.
+Settings and the Host check the exact IPC protocol version during Hello. Protocol 13 carries the commit placement described under [Paired punctuation](#paired-punctuation). Sign out after upgrading to unload older TIPs. Protocol 13 supports Settings API 1 through 7. API 7 adds a status-only reply to an empty save-personal-data request for live backup. It also adds learned word search and edits (0x35–0x38). The Host lists and edits through the pinned pinyin addon on the engine thread. A page cursor detects changes to the ordered results between requests. Quick phrases require 5. API 6 adds configuration trees for application overrides and the session-only recent list. Only the application policy SetConfig takes Expected and Next trees. A stale baseline returns Conflict without changing any rule. The Host migrates ActiveByDefault to Chinese before recording the one-time marker in conf/fusion-application-state.conf. Relaunch components from the same build after upgrading.
 
 **Personal backup and restore (R82, D097).** A manual backup uses API 7 to save and snapshot learned data
 on the engine thread. Only a restore uses the restart mutex,
@@ -882,12 +882,40 @@ the task, the pipe, the claim and the stop event are all
 single user × session, so a machine with several interactive users needs the install per user; and the installer is
 unsigned — signing and the distribution channel are still undecided (U4), and no MSI is produced.
 
+## Paired punctuation
+
+The Host looks up the normalized client executable once per binding in
+`src/fcitx/application_policy.hpp`. With pairing enabled, Notepad and Word receive a UTF-8
+byte offset (CommitText tag 2). The TIP converts it to UTF-16 and sets the selection during
+the insertion edit. A refusal leaves the text in place and contributes to the diagnostic
+summary `EFFECT_HOST_MODIFIED reason=commit-caret`.
+
+VS Code and Foxit PDF Reader use tag 3, as do WPS Writer and WeCom in their listed focused
+window classes. Entry returns an optional length-prefixed class requirement for this route.
+An empty requirement means the executable suffices. For a required class the TIP checks the
+focused window on its own thread at every dispatch, including candidate clicks. Bit 7 of
+the preceding-input byte carries the match. A tab change needs no new entry.
+
+Tag 3 inserts at the end. Only a settled pair with matching text readback and a successful
+selection can request one extended Left. The TIP checks the current TSF context, focus,
+foreground, required class, queue and composition on its own message window. With a modifier
+held it checks again on a timer for up to 250 ms from settlement. A new press, focus change
+or new work cancels the request. One marked down/up call passes through the TIP, and failed
+or partial sends are counted without retry. Windows cannot bind `SendInput` to a window,
+so a focus change between the last synchronous check and the call can direct one Left
+to the new window.
+
+All other clients, including unknown identities and unmatched classes, receive single marks.
+The Host uses the punctuation addon's own per-context and per-key state for alternating quotes.
+The addon clears it on `InputContextReset`. Restoration needs surrounding text, which this
+frontend does not advertise. The TIP never probes the caret to choose a route.
+
 ## R76 — Windows input indicator (taskbar mode item)
 
 Authority: `fusion-controller` `docs/windows-input-indicator.md` (D094, D072, D084 U6,
 D089, D092). The display has no click action. Registration and guarded legacy cleanup are described above.
 
-**Wire v13 (C++ and C#).** Entry returns separate admission and display bytes. The Host
+**Wire v13 (C++ and C#).** Entry starts with separate admission and display bytes. The Host
 uses the connection process and window facts to decide the visit. It applies changes through
 Fcitx without sending a key. The TIP passes a category (digit, other or none) with the next
 non-modifier key. The punctuation module decides its effect. Idle digits remain application-owned.

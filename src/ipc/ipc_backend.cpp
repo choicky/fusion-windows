@@ -161,14 +161,18 @@ std::optional<EntryState> IpcBackend::enter(Binding binding, EntryFacts facts) {
                         response->payload.size() - response_envelope_size);
   const auto admission = reader.read_u8();
   const auto mode = reader.read_u8();
+  const bool has_rule = !reader.at_end();
+  auto focus_class = has_rule ? reader.read_string() : std::nullopt;
   if (!admission || !mode || *admission > 2 || *mode > 127 ||
+      (has_rule && (!*admission || !focus_class || focus_class->size() > 63 ||
+                    focus_class->find('\0') != std::string::npos)) ||
       (!*admission && *mode) || !reader.at_end()) {
     drop_link();
     return std::nullopt;
   }
   if (!*admission)
     return std::nullopt;
-  return EntryState{*admission == 2, *mode};
+  return EntryState{*admission == 2, *mode, std::move(focus_class)};
 }
 
 bool IpcBackend::reset(Binding binding) {

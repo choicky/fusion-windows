@@ -53,8 +53,8 @@ struct Document {
   std::string committed, preedit;
   void apply(SemanticController &controller, const SemanticDecision &decision) {
     for (const auto &work : decision.frontend) {
-      std::cout << "callback " << static_cast<int>(work.operation.type) << " ["
-                << work.operation.text << "] seq=" << work.key.sequence << '\n';
+      std::cout << "callback " << static_cast<int>(work.operation.type)
+                << " seq=" << work.key.sequence << '\n';
       if (work.operation.type == BackendOperation::Type::SetPreedit) {
         preedit = work.operation.text;
         require(controller.settle_state(work.key, EditResult::AppliedReadback) == Result::Accepted,
@@ -1292,6 +1292,52 @@ int main() {
                 "a declined symbol was not delivered as itself");
         symbols.destroy();
       }
+      {
+        FcitxBackendOptions options;
+        options.fixture_executable = [](std::uint64_t) { return std::string("wps.exe"); };
+        auto server = make_fcitx_backend(options);
+        SemanticController editor(973, 64, *server);
+        static std::string_view focused;
+        static unsigned reads;
+        editor.set_pair_focus_reader([](std::string_view expected) {
+          ++reads;
+          return expected == "_WwG" && focused == expected;
+        });
+        require(editor.prepare_entry({}, true), "one WPS entry");
+        Document pair_document;
+        for (auto name : {"_WwG", "EXCEL7", "_WwG", "EXCEL6", "Chrome_WidgetWin_0", "_wwg", ""}) {
+          focused = name;
+          const bool writer = focused == "_WwG";
+          auto check = [&](const SemanticDecision &d) {
+            const auto commit = std::find_if(d.frontend.begin(), d.frontend.end(), [](const auto &w) {
+              return w.operation.type == BackendOperation::Type::CommitText;
+            });
+            require(commit != d.frontend.end() && commit->operation.pair_left == writer &&
+                        !commit->operation.commit_cursor, "only Writer requests Left");
+            pair_document.apply(editor, d);
+            (void)editor.finish_pass();
+            require(editor.pair_idle(), "no composition after punctuation");
+          };
+          const auto before = reads;
+          check(editor.begin_key(symbol_key('('), true));
+          focused = writer ? "EXCEL7" : "_WwG";
+          pair_document.apply(editor, editor.begin_key(symbol_key('['), true));
+          focused = name;
+          check(editor.begin_candidate_action(CandidateAction::Select, 0));
+          require(reads == before + 3, "read once per key and again on candidate choice");
+        }
+        focused = "_WwG";
+        pair_document.apply(editor, editor.begin_key(physical('n'), true));
+        pair_document.apply(editor, editor.begin_key(physical('i'), true));
+        const auto combined = editor.begin_key(symbol_key('('), true);
+        require(combined.frontend.size() >= 2 &&
+                    std::count_if(combined.frontend.begin(), combined.frontend.end(),
+                                  [](const auto &w) { return w.operation.pair_left; }) == 1,
+                "only last effect requests Left after word");
+        pair_document.apply(editor, combined);
+        require(editor.pair_idle(), "no composition after combined commit");
+        editor.destroy();
+      }
       // (d) The engine still owns the punctuation it maps: the same key produces the
       // official full-width character, and the shell adds nothing to it.
       const struct {
@@ -1299,7 +1345,9 @@ int main() {
         const char *expected;
       } punctuated[] = {{',', "，"}, {'.', "。"}, {'?', "？"}, {':', "："}, {'(', "（）"}};
       for (const auto &row : punctuated) {
-        auto symbol_backend = make_fcitx_backend();
+        FcitxBackendOptions options;
+        options.fixture_executable = [](std::uint64_t) { return std::string("notepad.exe"); };
+        auto symbol_backend = make_fcitx_backend(options);
         SemanticController symbols(972, 64, *symbol_backend);
         Document symbol_doc;
         auto d = symbols.begin_key(symbol_key(row.key), true);

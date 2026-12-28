@@ -648,8 +648,37 @@ public:
     if (preparing_)
       invalid = true;
     BackendOperation operation{BackendOperation::Type::CommitText, text};
-    operation.commit_cursor =
-        static_cast<std::uint32_t>(fcitx::utf8::ncharByteLength(text.begin(), cursor));
+    const auto offset = fcitx::utf8::ncharByteLength(text.begin(), cursor);
+    operation.commit_cursor = static_cast<std::uint32_t>(offset);
+    const auto mode = pair_rule.resolve(pair_focus_matches);
+    if (mode != entry::PairMode::Caret) {
+      auto *addon = instance_->addonManager().addon("punctuation", true);
+      const auto opening = text.substr(0, offset);
+      const auto closing = text.substr(offset);
+      const auto original = fcitx::Key::keySymToUnicode(dispatched_key.sym());
+      if (addon) {
+        const auto &mapping = addon->call<fcitx::IPunctuation::getPunctuation>("zh_CN", original);
+        const bool same_key = mapping.first == opening && mapping.second == closing;
+        if (same_key || addon->call<fcitx::IPunctuation::closingMark>(opening) == closing) {
+          if (mode == entry::PairMode::Off) {
+            // Reuse the addon's per-IC, per-key stack and its own reset event.
+            // Candidate selection has no original mapping to toggle.
+            const auto &single =
+                same_key
+                    ? addon->call<fcitx::IPunctuation::pushPunctuation>("zh_CN", this, original)
+                    : opening;
+            commitStringImpl(single.empty() ? opening : single);
+            pass_pair_space =
+                dispatched_key.sym() == FcitxKey_space || dispatched_key.sym() == FcitxKey_KP_Space;
+            return;
+          }
+          if (cursor == 1 && fcitx::utf8::length(closing) == 1) {
+            operation.commit_cursor.reset();
+            operation.pair_left = true;
+          }
+        }
+      }
+    }
     observe(std::move(operation));
   }
   // The displayed client preedit: engine outputFilter, segments/format flags and
@@ -831,6 +860,9 @@ public:
       return false;
     }
   }
+  entry::PairRule pair_rule;
+  bool pair_focus_matches = false;
+  bool pass_pair_space = false;
   fcitx::Key dispatched_key;
   Binding binding;
   fcitx::Instance *instance_ = nullptr; // owned by the Host worker thread
@@ -954,6 +986,9 @@ public:
       auto context = std::make_unique<InputContext>(*instance_, binding, candidate_preference_,
                                                     candidate_font_, identity, engine_states_);
       context->client.identify(identity.owner_pid);
+      if (options_.fixture_executable)
+        context->client.key = entry::identity(options_.fixture_executable(binding.context));
+      context->pair_rule = entry::pair_rule(context->client.key);
       context->temporary.observe(*instance_, *context);
       context->focusIn();
       // The profile decides the input method (U1): the bound context starts in the
@@ -1011,6 +1046,8 @@ public:
             return false;
           result->active = context->active();
           result->mode = context->note_engine_state("focus");
+          if (context->pair_rule.mode == entry::PairMode::Left)
+            result->pair_focus_class.emplace(context->pair_rule.focus_class);
           return true;
         }))
       return {};
@@ -1069,6 +1106,9 @@ public:
             return false;
           context->last_stimulus = stimulus.stimulus_id;
           context->batch = output.get();
+          context->dispatched_key = fcitx::Key();
+          context->pair_focus_matches = stimulus.pair_focus_matches;
+          context->pass_pair_space = false;
           // The presentation's own row capacity travels with the key that caused this
           // dispatch, so the window this projection plans is the window the popup can draw.
           context->window_rows = stimulus.window_rows;
@@ -1104,8 +1144,9 @@ public:
                 fcitx::KeyEvent event(context, key,
                                       stimulus.type == BackendStimulus::Type::KeyRelease);
                 const bool consumed = context->keyEvent(event);
-                output->disposition = consumed ? BackendBatch::Disposition::Consumed
-                                               : BackendBatch::Disposition::Forward;
+                output->disposition = consumed && !context->pass_pair_space
+                                          ? BackendBatch::Disposition::Consumed
+                                          : BackendBatch::Disposition::Forward;
                 output->context_was_active = was_active;
               } else {
                 // The engine is inactive for this context, so the key is the

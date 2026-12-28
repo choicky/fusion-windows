@@ -100,6 +100,9 @@ These are the properties the presentation may rely on, each covered by a check:
 - **成对输入标点** under 短语与符号 → 标点 uses the punctuation addon's
   `TypePairedPunctuationsTogether` through `fcitx://config/addon/punctuation`.
   The addon defaults to on. Its configuration and the map have separate drafts.
+  The description names the supported applications. The Host owns the
+  [application rules](../../docs/development.md#paired-punctuation), including focused
+  window requirements for WPS Writer and WeCom. Other clients retain single-mark input.
 - **The zh_CN punctuation map is Fcitx's own configuration.** The Host serves the official
   `fcitx://config/addon/punctuation/punctuationmap/zh_CN` subconfiguration from the
   punctuation addon; the window only edits the addon's own `Entries` rows through the same

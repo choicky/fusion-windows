@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tsf/entry_work.hpp"
+#include "tsf/pair_left.hpp"
 
 // Stage 2.5 real TSF text service (development proof slice).
 //
@@ -155,7 +156,8 @@ public:
   // effect mutation happened (verified by readback) for reconcile purposes.
   fusion::EditResult apply_effect_text(ContextEntry &entry, TfEditCookie ec,
                                        const std::wstring &text, bool &mutated,
-                                       std::optional<std::size_t> cursor = {});
+                                       std::optional<std::size_t> cursor = {},
+                                       bool *intact = nullptr);
   bool end_composition(ContextEntry &entry, TfEditCookie ec);
   bool clear_composition_text(ContextEntry &entry, TfEditCookie ec);
   bool request_sync_session(ContextEntry &entry, ITfEditSession *session, HRESULT &outer,
@@ -180,6 +182,9 @@ public:
 #endif
   }
 
+#ifdef FUSION_TSF_COM_FIXTURE
+  PairLeft &fixture_pair_left() { return pair_left_; }
+#endif
 #ifdef FUSION_R69_FIXTURE
   void fixture_focus(ITfThreadMgr *manager) {
     thread_mgr_ = ComRef<ITfThreadMgr>(manager);
@@ -200,7 +205,8 @@ private:
   // Shared real-frontend settlement for a key dispatch and a candidate click:
   // enqueue the ordered callbacks, run one synchronous frontend session, apply the
   // natural-forward/PASS answer when a physical key is present (pfEaten nullable).
-  void enqueue_frontend_work(ContextEntry &entry, const SemanticDecision &decision);
+  void enqueue_frontend_work(ContextEntry &entry, const SemanticDecision &decision,
+                             PairLeft::Origin origin = {});
   bool finish_forwarded_key(ContextEntry &entry, const KeyAction &action, bool policy_allows,
                             bool may_clear_composition);
   // Show, reposition or hide the candidate surface from the controller projection.
@@ -259,7 +265,8 @@ private:
   void request_cleanup_sync(ContextEntry &entry);
   // Existing key path, entered after the physical event has been classified.
   void dispatch_key_action(ContextEntry &entry, const KeyAction &action, BOOL *pfEaten,
-                           bool policy_allows, const char *mod, bool entry_ready = true);
+                           bool policy_allows, const char *mod, bool entry_ready = true,
+                           PairLeft::Origin origin = {});
   // Enqueue a forwarded physical character on the document FIFO.
   void write_forwarded_character(ContextEntry &entry, char32_t character);
   void handle_owned_state(ContextEntry &entry, const SemanticDecision &decision);
@@ -310,6 +317,11 @@ private:
   // arm, destroyed before the activation ends. `GWLP_USERDATA` is this service, so the window is
   // never left alive with a pointer to a released one (DestroyWindow also drops its posted
   // messages). 0 while no deferred work has ever been armed on this activation.
+  PairLeft pair_left_;
+  static constexpr UINT pair_message = WM_APP + 3;
+  static constexpr UINT_PTR pair_timer = 1;
+  void pump_pair_left();
+  PairLeft::Conditions pair_conditions(const PairLeft::Target &target);
   HWND deferred_reset_window_ = nullptr;
   bool handling_key_ = false; // reentrancy guard (D072 §7.5)
   // Diagnostics only: how many context teardowns had to record unresolved

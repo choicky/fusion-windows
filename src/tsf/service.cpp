@@ -869,6 +869,7 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
 }
 
 STDMETHODIMP TextService::Deactivate() {
+  pair_left_.cancel();
   diag::diagf("DEACTIVATE", "tid=%lu entries=%zu", static_cast<unsigned long>(client_id_),
         registry_.size());
   // U6: the next activation starts a new tracking set (the previous window pointers
@@ -971,6 +972,7 @@ void TextService::reconcile_context_teardown(ContextEntry &entry, const char *re
 // ---------------------------------------------------------------------------
 
 STDMETHODIMP TextService::OnSetFocus(BOOL fForeground) {
+  pair_left_.cancel();
   // Thread-level foreground notification. D072 §9: focus is not a semantic
   // incarnation, so this only records the transition; no context is rebound,
   // reset or ended. Losing the foreground is a presentation event: hide any
@@ -1021,6 +1023,9 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
   if (pfEaten == nullptr)
     return E_INVALIDARG;
   *pfEaten = FALSE;
+  if (PairLeft::own(wparam, lparam))
+    return S_OK;
+  pair_left_.cancel();
   // R53 measurement: count every T with the answer it actually gave, on every return path —
   // the re-entrant and refusal paths answer too, and omitting them invents an unmatched K.
   // OnKeyDown counts every K before its own refusal paths; T is now the same.
@@ -1089,6 +1094,8 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lpa
     return E_INVALIDARG;
   }
   *pfEaten = FALSE;
+  if (PairLeft::own(wparam, lparam))
+    return S_OK;
   if (pic == nullptr || handling_key_) {
     return S_OK;
   }
@@ -1123,6 +1130,8 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
     return E_INVALIDARG;
   }
   *pfEaten = FALSE;
+  if (PairLeft::own(wparam, lparam))
+    return S_OK;
   if (pic == nullptr) {
     return S_OK;
   }
@@ -1196,6 +1205,7 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
 }
 
 STDMETHODIMP TextService::OnPreservedKey(ITfContext *pic, REFGUID rguid, BOOL *pfEaten) {
+  pair_left_.cancel();
   (void)pic;
   (void)rguid;
   if (pfEaten == nullptr) {
@@ -1210,6 +1220,9 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
     return E_INVALIDARG;
   }
   *pfEaten = FALSE;
+  if (PairLeft::own(wparam, lparam))
+    return S_OK;
+  const auto origin = pair_left_.begin();
   if (pic == nullptr) {
     return S_OK;
   }
@@ -1258,13 +1271,14 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
         policy_allows ? 1 : 0, ctrl ? 1 : 0, alt ? 1 : 0, win ? 1 : 0);
 
   dispatch_key_action(*entry, action, pfEaten, policy_allows, modifier_name(wparam, lparam),
-                      entry_ready);
+                      entry_ready, origin);
   handling_key_ = false;
   return S_OK;
 }
 
 void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &action, BOOL *pfEaten,
-                                      bool policy_allows, const char *mod, bool entry_ready) {
+                                      bool policy_allows, const char *mod, bool entry_ready,
+                                      PairLeft::Origin origin) {
   entry.semantic.retire_terminals();
   entry.recovery.settle_uncertain(entry.semantic, recovery_log);
   const bool was_waiting = entry.recovery.note_dispatch(entry.semantic, entry.cleanup.pending());
@@ -1327,7 +1341,7 @@ void TextService::dispatch_key_action(ContextEntry &entry, const KeyAction &acti
           decision.backend_session_id, decision.stimulus_id, decision.operation_count);
   if (entry.semantic.real_frontend() && decision.route != SemanticDecision::Route::FailOpen &&
       decision.route != SemanticDecision::Route::CancelledRecovery) {
-    enqueue_frontend_work(entry, decision);
+    enqueue_frontend_work(entry, decision, origin);
     if (decision.forward)
       *pfEaten = finish_forwarded_key(entry, action, policy_allows,
                                       KeyRecovery::engine_gave_no_decision(decision));
@@ -1386,6 +1400,7 @@ STDMETHODIMP TextService::OnInitDocumentMgr(ITfDocumentMgr *pdim) {
 }
 
 STDMETHODIMP TextService::OnUninitDocumentMgr(ITfDocumentMgr *pdim) {
+  pair_left_.cancel();
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::DocumentDestroyed);
   // U6: a destroyed document manager is no longer a window this service has declared.
   // Forgetting it frees the identity (and, at the bound, the capacity) for a later
@@ -1404,6 +1419,7 @@ STDMETHODIMP TextService::OnUninitDocumentMgr(ITfDocumentMgr *pdim) {
 }
 
 STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *pdimFocus, ITfDocumentMgr *pdimPrevFocus) {
+  pair_left_.cancel();
   // D072 §9: focus loss is not by itself an epoch advance or a composition
   // termination, so the previous context keeps its Fusion identity, Host binding
   // and projection. This records the real transition and what was attached to
@@ -1468,6 +1484,7 @@ void TextService::touch_focused_top(ITfContext *popping) {
 }
 
 STDMETHODIMP TextService::OnPushContext(ITfContext *pic) {
+  pair_left_.cancel();
   touch_focused_top(nullptr);
   // D072 §9/§18: a pushed context is not by itself a semantic discontinuity of the
   // previous one, and push/pop behaviour is UNFROZEN until real execution
@@ -1493,6 +1510,7 @@ STDMETHODIMP TextService::OnPushContext(ITfContext *pic) {
 }
 
 STDMETHODIMP TextService::OnPopContext(ITfContext *pic) {
+  pair_left_.cancel();
   touch_focused_top(pic);
   const LifecycleObligation obligation = lifecycle_obligation(LifecycleEvent::ContextPopped);
   ContextEntry *entry = pic != nullptr ? find_entry(pic) : nullptr;
@@ -2089,8 +2107,10 @@ fusion::EditResult TextService::apply_state_text(ContextEntry &entry, TfEditCook
 
 fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCookie ec,
                                                   const std::wstring &text, bool &mutated,
-                                                  std::optional<std::size_t> cursor) {
+                                                  std::optional<std::size_t> cursor, bool *intact) {
   mutated = false;
+  if (intact)
+    *intact = false;
   if (entry.composition != nullptr) {
     ITfRange *range = nullptr;
     if (FAILED(entry.composition->GetRange(&range)) || range == nullptr) {
@@ -2110,11 +2130,14 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
         length != text.size() || readback.compare(0, length, text) != 0) {
       host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "readback", length,
                     text.size());
-    }
+    } else if (intact)
+      *intact = true;
     // Committed text keeps no composition styling (presentation only).
     if (!clear_display_attributes(entry.context, composition_range.get(), ec))
       diag::diagf("DISPLAY_ATTRIBUTE", "clear-failed");
     if (!move_caret(entry.context, composition_range.get(), ec, cursor)) {
+      if (intact)
+        *intact = false;
       if (cursor)
         diag::summary("EFFECT_HOST_MODIFIED", "reason=commit-caret");
       host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "caret", length,
@@ -2163,8 +2186,11 @@ fusion::EditResult TextService::apply_effect_text(ContextEntry &entry, TfEditCoo
       length != text.size() || readback.compare(0, length, text) != 0) {
     host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "readback", length,
                   text.size());
-  }
+  } else if (intact)
+    *intact = true;
   if (!move_caret(entry.context, inserted_range.get(), ec, cursor)) {
+    if (intact)
+      *intact = false;
     if (cursor)
       diag::summary("EFFECT_HOST_MODIFIED", "reason=commit-caret");
     host_modified("EFFECT_HOST_MODIFIED", entry.semantic.context_id(), "caret", length, text.size());
@@ -2270,8 +2296,16 @@ std::size_t TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
         break;
       const auto cursor = work.commit_cursor ? utf16_offset_of_utf8_byte(work.text, *work.commit_cursor)
                                              : std::nullopt;
-      observed = apply_effect_text(entry, ec, widen(work.text), mutated, cursor);
+      bool intact = false;
+      observed = apply_effect_text(entry, ec, widen(work.text), mutated, cursor, &intact);
       settled = entry.semantic.settle_effect(*ticket, observed);
+      const bool applied_pair = settled == Result::Accepted && mutated && intact &&
+                                observed == EditResult::AppliedReadback;
+      if (pair_left_.settle(&entry, entry.generation, work.key, applied_pair,
+                            GetTickCount64()) &&
+          (!ensure_deferred_reset_window() ||
+           !PostMessageW(deferred_reset_window_, pair_message, 0, 0)))
+        pair_left_.cancel();
     } else {
       if (!entry.semantic.state_applicable(work.key))
         break;
@@ -2299,16 +2333,25 @@ std::size_t TextService::apply_frontend(ContextEntry &entry, TfEditCookie ec) {
   return applied;
 }
 
-void TextService::enqueue_frontend_work(ContextEntry &entry, const SemanticDecision &decision) {
+void TextService::enqueue_frontend_work(ContextEntry &entry, const SemanticDecision &decision,
+                                        PairLeft::Origin origin) {
+  if (!decision.frontend.empty() && !origin.epoch)
+    pair_left_.cancel();
+  const FrontendWork *last_effect = nullptr;
   for (const auto &work : decision.frontend) {
     if (GetEnvironmentVariableW(L"FUSION_TSF_FRONTEND_TRACE", nullptr, 0))
       diag::diagf("FRONTEND_OP", "stimulus=%" PRIu64 " seq=%" PRIu64 " type=%d",
                   decision.stimulus_id, work.key.sequence, static_cast<int>(work.operation.type));
-    if (work.operation.type == BackendOperation::Type::CommitText)
+    if (work.operation.type == BackendOperation::Type::CommitText) {
       entry.semantic.enqueue_effect(work.key, work.operation.text, work.operation.commit_cursor);
-    else
+      last_effect = &work;
+    } else
       entry.semantic.enqueue_state(work.key, work.operation.text, work.operation.preedit);
   }
+  // A candidate may clear preedit after committing. Track the final effect,
+  // then require the entire queue (including that state) to have drained.
+  if (last_effect && last_effect->operation.pair_left && !decision.forward)
+    pair_left_.watch({origin, &entry, entry.generation, last_effect->key});
 }
 
 bool TextService::finish_forwarded_key(ContextEntry &entry, const KeyAction &action,
@@ -2375,9 +2418,62 @@ bool TextService::register_deferred_reset_class() {
   return RegisterClassExW(&wc) != 0;
 }
 
+PairLeft::Conditions TextService::pair_conditions(const PairLeft::Target &target) {
+  PairLeft::Conditions facts;
+  if (!thread_mgr_ || handling_key_ || !foreground_)
+    return facts;
+  // Finish COM work (including Release) before the final local checks.
+  {
+    ComRef<ITfDocumentMgr> document;
+    ComRef<ITfContext> top;
+    if (thread_mgr_->GetFocus(document.out()) != S_OK || !document ||
+        document->GetTop(top.out()) != S_OK || !top || find_entry(top.get()) != target.entry)
+      return facts;
+  }
+  auto *entry = find_entry_alive(target.entry, target.generation);
+  if (!entry || handling_key_ || !foreground_ || entry->entry_needed || entry_work_.due())
+    return facts;
+  facts.same_context = entry->semantic.core().binding() == target.key.binding;
+  facts.queue_empty = entry->semantic.pending().empty() && !entry->async_in_flight;
+  facts.idle = !entry->composition && !entry->cleanup.pending() && entry->semantic.pair_idle();
+  BYTE keys[256]{};
+  if (!GetKeyboardState(keys))
+    return facts;
+  facts.modifiers = PairLeft::modifiers_held(
+      [&](int vk) { return (keys[vk] & 0x80) || (GetAsyncKeyState(vk) & 0x8000); });
+  facts.class_matches = entry->semantic.pair_target_matches();
+  facts.focus = GetFocus();
+  if (!facts.focus || GetWindowThreadProcessId(facts.focus, nullptr) != GetCurrentThreadId())
+    return {};
+  facts.foreground = GetForegroundWindow();
+  if (GetAncestor(facts.focus, GA_ROOT) != facts.foreground)
+    return {};
+  return facts;
+}
+
+void TextService::pump_pair_left() {
+  const auto result = pair_left_.pump(
+      GetTickCount64, [this](const auto &target) { return pair_conditions(target); },
+      [](INPUT(&events)[2]) { return SendInput(2, events, sizeof(INPUT)); });
+  if (result == PairLeft::Result::Wait) {
+    if (!deferred_reset_window_ ||
+        !SetTimer(deferred_reset_window_, pair_timer, USER_TIMER_MINIMUM, nullptr))
+      pair_left_.cancel();
+  } else if (result == PairLeft::Result::Failed) {
+    diag::summary("PAIR_MOTION", "send=failed-or-partial");
+  }
+}
+
 LRESULT CALLBACK TextService::deferred_reset_proc(HWND hwnd, UINT message, WPARAM wparam,
                                                   LPARAM lparam) {
   auto *service = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (service && (message == pair_message || (message == WM_TIMER && wparam == pair_timer))) {
+    KillTimer(hwnd, pair_timer);
+    service->AddRef();
+    service->pump_pair_left();
+    service->Release();
+    return 0;
+  }
   if (message == deferred_reset_message && service != nullptr) {
     service->drain_deferred_resets();
     service->drain_entry();
@@ -2477,6 +2573,7 @@ bool folder_window(ITfContext *context) {
 
 bool TextService::prepare_input(ContextEntry &entry, bool from_key) {
   auto &controller = entry.semantic;
+  controller.set_pair_focus_reader(pair_class_matches);
   if (!controller.real_frontend())
     return true;
   // The entry itself carries the reset intent even if the window or post
@@ -2700,6 +2797,7 @@ void TextService::note_candidate_capacity(void *entry, std::uint64_t generation,
 
 void TextService::on_candidate_hit(void *entry, std::uint64_t generation, CandidateAction action,
                                    std::int32_t index) {
+  const auto origin = pair_left_.begin();
   ContextEntry *target = find_entry_alive(entry, generation);
   if (target == nullptr) {
     diag::diagf("FENCE", "kind=candidate stale-entry gen=%" PRIu64, generation);
@@ -2717,7 +2815,7 @@ void TextService::on_candidate_hit(void *entry, std::uint64_t generation, Candid
   diag::diagf("CANDIDATE_ACTION", "action=%d index=%d route=%s eaten=%d", static_cast<int>(action),
         static_cast<int>(index), route_name(decision.route), decision.eaten ? 1 : 0);
   if (decision.route != SemanticDecision::Route::FailOpen) {
-    enqueue_frontend_work(*target, decision);
+    enqueue_frontend_work(*target, decision, origin);
     request_pending_work(*target);
     target->semantic.retire_terminals();
   }

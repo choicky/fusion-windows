@@ -3,7 +3,179 @@
 
 namespace fusion::test {
 namespace {
+void pair_motion() {
+  using Motion = tsf::PairLeft;
+  Motion motion;
+  for (int key : {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN})
+    require(Motion::modifiers_held([key](int vk) { return vk == key; }),
+            "each modifier independently prevents sending");
+  const Key effect{{7, 1, 1}, 4};
+  int entry = 0;
+  const auto window = reinterpret_cast<HWND>(&entry);
+  const auto root = reinterpret_cast<HWND>(&motion);
+  auto watch = [&] {
+    auto origin = motion.begin();
+    origin.focus = window;
+    origin.foreground = root;
+    motion.watch({origin, &entry, 1, effect});
+  };
+  ULONGLONG now = 0;
+  unsigned calls = 0;
+  UINT sent = 2;
+  Motion::Conditions good{true, true, true, true, false, window, root};
+  auto facts = good;
+  auto pump = [&] {
+    return motion.pump([&] { return now; }, [&](const auto &) { return facts; },
+                       [&](INPUT(&events)[2]) {
+                         for (int i = 0; i < 2; ++i)
+                           require(events[i].type == INPUT_KEYBOARD &&
+                                       events[i].ki.wVk == VK_LEFT &&
+                                       events[i].ki.dwExtraInfo == Motion::marker &&
+                                       events[i].ki.dwFlags ==
+                                           DWORD(KEYEVENTF_EXTENDEDKEY | (i ? KEYEVENTF_KEYUP : 0)),
+                                   "one marked extended Left down/up");
+                         ++calls;
+                         return sent;
+                       });
+  };
+  auto applied = [&] {
+    require(motion.settle(&entry, 1, effect, true, now), "matching pair settled");
+  };
+  watch();
+  require(!motion.settle(&entry, 1, {effect.binding, 3}, true, now) &&
+              !motion.settle(&entry, 1, {{7, 1, 2}, 4}, true, now) &&
+              !motion.settle(&entry, 2, effect, true, now),
+          "neither an earlier word nor a stale generation arms a motion");
+  pump();
+  require(!calls, "no motion before delayed write");
+  applied();
+  pump();
+  pump();
+  require(calls == 1, "exactly once after actual write");
+  watch();
+  motion.settle(&entry, 1, effect, false, now);
+  pump();
+  require(calls == 1, "refused write");
+  for (int condition = 0; condition < 8; ++condition) {
+    watch();
+    applied();
+    facts.modifiers = true;
+    require(pump() == Motion::Result::Wait, "modifier defers without blocking");
+    facts = good;
+    switch (condition) {
+    case 0:
+      facts.same_context = false;
+      break;
+    case 1:
+      facts.queue_empty = false;
+      break;
+    case 2:
+      facts.idle = false;
+      break;
+    case 3:
+      facts.class_matches = false;
+      break;
+    case 4:
+      facts.focus = root;
+      break;
+    case 5:
+      facts.foreground = window;
+      break;
+    case 6:
+      motion.cancel();
+      break;
+    case 7:
+      facts.modifiers = true;
+      now += Motion::limit_ms;
+      break;
+    }
+    pump();
+    facts = good;
+    pump();
+    require(calls == 1, "recheck every condition after wait, never retry a cancellation");
+  }
+  watch();
+  applied();
+  facts.modifiers = true;
+  pump();
+  now += 10;
+  facts = good;
+  pump();
+  require(calls == 2, "modifier release in time");
+  watch();
+  applied();
+  watch();
+  applied();
+  pump();
+  require(calls == 3, "second pair cancels first pending motion");
+  for (sent = 0; sent < 2; ++sent) {
+    watch();
+    applied();
+    require(pump() == Motion::Result::Failed, "failed or partial");
+    pump();
+  }
+  require(calls == 5, "never retry the send");
+
+  // Use actual edit grants and readback, but pump only into a local sender.
+  for (int outcome = 0; outcome < 6; ++outcome) {
+    EditFixture f;
+    auto &pending = f.service.fixture_pair_left();
+    auto origin = pending.begin();
+    origin.focus = window;
+    origin.foreground = root;
+    if (outcome == 0)
+      f.queue(Kind::Effect, "word");
+    const auto pair = f.queue(Kind::Effect, "（）");
+    f.queue(Kind::State, "");
+    pending.watch({origin, f.entry, f.entry->generation, pair});
+    f.context.store.refuse_all_writes = outcome == 1;
+    f.context.store.mismatch = outcome == 2;
+    f.context.store.refuse_selection = outcome == 3;
+    f.service.schedule_async_pump(*f.entry);
+    if (outcome == 4)
+      f.claim('A');
+    if (outcome == 5)
+      f.service.OnSetFocus(FALSE);
+    require(f.context.grant_one(), "delayed edit grant");
+    unsigned attempts = 0;
+    pending.pump(
+        GetTickCount64,
+        [&](const auto &) {
+          auto current = good;
+          current.queue_empty = f.entry->semantic.pending().empty();
+          return current;
+        },
+        [&](auto &) {
+          ++attempts;
+          return 2u;
+        });
+    require(attempts == unsigned(outcome == 0),
+            "only intact delayed write without a new press or focus change can send");
+  }
+
+  // A real effect barrier would claim an ordinary arrow. The marked one must
+  // leave it, including its pending write, alone in both callback shapes.
+  for (bool test_first : {false, true}) {
+    EditFixture f;
+    f.queue(Kind::Effect, "earlier");
+    const auto previous = SetMessageExtraInfo(Motion::marker);
+    BOOL eaten = TRUE;
+    constexpr LPARAM extended = 1L << 24;
+    if (test_first)
+      require(f.service.OnTestKeyDown(&f.context, VK_LEFT, extended, &eaten) == S_OK && !eaten,
+              "own T passes");
+    require(f.service.OnKeyDown(&f.context, VK_LEFT, extended, &eaten) == S_OK && !eaten &&
+                f.service.OnTestKeyUp(&f.context, VK_LEFT, extended, &eaten) == S_OK && !eaten &&
+                f.service.OnKeyUp(&f.context, VK_LEFT, extended, &eaten) == S_OK && !eaten,
+            "own K and releases pass");
+    SetMessageExtraInfo(previous);
+    require(!f.context.store.writes && f.entry->semantic.pending().size() == 1 && f.claim(VK_LEFT),
+            "real arrow still sees barrier");
+  }
+}
+
 void paired_commit() {
+  pair_motion();
   for (bool composing : {false, true}) {
     EditFixture f;
     auto &store = f.context.store;

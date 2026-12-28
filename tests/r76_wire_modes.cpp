@@ -388,6 +388,26 @@ void test_protocol_codecs() {
     bytes.front() = static_cast<std::uint8_t>(pair.type);
     bytes.pop_back();
     require(!decode(), "truncated caret refused");
+    pair.commit_cursor.reset();
+    pair.pair_left = true;
+    bytes.clear();
+    serialize(bytes, pair);
+    require(!decode(), "Left requires exactly two scalars");
+    pair.text = "（）";
+    bytes.clear();
+    serialize(bytes, pair);
+    parsed = decode();
+    require(parsed && parsed->pair_left && !parsed->commit_cursor, "Left placement round trip");
+    bytes.front() = static_cast<std::uint8_t>(BackendOperation::Type::ForwardKey);
+    require(!decode(), "no key action on non-commit");
+    BackendStimulus stimulus{{1, 2, 3}, 1, BackendStimulus::Type::Character, '('};
+    stimulus.preceding = ApplicationInput::Digit;
+    stimulus.pair_focus_matches = true;
+    bytes.clear();
+    serialize(bytes, stimulus);
+    const auto restored = deserialize_stimulus(bytes.data(), bytes.size());
+    require(restored && restored->pair_focus_matches &&
+                restored->preceding == ApplicationInput::Digit, "focus and preceding independent");
   }
   require(protocol_version == 13, "protocol_version is 13");
   require(settings_api_version == 7 && save_personal_data_api_version == 7 && settings_quick_phrase_api_version == 5 && settings_api_min_version == 1,
@@ -884,7 +904,7 @@ void test_malformed_late_and_stale_replies() {
       if (!request || request->type != MessageType::EntryRequest)
         return;
       if (variant != 0) {
-        auto body = entry_reply(EntryState{true, 2});
+        auto body = entry_reply(EntryState{true, 2, "_WwG"});
         if (variant == 1)
           body.push_back(0);
         send_enveloped(p, MessageType::EntryResponse, variant == 2 ? kForeignInc : kIncA, body);
@@ -896,7 +916,8 @@ void test_malformed_late_and_stale_replies() {
     require(entering.connect(5000ms), "connect for entry");
     auto answer = entering.enter({5, 1, 1}, {});
     if (variant == 3) {
-      require(answer && answer->active, "new connection admits Chinese");
+      require(answer && answer->active && answer->pair_focus_class == "_WwG",
+              "new connection admits Chinese and carries focus rule");
     } else {
       require(!answer && !entering.healthy(), "hung, malformed or replaced Host drops link");
     }

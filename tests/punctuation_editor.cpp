@@ -6,7 +6,7 @@
 // assertion about a save also checks the canonical Fcitx data file: an in-memory readback
 // alone would not prove that anything was stored.
 
-#include "fusion/backend.hpp"
+#include "fusion/ipc_protocol.hpp"
 
 #include <aclapi.h>
 #include <windows.h>
@@ -265,9 +265,18 @@ public:
   Scenario(const Scenario &) = delete;
   Scenario &operator=(const Scenario &) = delete;
 
-  BackendBatch character(char value) {
+  std::optional<EntryState> enter() { return backend_->enter(binding_, {}); }
+  void reset() { require(backend_->reset(binding_), "fixture reset"); }
+  BackendBatch special(BackendStimulus::Type type, std::uint32_t symbol) {
+    BackendStimulus stimulus{binding_, next_stimulus_++, type};
+    stimulus.keysym = symbol;
+    return backend_->send(stimulus);
+  }
+
+  BackendBatch character(char value, bool matches = false) {
     BackendStimulus stimulus{binding_, next_stimulus_++, BackendStimulus::Type::Character,
                              value};
+    stimulus.pair_focus_matches = matches;
     return backend_->send(stimulus);
   }
 
@@ -276,6 +285,111 @@ private:
   Binding binding_;
   std::uint64_t next_stimulus_ = 1;
 };
+
+std::string executable(std::uint64_t context) {
+  switch (context) {
+  case 483:
+  case 484:
+    return "NoTePaD.ExE";
+  case 485:
+    return "WINWORD.EXE";
+  case 490:
+    return "cOdE.ExE";
+  case 491:
+    return "FoxitPDFReader.exe";
+  case 492:
+    return "WPS.exe";
+  case 493:
+    return "WXWork.exe";
+  case 494:
+    return "excel.exe";
+  case 495:
+    return "msedge.exe";
+  case 496:
+    return "FoxitPDFEditor.exe";
+  case 497:
+    return "unknown.exe";
+  default:
+    return {};
+  }
+}
+
+void application_pairs(Backend &backend) {
+  for (int id = 490; id <= 498; ++id) {
+    Scenario app(backend, id);
+    const auto state = app.enter();
+    require(state.has_value(), "enter application fixture");
+    const std::string expected = id == 492 ? "_WwG" : id == 493 ? "WeWorkWindow" : "";
+    if (id < 494)
+      require(state->pair_focus_class == expected, "exact focus requirement");
+    else
+      require(!state->pair_focus_class, "off does not request window facts");
+    for (bool matches : {true, false, true}) {
+      const bool left = id < 492 || (id < 494 && matches);
+      const auto batch = app.character('(', matches);
+      require(last_commit(batch) == (left ? "（）" : "（") && commit_count(batch) == 1 &&
+                  std::count_if(batch.operations.begin(), batch.operations.end(),
+                                [](const auto &op) { return op.pair_left; }) == int(left) &&
+                  std::none_of(batch.operations.begin(), batch.operations.end(),
+                               [](const auto &op) { return op.commit_cursor.has_value(); }),
+              "one entry follows each new focus fact");
+    }
+    if (id == 492) {
+      for (bool matches : {true, false, true}) {
+        app.character('[', !matches);
+        const auto batch = app.character('1', matches);
+        require(last_commit(batch) == (matches ? "【】" : "【"), "fresh candidate fact");
+      }
+    }
+    if (id == 490) {
+      app.character('n');
+      app.character('i');
+      const auto batch = app.character('(');
+      require(commit_count(batch) == 2 &&
+                  std::count_if(batch.operations.begin(), batch.operations.end(),
+                                [](const auto &op) { return op.pair_left; }) == 1,
+              "word and pair request just one Left");
+    }
+  }
+}
+
+// Compare entire wire answers including disposition, preedit, candidates and mode.
+// Rebind the same IDs for identical record and stimulus numbering.
+std::vector<std::vector<std::uint8_t>> replay(Backend &backend) {
+  Scenario app(backend, 494), other(backend, 495);
+  std::vector<std::vector<std::uint8_t>> answers;
+  auto record = [&](const BackendBatch &batch) {
+    require(batch.disposition != BackendBatch::Disposition::Reject, "replay admitted");
+    ipc::serialize(answers.emplace_back(), batch);
+  };
+  for (char c : std::string("\"\"''\"ni("))
+    record(app.character(c));
+  require(other.enter().has_value(), "focus second application");
+  record(other.character('"'));
+  require(app.enter().has_value(), "resume first application");
+  record(app.character('"'));
+  record(app.character('"'));
+  using Type = BackendStimulus::Type;
+  auto toggle = [&] {
+    record(app.special(Type::Return, 0xffe1));
+    const auto release = app.special(Type::KeyRelease, 0xffe1);
+    record(release);
+    require(release.mode != 0, "observed toggle mode");
+    return release.mode != static_cast<std::uint8_t>(InputModeCode::Inactive);
+  };
+  require(!toggle(), "English visit");
+  record(app.character('n'));
+  require(toggle(), "return from English");
+  record(app.character('"'));
+  record(app.character('"'));
+  app.reset();
+  record(app.character('"'));
+  record(app.character('['));
+  record(app.character('1'));
+  record(app.character('['));
+  record(app.special(Type::Space, 0x20));
+  return answers;
+}
 
 void run(Backend &backend) {
   SettingsSnapshot snapshot;
@@ -388,7 +502,10 @@ void run(Backend &backend) {
     require(commit_count(combined) == 2, "word precedes the pair");
     expect_pair(combined, "（）");
 
+    application_pairs(backend);
+    const auto off = replay(backend);
     set_pairing("False");
+    require(replay(backend) == off, "off application equals disabled pairing on every record");
     Scenario scenario(backend, 482);
     const auto open = scenario.character('"');
     const auto close = scenario.character('"');
@@ -527,7 +644,9 @@ int main() {
     return 0;
   }
   try {
-    const auto backend = make_fcitx_backend(FcitxBackendOptions{/*user_path=*/true});
+    FcitxBackendOptions options{/*user_path=*/true};
+    options.fixture_executable = executable;
+    const auto backend = make_fcitx_backend(options);
     require(backend->healthy(), "real backend not ready");
     run(*backend);
     std::cout << "PASS punctuation editor: official subconfig, checked save, one-press #, paired "
