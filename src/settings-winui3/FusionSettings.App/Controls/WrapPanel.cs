@@ -1,4 +1,4 @@
-using System;
+using Fusion.Settings.Presentation;
 using Windows.Foundation;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -30,55 +30,26 @@ public sealed class WrapPanel : Panel
 
     public double VerticalSpacing { get; set; } = 6;
 
+    private WrapLayout layout = null!;
+
     protected override Size MeasureOverride(Size availableSize)
     {
-        var limit = availableSize.Width;
-        double x = 0;
-        double y = 0;
-        double rowHeight = 0;
-        double widest = 0;
-
+        layout = new WrapLayout(availableSize.Width, HorizontalSpacing, VerticalSpacing);
         foreach (var child in Children)
         {
             child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            var size = child.DesiredSize;
-            if (x > 0 && x + size.Width > limit)
-            {
-                x = 0;
-                y += rowHeight + VerticalSpacing;
-                rowHeight = 0;
-            }
-
-            x += size.Width + HorizontalSpacing;
-            widest = Math.Max(widest, x - HorizontalSpacing);
-            rowHeight = Math.Max(rowHeight, size.Height);
+            layout.Add(child.DesiredSize.Width, child.DesiredSize.Height);
         }
-
-        var width = double.IsInfinity(limit) ? widest : Math.Min(limit, widest);
-        return new Size(width, y + rowHeight);
+        return new Size(layout.Width, layout.Height);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        double x = 0;
-        double y = 0;
-        double rowHeight = 0;
-
-        foreach (var child in Children)
+        for (var i = 0; i < Children.Count; i++)
         {
-            var size = child.DesiredSize;
-            if (x > 0 && x + size.Width > finalSize.Width)
-            {
-                x = 0;
-                y += rowHeight + VerticalSpacing;
-                rowHeight = 0;
-            }
-
-            child.Arrange(new Rect(x, y, size.Width, size.Height));
-            x += size.Width + HorizontalSpacing;
-            rowHeight = Math.Max(rowHeight, size.Height);
+            var slot = layout[i];
+            Children[i].Arrange(new Rect(slot.X, slot.Y, slot.Width, slot.Height));
         }
-
         return finalSize;
     }
 }
