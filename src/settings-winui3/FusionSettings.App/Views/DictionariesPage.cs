@@ -1,4 +1,7 @@
 using System.Threading.Tasks;
+using System.Linq;
+using Fusion.Settings.App.Controls;
+using Microsoft.UI.Xaml.Controls;
 using Fusion.Settings.Presentation;
 using Fusion.Settings.App.Services;
 using Microsoft.UI.Xaml;
@@ -25,15 +28,16 @@ public sealed class DictionariesPage : SettingsPageBase
         var page = PageChrome.Create("词库", "用哪些词、怎么学", out var body, maximumWidth: 1100);
         body.Children.Add(session.CreateResultBar());
         const string entry = PresentationMap.PageDictionaries;
-        body.Children.Add(new BaseDictionarySection(PresentationMap.DictionaryBase,
-            Rows(entry, PresentationMap.DictionaryBase)));
+        var words = Link(PresentationMap.LearnedWords, "查看、修改或导出输入法学过的中文词。", "管理…",
+            LearnedWordsPage.PageTag);
+        PageChrome.AddSection(body, PresentationMap.DictionaryLearning, null,
+            Rows(entry, PresentationMap.DictionaryLearning).Prepend(words));
+        var installed = new StackPanel { Spacing = 8 };
+        installed.Children.Add(new SettingsRow { Header = "简体中文基础词库", Actions = new TextBlock { Text = "必需" } });
+        foreach (var row in Rows(entry, PresentationMap.DictionaryInstalled))
+            installed.Children.Add(new EnglishDictionarySection(row));
+        body.Children.Add(new UserDictionarySection(session, installed));
         body.Children.Add(new CatalogDictionarySection(session));
-        body.Children.Add(new UserDictionarySection(session));
-        body.Children.Add(Link(PresentationMap.LearnedWords, "查看、修改或导出输入法学过的中文词。", "管理…",
-            LearnedWordsPage.PageTag));
-        foreach (var row in Rows(entry, PresentationMap.DictionaryEnglish))
-            body.Children.Add(new EnglishDictionarySection(PresentationMap.DictionaryEnglish, row));
-        AddGroup(body, entry, PresentationMap.DictionaryLearning);
         AddAdvanced(body, entry);
         page.Loaded += async (_, _) => await session.RefreshAsync();
         return page;

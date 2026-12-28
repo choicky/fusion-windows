@@ -19,13 +19,14 @@ internal sealed class UserDictionarySection : ContentControl
     private readonly StackPanel rows = new() { Spacing = 8 };
     private readonly Button import;
 
-    public UserDictionarySection(DictionaryPageSession session)
+    public UserDictionarySection(DictionaryPageSession session, StackPanel installed)
     {
         this.session = session;
         import = DictionaryControls.Button("导入词库…", "导入本机拼音词库", ImportAsync);
         HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
-        Content = DictionaryControls.Section("自行导入的词库", import,
-            PageChrome.Note(PresentationMap.DictionarySwitchHint), rows);
+        installed.Children.Add(rows);
+        Content = DictionaryControls.Section(PresentationMap.DictionaryInstalled, import,
+            PageChrome.Note(PresentationMap.DictionarySwitchHint), installed);
         Loaded += (_, _) => { session.Changed += Render; Render(); };
         Unloaded += (_, _) => session.Changed -= Render;
         Render();

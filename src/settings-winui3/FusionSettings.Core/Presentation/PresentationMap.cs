@@ -36,9 +36,8 @@ public static partial class PresentationMap
     public const string AppearanceText = "文字";
     public const string MixedGroup = "中英混输";
     public const string AuxiliaryGroup = "辅助筛选";
-    public const string DictionaryBase = "基础词库";
-    public const string DictionaryEnglish = "中英混合输入";
-    public const string DictionaryLearning = "自学习";
+    public const string DictionaryInstalled = "已安装的词库";
+    public const string DictionaryLearning = "我的词";
     public const string PhraseQuick = "快捷短语";
     public const string PhraseCustom = "自定义短语";
     public const string PhrasePunctuation = "标点";
@@ -49,7 +48,6 @@ public static partial class PresentationMap
     public const string LoneShiftGuide = "https://github.com/choicky/fusion-controller/blob/main/docs/windows-daily-use.md#lone-shift";
     public const string KeysCandidates = "选第二、三个候选";
     public const string KeysFunctions = "功能键";
-    public const string KeysSwitch = "切换输入法";
     public const string KeysCustom = "自定义按键";
 
     private static readonly PresentationRegistry Registry = new(

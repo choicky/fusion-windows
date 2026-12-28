@@ -11,7 +11,7 @@ namespace Fusion.Settings.App.Views;
 
 internal sealed class EnglishDictionarySection : ContentControl
 {
-    public EnglishDictionarySection(string group, SettingsRow row)
+    public EnglishDictionarySection(SettingsRow row)
     {
         try
         {
@@ -24,6 +24,6 @@ internal sealed class EnglishDictionarySection : ContentControl
         }
 
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        Content = DictionaryControls.Section(group, row);
+        Content = row;
     }
 }

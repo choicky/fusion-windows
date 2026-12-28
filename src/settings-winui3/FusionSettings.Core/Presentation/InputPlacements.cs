@@ -66,7 +66,6 @@ public static partial class PresentationMap
     private static SecondaryOptionPlacement[] InputSecondaryPlacements() =>
     [
         new(AltTriggerKeys, new(PageInput, InputState, 40, "也可在“快捷键”中设置。")),
-        new(new(OptionDomain.Pinyin, "PageSize"), new(PageInput, InputCandidates, 10, "也可在“外观”中设置。")),
     ];
 
     private static OptionDependency PredictionOff() =>
