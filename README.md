@@ -128,7 +128,9 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 
 ## Next
 
-- **Paired symbols.** The caret stays between a pair of quotation marks or brackets.
+- **Paired symbols.** In [supported applications](docs/development.md#paired-punctuation), the caret
+  stays inside a new pair and typing its closing mark skips over it. In Notepad and Word,
+  immediate Backspace removes both marks.
 
 The [roadmap](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next) has the order and latest status.
 

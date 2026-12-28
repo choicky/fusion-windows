@@ -7,6 +7,7 @@
 // alone would not prove that anything was stored.
 
 #include "fusion/ipc_protocol.hpp"
+#include "fusion/settings_protocol.hpp"
 
 #include <aclapi.h>
 #include <windows.h>
@@ -327,6 +328,10 @@ void application_pairs(Backend &backend) {
     for (bool matches : {true, false, true}) {
       const bool left = id < 492 || (id < 494 && matches);
       const auto batch = app.character('(', matches);
+      const auto close = app.character(')', matches);
+      require(std::count_if(close.operations.begin(), close.operations.end(),
+                            [](const auto &op) { return op.pass_over == "）"; }) == int(left),
+              "only listed application and matching class receive a closing mark");
       require(last_commit(batch) == (left ? "（）" : "（") && commit_count(batch) == 1 &&
                   std::count_if(batch.operations.begin(), batch.operations.end(),
                                 [](const auto &op) { return op.pair_left; }) == int(left) &&
@@ -484,17 +489,36 @@ void run(Backend &backend) {
                   config.values == update, "pairing switch saved and read back");
     };
     auto expect_pair = [](const BackendBatch &batch, const char *expected) {
-      require(std::count_if(batch.operations.begin(), batch.operations.end(),
-                            [](const auto &op) { return op.commit_cursor == 3u; }) == 1 &&
-                  last_commit(batch) == expected, "one commit with an interior caret");
+      require(std::count_if(
+                  batch.operations.begin(), batch.operations.end(),
+                  [](const auto &op) { return op.commit_cursor == 3u && op.paired_caret; }) == 1 &&
+                  last_commit(batch) == expected,
+              "one commit with an interior caret");
     };
     Scenario direct(backend, 483);
     const auto quote = direct.character('"');
     require(commit_count(quote) == 1, "quote is one commit");
     expect_pair(quote, "“”");
+    auto can_pass = [](const BackendBatch &batch, const std::string &mark) {
+      return std::count_if(batch.operations.begin(), batch.operations.end(), [&](const auto &op) {
+               return op.type == BackendOperation::Type::CommitText && op.pass_over == mark;
+             }) == 1;
+    };
+    require(can_pass(quote, "”") && can_pass(direct.character('\''), "’"),
+            "same-key quotes carry the module result");
+    direct.character('(');
+    require(can_pass(direct.character(')'), "）"), "immediate close");
+    direct.character('n');
+    direct.character('i');
+    const auto word_close = direct.character(')');
+    require(commit_count(word_close) == 2 && last_commit(word_close) == "）" &&
+                can_pass(word_close, "）"),
+            "word precedes closing operation");
     Scenario candidate(backend, 484);
     require(!commit_count(candidate.character('[')), "open punctuation candidates");
     expect_pair(candidate.character('1'), "【】");
+    require(!commit_count(candidate.character(']')), "closing candidates");
+    require(can_pass(candidate.character('1'), "】"), "closing candidate carries the mark");
     Scenario composing(backend, 485);
     composing.character('n');
     composing.character('i');
@@ -502,10 +526,33 @@ void run(Backend &backend) {
     require(commit_count(combined) == 2, "word precedes the pair");
     expect_pair(combined, "（）");
 
+    SettingsSnapshot output;
+    require(backend.settings_get_config(ipc::traditional_uri, output, error) == SettingsStatus::Ok,
+            "read conversion for punctuation");
+    auto conversion = [&](bool enabled, int index) {
+      auto next = SettingsValue::object();
+      next.entries["Enabled"] = SettingsValue::string(enabled ? "True" : "False");
+      next.entries["Profile"] = SettingsValue::string(std::to_string(index));
+      const auto update = ipc::application_update(output.values, next);
+      require(backend.settings_set_config(ipc::traditional_uri, update, output, error) ==
+                  SettingsStatus::Ok,
+              "set conversion for punctuation");
+    };
+    for (int index = 0; index < 4; ++index) {
+      conversion(true, index);
+      expect_pair(direct.character('('), "（）");
+      require(can_pass(direct.character(')'), "）") && can_pass(direct.character('"'), "”"),
+              "converted commits carry the final closing mark");
+    }
+    conversion(false, 0);
     application_pairs(backend);
     const auto off = replay(backend);
     set_pairing("False");
     require(replay(backend) == off, "off application equals disabled pairing on every record");
+    const auto disabled = direct.character(')');
+    require(std::none_of(disabled.operations.begin(), disabled.operations.end(),
+                         [](const auto &op) { return !op.pass_over.empty(); }),
+            "switch off suppresses pass-over");
     Scenario scenario(backend, 482);
     const auto open = scenario.character('"');
     const auto close = scenario.character('"');

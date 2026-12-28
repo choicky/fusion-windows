@@ -776,7 +776,7 @@ void SemanticController::dispatch_real(BackendStimulus stimulus,
   // itself answers ForwardKey for a key that carries a printable character, the shell
   // delivers that character — the same character the Linux frontend would have passed to
   // the application. This path never synthesizes input. D098 permits only a separate,
-  // guarded Left after the paired commit has settled in TextService.
+  // guarded pair motion in TextService.
   //
   // Only for a key T claimed, and only when this context was already active: a key T leaves
   // alone (a digit, an idle editing key) keeps the route it had, the key that first activates
@@ -1171,7 +1171,8 @@ void SemanticController::enqueue_state(Key key, std::string text,
 }
 
 void SemanticController::enqueue_effect(Key key, std::string text,
-                                        std::optional<std::uint32_t> cursor) {
+                                        std::optional<std::uint32_t> cursor, std::string pass_over,
+                                        bool motion) {
   const bool live =
       std::any_of(core_.records().begin(), core_.records().end(), [&](const Record &record) {
         return record.key == key && record.key.binding == core_.binding() &&
@@ -1182,7 +1183,8 @@ void SemanticController::enqueue_effect(Key key, std::string text,
   if (std::any_of(pending_.begin(), pending_.end(),
                   [&](const PendingWork &w) { return w.key == key; }))
     return;
-  pending_.push_back(PendingWork{Kind::Effect, key, std::move(text), {}, cursor});
+  pending_.push_back(
+      PendingWork{Kind::Effect, key, std::move(text), {}, cursor, std::move(pass_over), motion});
 }
 
 void SemanticController::settle_queued_states(EditResult observed) {

@@ -89,6 +89,11 @@ struct PendingWork {
   // engine cursor (fcitx::Text contract). Absent = plain text, caret at end.
   std::optional<FormattedPreedit> preedit;
   std::optional<std::uint32_t> commit_cursor;
+  std::string pass_over;
+  bool motion = false; // Preserve entry mode across recovery and reconnect.
+  // Once armed, even an interrupted same-key quote is a closing commit.
+  bool closing_only = false;
+  std::optional<Key> satisfied_reset;
 };
 
 // What a call to `flush_backend_reset` actually did. `issued` is the only honest answer to
@@ -205,7 +210,15 @@ public:
   // Fallback queue after a refused synchronous session (state or effect).
   void enqueue_state(Key key, std::string text,
                      std::optional<FormattedPreedit> preedit = std::nullopt);
-  void enqueue_effect(Key key, std::string text, std::optional<std::uint32_t> cursor = {});
+  void enqueue_effect(Key key, std::string text, std::optional<std::uint32_t> cursor = {},
+                      std::string pass_over = {}, bool motion = false);
+  bool arm_close(Key key, std::optional<Key> reset) {
+    if (pending_.empty() || pending_.front().key != key)
+      return false;
+    pending_.front().closing_only = true;
+    pending_.front().satisfied_reset = reset;
+    return true;
+  }
   const std::vector<PendingWork> &pending() const { return pending_; }
   // Async execution: settles queued STATE work latest-wins — every pending
   // state key receives the same observed result in FIFO order.
@@ -261,6 +274,10 @@ public:
   bool prepare_entry(EntryFacts facts, bool from_key);
   using FocusReader = bool (*)(std::string_view);
   void set_pair_focus_reader(FocusReader reader) { pair_focus_reader_ = reader; }
+#ifdef FUSION_TSF_COM_FIXTURE
+  void fixture_motion_client() { pair_focus_class_.emplace(); }
+#endif
+  bool uses_pair_motion() const { return pair_focus_class_.has_value(); }
   bool pair_target_matches() const {
     return pair_focus_class_ && (pair_focus_class_->empty() ||
            (pair_focus_reader_ && pair_focus_reader_(*pair_focus_class_)));

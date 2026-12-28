@@ -166,7 +166,37 @@ void state_only_routing() {
               cleanups == 1 && drains == 0,
           "pending fail-open cleanup fences the forwarded command");
 }
+void reconnect_after_close() {
+  CallbackBackend backend;
+  backend.link = {LinkState::Established, 1, 1};
+  backend.next.disposition = BackendBatch::Disposition::Consumed;
+  backend.next.operations = {{BackendOperation::Type::CommitText, "】"},
+                             {BackendOperation::Type::SetPreedit, ""}};
+  backend.next.operations.front().pass_over = "】";
+  SemanticController controller(975, 64, backend);
+  const auto d = controller.begin_key(physical('1'), true);
+  require(d.frontend.size() == 2, "one marked effect and its empty reset");
+  const auto effect = d.frontend.front().key;
+  const auto state = d.frontend.back().key;
+  controller.enqueue_effect(effect, "】", {}, "】", true);
+  controller.enqueue_state(state, "");
+  auto ticket = controller.open_effect(effect);
+  require(ticket &&
+              controller.settle_effect(*ticket, EditResult::AppliedReadback) == Result::Accepted,
+          "settle close first");
+  backend.link = {LinkState::Established, 2, 2};
+  (void)controller.prepare_entry({}, true);
+  require(
+      controller.semantic_ready() && controller.pending().size() == 1 &&
+          !controller.open_effect(effect) && controller.state_applicable(state) &&
+          controller.settle_front_state(state, EditResult::AppliedReadback) == Result::Accepted &&
+          !controller.state_applicable(state) && controller.pending().empty() && backend.sent == 1,
+      "rebind between the two ledger entries never replays either one");
+  controller.destroy();
+}
+
 void fallback() {
+  reconnect_after_close();
   CallbackBackend backend;
   backend.next.disposition = BackendBatch::Disposition::Consumed;
   backend.next.operations = {{BackendOperation::Type::CommitText, "first"},
@@ -1294,7 +1324,9 @@ int main() {
       }
       {
         FcitxBackendOptions options;
-        options.fixture_executable = [](std::uint64_t) { return std::string("wps.exe"); };
+        options.fixture_executable = [](std::uint64_t id) {
+          return std::string(id == 973 ? "wps.exe" : "notepad.exe");
+        };
         auto server = make_fcitx_backend(options);
         SemanticController editor(973, 64, *server);
         static std::string_view focused;
@@ -1336,6 +1368,36 @@ int main() {
                 "only last effect requests Left after word");
         pair_document.apply(editor, combined);
         require(editor.pair_idle(), "no composition after combined commit");
+        auto check_close = [&](const SemanticDecision &d) {
+          require(!d.frontend.empty() && d.frontend.back().operation.pass_over == "）",
+                  "closing mark is the final FIFO operation");
+          pair_document.apply(editor, d);
+          require(editor.pair_idle(), "no composition after closing mark");
+        };
+        check_close(editor.begin_key(symbol_key(')'), true));
+        pair_document.apply(editor, editor.begin_key(physical('n'), true));
+        pair_document.apply(editor, editor.begin_key(physical('i'), true));
+        check_close(editor.begin_key(symbol_key(')'), true));
+        SemanticController caret(974, 64, *server);
+        require(caret.prepare_entry({}, true), "one caret entry");
+        for (auto *client : {&editor, &caret}) {
+          require(client->uses_pair_motion() == (client == &editor), "distinct placement modes");
+          for (int via = 0; via < 3; ++via) {
+            pair_document.apply(*client, client->begin_key(symbol_key(']'), true));
+            const auto choice = via == 0
+                                    ? client->begin_candidate_action(CandidateAction::Select, 0)
+                                    : client->begin_key(symbol_key(via == 1 ? '1' : ' '), true);
+            require(!pair_document.preedit.empty() && choice.frontend.size() == 2 &&
+                        choice.frontend.front().operation.pass_over == "】" &&
+                        choice.frontend.back().operation.type ==
+                            BackendOperation::Type::SetPreedit &&
+                        choice.frontend.back().operation.text.empty() && !choice.forward,
+                    "candidate close replaces active preedit then clears projection");
+            pair_document.apply(*client, choice);
+            require(client->pair_idle(), "no composition after candidate close");
+          }
+        }
+        caret.destroy();
         editor.destroy();
       }
       // (d) The engine still owns the punctuation it maps: the same key produces the

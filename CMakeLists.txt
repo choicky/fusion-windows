@@ -180,7 +180,7 @@ if(BUILD_TESTING)
       add_test(NAME stage3c_client COMMAND stage3c)
     endif()
 
-    # R76 protocol 13 on private pipes. Only the full build also samples the engine.
+    # R76 protocol 14 on private pipes. Only the full build also samples the engine.
     add_executable(r76_wire_modes
       tests/r76_wire_modes.cpp
       src/ipc/pipe_client.cpp
@@ -842,6 +842,18 @@ if(BUILD_TESTING)
       # Use the actual policy from build-native's source tree, only in the test.
       set(FUSION_PINYIN_SOURCE "${FUSION_FCITX5_ROOT}/../upstream/fcitx5-chinese-addons/im/pinyin"
           CACHE PATH "Pinned pinyin source directory for the Windows symbol test")
+      # Test data comes from the pinned module. No pair table in the TIP.
+      set(pair_source "${FUSION_PINYIN_SOURCE}/../../modules/punctuation/punctuation.cpp")
+      if(EXISTS "${pair_source}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${pair_source}")
+        file(READ "${pair_source}" pair_module)
+        string(REGEX MATCH "constexpr MarkPair pairs\\[\\] = [^;]+" pair_table "${pair_module}")
+        if(NOT pair_table)
+          message(FATAL_ERROR "Cannot locate the pinned punctuation pairs")
+        endif()
+        file(CONFIGURE OUTPUT "${FUSION_GENERATED_INCLUDE_DIR}/pair_fixture.inc" CONTENT "${pair_table};" @ONLY)
+        target_compile_definitions(tsf_orchestration PRIVATE FUSION_PAIR_TABLE_TEST)
+      endif()
       if(EXISTS "${FUSION_PINYIN_SOURCE}/symbolplacement.cpp")
         target_link_libraries(candidate_emoji PRIVATE dwrite)
         target_sources(candidate_emoji PRIVATE "${FUSION_PINYIN_SOURCE}/symbolplacement.cpp")

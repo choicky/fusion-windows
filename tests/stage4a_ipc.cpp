@@ -4278,9 +4278,13 @@ void test_traditional(const std::string &mode, const std::string &profile) {
           const auto chosen = controller.begin_candidate_action(CandidateAction::Select,
                                                                 static_cast<std::int32_t>(i));
           if (punctuation)
-            require(std::none_of(chosen.frontend.begin(), chosen.frontend.end(), [](const auto &work) {
-                      return work.operation.commit_cursor || work.operation.pair_left;
-                    }), "unlisted IPC client requests no placement");
+            require(std::none_of(chosen.frontend.begin(), chosen.frontend.end(),
+                                 [](const auto &work) {
+                                   return work.operation.commit_cursor ||
+                                          work.operation.pair_left ||
+                                          !work.operation.pass_over.empty();
+                                 }),
+                    "unlisted IPC client requests no placement");
           return settle(chosen) == prefix + expected;
         }
       }

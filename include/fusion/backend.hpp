@@ -389,6 +389,8 @@ struct BackendOperation {
   std::optional<FormattedPreedit> preedit;
   // CommitText only. UTF-8 byte boundary, like preedit. Absent means at the end.
   std::optional<std::uint32_t> commit_cursor;
+  std::string pass_over;     // Shared punctuation module result, one closing mark or empty.
+  bool paired_caret = false; // Only a module-confirmed pair can arm Backspace.
   bool pair_left = false; // CommitText at end, one conditional Left after settlement
 };
 // R76: compact input-mode code carried beside the legacy activity Boolean. Defined once

@@ -1,5 +1,5 @@
-// R76 wire protocol 13 tests: mode codes beside the legacy activity Boolean, BindResponse
-// acceptance + mode bytes, codec bounds and exact layout, full-bound frames, 12<->13 refusal
+// R76 wire protocol 14 tests: mode codes beside the legacy activity Boolean, BindResponse
+// acceptance + mode bytes, codec bounds and exact layout, full-bound frames, 13<->14 refusal
 // in both directions for TIP and Settings, incarnation/generation changes, and real pinned
 // engine per-context mode samples on the engine loop before repeat suppression.
 //
@@ -400,6 +400,33 @@ void test_protocol_codecs() {
     require(parsed && parsed->pair_left && !parsed->commit_cursor, "Left placement round trip");
     bytes.front() = static_cast<std::uint8_t>(BackendOperation::Type::ForwardKey);
     require(!decode(), "no key action on non-commit");
+    pair.pass_over = "）";
+    bytes.clear();
+    serialize(bytes, pair);
+    parsed = decode();
+    require(parsed && parsed->pair_left && parsed->pass_over == pair.pass_over, "motion and mark");
+    bytes.pop_back();
+    require(!decode(), "truncated mark");
+    pair.pass_over = pair.text;
+    bytes.clear();
+    serialize(bytes, pair);
+    require(!decode(), "multi-scalar pass refused");
+    pair.pass_over.clear();
+    pair.pair_left = false;
+    pair.paired_caret = true;
+    bytes.clear();
+    serialize(bytes, pair);
+    require(!decode(), "fresh pair requires a caret");
+    pair.commit_cursor = 3;
+    bytes.clear();
+    serialize(bytes, pair);
+    parsed = decode();
+    require(parsed && parsed->paired_caret && parsed->commit_cursor == 3u,
+            "module-confirmed caret pair");
+    pair.commit_cursor = 6;
+    bytes.clear();
+    serialize(bytes, pair);
+    require(!decode(), "fresh pair requires the caret between the marks");
     BackendStimulus stimulus{{1, 2, 3}, 1, BackendStimulus::Type::Character, '('};
     stimulus.preceding = ApplicationInput::Digit;
     stimulus.pair_focus_matches = true;
@@ -409,7 +436,7 @@ void test_protocol_codecs() {
     require(restored && restored->pair_focus_matches &&
                 restored->preceding == ApplicationInput::Digit, "focus and preceding independent");
   }
-  require(protocol_version == 13, "protocol_version is 13");
+  require(protocol_version == 14, "protocol_version is 14");
   require(settings_api_version == 7 && save_personal_data_api_version == 7 && settings_quick_phrase_api_version == 5 && settings_api_min_version == 1,
           "settings API version 7, QuickPhrase 5 with min 1");
   require(max_message_payload == 65536 && max_payload_for(MessageType::SendResponse) == 65536,
@@ -522,8 +549,8 @@ void test_host_and_client_wire() {
 
   {
     IpcBackend client(pipe, &count_bind_refused);
-    require(ensure_client_link(client), "IpcBackend connect v13 Host");
-    require(client.session_id() == 555, "session id from v13 Hello");
+    require(ensure_client_link(client), "IpcBackend connect v14 Host");
+    require(client.session_id() == 555, "session id from v14 Hello");
     std::uint8_t mode = 99;
     const Binding b1{41, 1, 1};
     require(client.bind_with_mode(b1, mode) && mode == 2,
@@ -533,7 +560,7 @@ void test_host_and_client_wire() {
     require(!client.enter({41, 1, 2}, {}) && client.healthy(), "stale entry refused");
     fake->set_bind_mode(3);
     const Binding b2{42, 1, 1};
-    require(client.bind(b2), "plain bind() still consumes 2-byte v13 BindResponse");
+    require(client.bind(b2), "plain bind() still consumes 2-byte v14 BindResponse");
     // Plain bind dropped the mode locally; bind_with_mode on another binding sees 3.
     const Binding b3{43, 1, 1};
     require(client.bind_with_mode(b3, mode) && mode == 3,
@@ -564,7 +591,7 @@ void test_host_and_client_wire() {
             "refused bind returns false with mode 0");
     require(g_bind_refused_calls.load() == refused_before + 1,
             "refused bind still invokes on_bind_refused observer");
-    require(client.healthy(), "refused bind does not drop a healthy v13 link");
+    require(client.healthy(), "refused bind does not drop a healthy v14 link");
     fake->refuse_next_bind(false);
 
     // A backend Reject never invents a sample; an unknown context Reject from Host is mode 0.
@@ -589,7 +616,7 @@ void test_host_and_client_wire() {
   {
     PipeClient raw(pipe);
     require(connect_raw_pipe(raw), "raw PipeClient connects");
-    require(raw_tip_hello(raw, protocol_version), "raw v13 Hello succeeds");
+    require(raw_tip_hello(raw, protocol_version), "raw v14 Hello succeeds");
 
     std::vector<std::uint8_t> bind_body;
     serialize(bind_body, Binding{77, 2, 3});
@@ -721,17 +748,18 @@ void test_full_bound_frames() {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Version refusal (12<->13 TIP and Settings), malformed frames, late/stale replies.
+// 4. Version refusal (13<->14 TIP and Settings), malformed frames, late/stale replies.
 // ---------------------------------------------------------------------------
 
 void test_version_refusals() {
-  // TIP -> real v13 Host: Hello(10/11/12) and Hello(14) get version=0, session=0, and the Host does
-  // NOT necessarily close the pipe on a zero reply (TIP loop checks connection liveness).
+  // TIP -> real v14 Host: Hello(10/11/12/13) and Hello(15) get version=0, session=0, and the Host
+  // does NOT necessarily close the pipe on a zero reply (TIP loop checks connection liveness).
   {
     const std::wstring pipe = test_pipe_name("tip-refuse-host");
     RunningHost host(std::make_unique<ModeFakeBackend>(901), pipe, kIncA);
     require(host.start(), "TIP refusal Host started");
-    for (const std::uint32_t offered : {std::uint32_t(10), std::uint32_t(11), std::uint32_t(12), std::uint32_t(14)}) {
+    for (const std::uint32_t offered : {std::uint32_t(10), std::uint32_t(11), std::uint32_t(12),
+                                        std::uint32_t(13), std::uint32_t(15)}) {
       PipeClient raw(pipe);
       require(connect_raw_pipe(raw), "raw TIP refusal client connected");
       std::vector<std::uint8_t> body;
@@ -746,24 +774,23 @@ void test_version_refusals() {
       auto session = r.read_u64();
       require(envelope && *envelope == kIncA && version && *version == 0 && session &&
                   *session == 0 && r.at_end(),
-              "v13 Host refuses non-13 TIP Hello with version=0 and session=0");
+              "v14 Host refuses non-14 TIP Hello with version=0 and session=0");
       require(raw.connected(),
               "zero version reply alone does not disconnect the TIP pipe (liveness is separate)");
       raw.disconnect();
       require(!raw.connected(), "client drops its link after refused Hello");
     }
-    // Matching 13 succeeds on the same Host.
+    // Matching 14 succeeds on the same Host.
     {
       PipeClient raw(pipe);
-      require(connect_raw_pipe(raw) && raw_tip_hello(raw, 13),
-              "matching TIP 13 Hello succeeds");
+      require(connect_raw_pipe(raw) && raw_tip_hello(raw, 14), "matching TIP 14 Hello succeeds");
     }
     host.stop_and_join();
   }
 
-  // Earlier Hosts -> real v13 IpcBackend: return zero or an older version, client refuses
+  // Earlier Hosts -> real v14 IpcBackend: return zero or an older version, client refuses
   // before any Bind/Send, drops its own link and reports protocol refusal.
-  for (int variant = 0; variant < 4; ++variant) {
+  for (int variant = 0; variant < 5; ++variant) {
     const std::wstring pipe = test_pipe_name("strict-v10-server");
     RawServerFixture server(pipe);
     std::atomic<int> non_hello_frames{0};
@@ -777,7 +804,7 @@ void test_version_refusals() {
       auto offered = hr.read_u32();
       if (!offered || *offered != 10) {
         // A genuine old Host answers zero. Also reject explicit older versions.
-        constexpr std::uint32_t replies[] = {0, 10, 11, 12};
+        constexpr std::uint32_t replies[] = {0, 10, 11, 12, 13};
         send_hello(p, kIncA, replies[variant], 77);
       }
       while (p.client_connected()) {
@@ -789,7 +816,7 @@ void test_version_refusals() {
     });
 
     IpcBackend client(pipe);
-    require(!client.connect(3000ms), "v13 IpcBackend refuses older Hosts");
+    require(!client.connect(3000ms), "v14 IpcBackend refuses older Hosts");
     require(!client.healthy() && client.link_status().state == LinkState::Disconnected,
             "refused handshake leaves client Disconnected (liveness check fails)");
     require(client.last_connect_failure().stage == ConnectStage::HelloProtocol,
@@ -798,8 +825,8 @@ void test_version_refusals() {
     require(non_hello_frames.load() == 0, "no request or replay sent after refused Hello");
   }
 
-  // Settings raw Hello against real v13 Host: protocol 10/11/12 and 14 get version=0 + VersionMismatch
-  // and the settings API is 7; api=1, 5, 6 and 7 on protocol 13 succeed.
+  // Settings raw Hello against real v14 Host: protocol 10/11/12/13 and 15 get version=0 +
+  // VersionMismatch and the settings API is 7; api=1, 5, 6 and 7 on protocol 14 succeed.
   {
     const std::wstring pipe = test_pipe_name("settings-version");
     auto fake_owner = std::make_unique<ModeFakeBackend>(902);
@@ -807,7 +834,8 @@ void test_version_refusals() {
     RunningHost host(std::move(fake_owner), pipe, kIncA);
     require(host.start(), "Settings refusal Host started");
 
-    for (const std::uint32_t offered : {std::uint32_t(10), std::uint32_t(11), std::uint32_t(12), std::uint32_t(14)}) {
+    for (const std::uint32_t offered : {std::uint32_t(10), std::uint32_t(11), std::uint32_t(12),
+                                        std::uint32_t(13), std::uint32_t(15)}) {
       PipeClient raw(pipe);
       require(connect_raw_pipe(raw), "raw settings client connected");
       const auto hello_body = serialize_settings_hello(offered, settings_api_version);
@@ -835,11 +863,11 @@ void test_version_refusals() {
       raw.disconnect();
     }
 
-    // API version older than min is refused on protocol 13 with protocol field 13 kept.
+    // API version older than min is refused on protocol 14 with protocol field 14 kept.
     {
       PipeClient raw(pipe);
       require(connect_raw_pipe(raw), "api-mismatch client connected");
-      const auto hello_body = serialize_settings_hello(13, settings_api_min_version - 1);
+      const auto hello_body = serialize_settings_hello(14, settings_api_min_version - 1);
       require(raw.send_request(MessageType::SettingsHelloRequest, hello_body) ==
                   WriteOutcome::Written,
               "api-mismatch hello written");
@@ -852,18 +880,18 @@ void test_version_refusals() {
       (void)r.read_u64();
       (void)r.read_u32();
       auto status = deserialize_settings_status(r);
-      require(version && *version == 13 && status &&
+      require(version && *version == 14 && status &&
                   status->status == SettingsStatus::VersionMismatch,
-              "API version refusal is independent of matching transport 13");
+              "API version refusal is independent of matching transport 14");
       raw.disconnect();
     }
 
-    // Matching 13 with api 1, 5, 6 and 7 all succeed and execute one settings read.
+    // Matching 14 with api 1, 5, 6 and 7 all succeed and execute one settings read.
     for (const std::uint32_t api_offer : {std::uint32_t(1), settings_quick_phrase_api_version, application_api_version, settings_api_version}) {
       PipeClient raw(pipe);
       require(connect_raw_pipe(raw), "matching settings client connected");
       require(raw.send_request(MessageType::SettingsHelloRequest,
-                               serialize_settings_hello(13, api_offer)) == WriteOutcome::Written,
+                               serialize_settings_hello(14, api_offer)) == WriteOutcome::Written,
               "matching SettingsHello sent");
       auto reply = raw.recv_frame(5000ms);
       require(reply && reply->type == MessageType::SettingsHelloResponse, "matching reply");
@@ -873,9 +901,9 @@ void test_version_refusals() {
       auto session = r.read_u64();
       auto api = r.read_u32();
       auto status = deserialize_settings_status(r);
-      require(version && *version == 13 && session && *session == 902 && api && *api == 7 &&
+      require(version && *version == 14 && session && *session == 902 && api && *api == 7 &&
                   status && status->status == SettingsStatus::Ok,
-              "matching SettingsHello returns protocol 13, api 7 and Ok");
+              "matching SettingsHello returns protocol 14, api 7 and Ok");
       require(raw.send_request(MessageType::SettingsGetSelectionRequest, {}) ==
                   WriteOutcome::Written,
               "settings request after matching hello written");
@@ -1377,11 +1405,11 @@ int main() {
     test_protocol_codecs();
     std::cout << "PASS r76 protocol codecs and 128-mode x Boolean packing\n";
     test_host_and_client_wire();
-    std::cout << "PASS r76 Host/client v13 bind and send mode wire\n";
+    std::cout << "PASS r76 Host/client v14 bind and send mode wire\n";
     test_full_bound_frames();
     std::cout << "PASS r76 full-bound 65536 frames and 65537 refusal\n";
     test_version_refusals();
-    std::cout << "PASS r76 TIP and Settings 12<->13 version refusal\n";
+    std::cout << "PASS r76 TIP and Settings 13<->14 version refusal\n";
     test_malformed_late_and_stale_replies();
     std::cout << "PASS r76 malformed, late and foreign replies carry no sample\n";
     test_reconnect_and_replacement_modes();
@@ -1390,7 +1418,7 @@ int main() {
     test_real_engine_direct();
     std::cout << "PASS r76 real engine direct per-context samples and Settings rules\n";
     test_real_engine_over_wire();
-    std::cout << "PASS r76 real engine first-bind 2/3 and Shift over v13 wire\n";
+    std::cout << "PASS r76 real engine first-bind 2/3 and Shift over v14 wire\n";
 #endif
     return 0;
   } catch (const std::exception &e) {

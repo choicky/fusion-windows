@@ -80,7 +80,8 @@ namespace fusion::ipc {
 //     the existing activity byte for the independent input-mode code.
 // 12: entry, admission and preceding application-key state.
 // 13: CommitText placement, optional focus rule on entry and a per-stimulus match bit.
-inline constexpr std::uint32_t protocol_version = 13;
+// 14: optional pass-over mark and module-confirmed pair flag on the same commit.
+inline constexpr std::uint32_t protocol_version = 14;
 
 // Size of the Stage 4B response envelope (one host_incarnation field).
 inline constexpr std::size_t response_envelope_size = 8;
@@ -580,7 +581,11 @@ inline void serialize(std::vector<std::uint8_t> &buf, const BackendOperation &op
   if (op.type == BackendOperation::Type::SetPreedit)
     serialize(buf, op.preedit);
   // Tags 2 and 3 are mutually exclusive commit placements.
-  detail::write_u8(buf, op.commit_cursor ? 2 : op.pair_left ? 3 : op.original_key ? 1 : 0);
+  const unsigned tag = op.commit_cursor ? 2 : op.pair_left ? 3 : op.original_key ? 1 : 0;
+  detail::write_u8(buf, static_cast<std::uint8_t>(tag | (op.pass_over.empty() ? 0 : 4) |
+                                                  (op.paired_caret ? 8 : 0)));
+  if (!op.pass_over.empty())
+    detail::write_string(buf, op.pass_over);
   if (op.commit_cursor)
     detail::write_u32(buf, *op.commit_cursor);
 }
@@ -607,9 +612,27 @@ inline std::optional<BackendOperation> deserialize_operation(detail::Reader &r) 
     preedit = std::move(*parsed);
   }
   auto flags = r.read_u8();
-  if (!flags || *flags > 3)
+  if (!flags || *flags > 15)
     return std::nullopt;
   BackendOperation op;
+  if (*flags & 8) {
+    if ((*flags & 3) != 2)
+      return std::nullopt;
+    op.paired_caret = true;
+    *flags &= 7;
+  }
+  if (*flags & 4) {
+    auto mark = r.read_string();
+    if (*type_byte != static_cast<unsigned>(BackendOperation::Type::CommitText) || *flags == 5 ||
+        !mark || mark->empty() || mark->size() > 4 || !text->ends_with(*mark) ||
+        (*flags == 4 && *text != *mark) ||
+        std::count_if(mark->begin(), mark->end(),
+                      [](unsigned char c) { return (c & 0xc0) != 0x80; }) != 1 ||
+        !utf16_offset_of_utf8_byte(*mark, mark->size()))
+      return std::nullopt;
+    op.pass_over = std::move(*mark);
+    *flags &= 3;
+  }
   op.type = static_cast<BackendOperation::Type>(*type_byte);
   op.text = std::move(*text);
   op.page = std::move(page);
@@ -627,6 +650,9 @@ inline std::optional<BackendOperation> deserialize_operation(detail::Reader &r) 
     if (op.type != BackendOperation::Type::CommitText || !cursor ||
         !utf16_offset_of_utf8_byte(op.text, *cursor) ||
         !utf16_offset_of_utf8_byte(op.text, op.text.size()))
+      return std::nullopt;
+    if (op.paired_caret && (utf16_offset_of_utf8_byte(op.text, *cursor) != 1u ||
+                            utf16_offset_of_utf8_byte(op.text, op.text.size()) != 2u))
       return std::nullopt;
     op.commit_cursor = *cursor;
   }

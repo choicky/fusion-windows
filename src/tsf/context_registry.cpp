@@ -104,7 +104,10 @@ void ContextEntry::release_layout_sink() {
   // because the flag can be set on a context whose sink was never advised.
   layout_reprobe_pending = false;
   candidate_page_deferred = false;
-  if (layout_sink_cookie == 0)
+  fresh.reset();
+  const DWORD selection = selection_cookie;
+  selection_cookie = TF_INVALID_COOKIE;
+  if (layout_sink_cookie == 0 && selection == TF_INVALID_COOKIE)
     return;
   const DWORD cookie = layout_sink_cookie;
   layout_sink_cookie = 0;
@@ -113,7 +116,10 @@ void ContextEntry::release_layout_sink() {
   ITfSource *source = nullptr;
   if (SUCCEEDED(context->QueryInterface(IID_ITfSource, reinterpret_cast<void **>(&source))) &&
       source != nullptr) {
-    source->UnadviseSink(cookie);
+    if (cookie)
+      source->UnadviseSink(cookie);
+    if (selection != TF_INVALID_COOKIE)
+      source->UnadviseSink(selection);
     source->Release();
   }
 }

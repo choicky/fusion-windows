@@ -633,10 +633,24 @@ public:
     return mode;
   }
   bool preparing_ = false;
+  void observe_commit(BackendOperation operation) {
+    if (pair_rule.resolve(pair_focus_matches) != entry::PairMode::Off) {
+      if (auto *addon = instance_->addonManager().addon("punctuation", true)) {
+        operation.pass_over = addon->call<fcitx::IPunctuation::passOverMark>(operation.text);
+        if (operation.commit_cursor && pair_rule.mode == entry::PairMode::Caret) {
+          const auto split = *operation.commit_cursor;
+          const auto close =
+              addon->call<fcitx::IPunctuation::closingMark>(operation.text.substr(0, split));
+          operation.paired_caret = !close.empty() && close == operation.text.substr(split);
+        }
+      }
+    }
+    observe(std::move(operation));
+  }
   void commitStringImpl(const std::string &text) override {
     if (preparing_)
       invalid = true;
-    observe({BackendOperation::Type::CommitText, text, {}});
+    observe_commit({BackendOperation::Type::CommitText, text, {}});
   }
   void commitStringWithCursorImpl(const std::string &text, std::size_t cursor) override {
     // Pinyin also uses this callback for ordinary punctuation. An end position
@@ -679,7 +693,7 @@ public:
         }
       }
     }
-    observe(std::move(operation));
+    observe_commit(std::move(operation));
   }
   // The displayed client preedit: engine outputFilter, segments/format flags and
   // the engine byte cursor (project_client_preedit), never a bare toString().
@@ -1144,7 +1158,13 @@ public:
                 fcitx::KeyEvent event(context, key,
                                       stimulus.type == BackendStimulus::Type::KeyRelease);
                 const bool consumed = context->keyEvent(event);
-                output->disposition = consumed && !context->pass_pair_space
+                // Selecting a closing candidate can return an unhandled Space.
+                // Its marked commit already consumed that selection gesture.
+                const bool selected_close =
+                    (key.sym() == FcitxKey_space || key.sym() == FcitxKey_KP_Space) &&
+                    std::any_of(output->operations.begin(), output->operations.end(),
+                                [](const auto &op) { return !op.pass_over.empty(); });
+                output->disposition = (consumed || selected_close) && !context->pass_pair_space
                                           ? BackendBatch::Disposition::Consumed
                                           : BackendBatch::Disposition::Forward;
                 output->context_was_active = was_active;

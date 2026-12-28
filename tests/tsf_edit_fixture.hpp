@@ -24,6 +24,10 @@ struct Store {
   bool refuse_all_writes = false;
   bool mismatch = false;
   unsigned writes = 0;
+  bool unreadable = false;
+  bool empty_read = false;
+  unsigned selection_reads = 0;
+  std::vector<std::wstring> undo;
   bool refuse_selection = false;
   unsigned refused_carets = 0;
 };
@@ -53,12 +57,19 @@ public:
       adjust(store_.selection_start);
       adjust(store_.caret);
     }
+    store_.undo.push_back(store_.text);
     store_.text.replace(start, end - start, text, static_cast<std::size_t>(length));
     end = start + static_cast<std::size_t>(length);
     ++store_.writes;
     return S_OK;
   }
   STDMETHODIMP GetText(TfEditCookie, DWORD, WCHAR *out, ULONG max, ULONG *actual) override {
+    if (store_.empty_read) {
+      *actual = 0;
+      return S_OK;
+    }
+    if (store_.unreadable)
+      return E_FAIL;
     *actual = static_cast<ULONG>(std::min<std::size_t>(max, end - start));
     std::copy_n(store_.text.data() + start, *actual, out);
     if (std::exchange(store_.mismatch, false) && *actual != 0)
@@ -80,19 +91,33 @@ public:
   STDMETHODIMP GetEmbedded(TfEditCookie, REFGUID, REFIID, IUnknown **) override { return E_NOTIMPL; }
   STDMETHODIMP InsertEmbedded(TfEditCookie, DWORD, IDataObject *) override { return E_NOTIMPL; }
   STDMETHODIMP ShiftStart(TfEditCookie, LONG count, LONG *moved, const TF_HALTCOND *) override {
-    if (count < 0)
-      return E_NOTIMPL;
+    if (count < 0) {
+      *moved = (std::max)(count, -static_cast<LONG>(start));
+      start -= static_cast<std::size_t>(-*moved);
+      return S_OK;
+    }
     *moved = (std::min)(count, static_cast<LONG>(end - start));
     start += *moved;
     return S_OK;
   }
-  STDMETHODIMP ShiftEnd(TfEditCookie, LONG, LONG *, const TF_HALTCOND *) override { return E_NOTIMPL; }
+  STDMETHODIMP ShiftEnd(TfEditCookie, LONG count, LONG *moved, const TF_HALTCOND *) override {
+    *moved = (std::min)(count, static_cast<LONG>(store_.text.size() - end));
+    end += *moved;
+    return S_OK;
+  }
   STDMETHODIMP ShiftStartToRange(TfEditCookie, ITfRange *, TfAnchor) override { return E_NOTIMPL; }
   STDMETHODIMP ShiftEndToRange(TfEditCookie, ITfRange *, TfAnchor) override { return E_NOTIMPL; }
   STDMETHODIMP ShiftStartRegion(TfEditCookie, TfShiftDir, BOOL *) override { return E_NOTIMPL; }
   STDMETHODIMP ShiftEndRegion(TfEditCookie, TfShiftDir, BOOL *) override { return E_NOTIMPL; }
-  STDMETHODIMP IsEmpty(TfEditCookie, BOOL *) override { return E_NOTIMPL; }
-  STDMETHODIMP IsEqualStart(TfEditCookie, ITfRange *, TfAnchor, BOOL *) override { return E_NOTIMPL; }
+  STDMETHODIMP IsEmpty(TfEditCookie, BOOL *value) override {
+    *value = start == end;
+    return S_OK;
+  }
+  STDMETHODIMP IsEqualStart(TfEditCookie, ITfRange *other, TfAnchor anchor, BOOL *value) override {
+    auto *range = static_cast<Range *>(other);
+    *value = start == (anchor == TF_ANCHOR_START ? range->start : range->end);
+    return S_OK;
+  }
   STDMETHODIMP IsEqualEnd(TfEditCookie, ITfRange *, TfAnchor, BOOL *) override { return E_NOTIMPL; }
   STDMETHODIMP CompareStart(TfEditCookie, ITfRange *, TfAnchor, LONG *) override { return E_NOTIMPL; }
   STDMETHODIMP CompareEnd(TfEditCookie, ITfRange *, TfAnchor, LONG *) override { return E_NOTIMPL; }
@@ -209,13 +234,38 @@ public:
   unsigned read_async_requests = 0;
   unsigned insertions = 0;
   ITfTextLayoutSink *layout_sink = nullptr;
+  ITfTextEditSink *edit_sink = nullptr;
+  bool refuse_sink = false;
+  void notify_selection() {
+    struct Change final : TestCom<ITfEditRecord> {
+      STDMETHODIMP GetSelectionStatus(BOOL *changed) override {
+        *changed = TRUE;
+        return S_OK;
+      }
+      STDMETHODIMP GetTextAndPropertyUpdates(DWORD, const GUID **, ULONG,
+                                             IEnumTfRanges **) override {
+        return E_NOTIMPL;
+      }
+    } record;
+    if (edit_sink)
+      edit_sink->OnEndEdit(this, 1, &record);
+  }
   STDMETHODIMP AdviseSink(REFIID iid, IUnknown *sink, DWORD *cookie) override {
+    if (iid == IID_ITfTextEditSink && !edit_sink && !refuse_sink) {
+      *cookie = 2;
+      return sink->QueryInterface(IID_PPV_ARGS(&edit_sink));
+    }
     if (iid != IID_ITfTextLayoutSink || layout_sink)
       return E_NOINTERFACE;
     *cookie = 1;
     return sink->QueryInterface(IID_PPV_ARGS(&layout_sink));
   }
-  STDMETHODIMP UnadviseSink(DWORD) override {
+  STDMETHODIMP UnadviseSink(DWORD cookie) override {
+    if (cookie == 2 && edit_sink) {
+      edit_sink->Release();
+      edit_sink = nullptr;
+      return S_OK;
+    }
     if (layout_sink)
       layout_sink->Release();
     layout_sink = nullptr;
@@ -289,8 +339,15 @@ public:
     return true;
   }
   void release_sessions() { admitted_.clear(); }
+  STDMETHODIMP GetEnd(TfEditCookie, ITfRange **out) override {
+    auto *range = new Range(store, true);
+    range->start = range->end = store.text.size();
+    *out = range;
+    return S_OK;
+  }
   STDMETHODIMP GetSelection(TfEditCookie, ULONG, ULONG, TF_SELECTION *out,
                            ULONG *fetched) override {
+    ++store.selection_reads;
     selection.start = store.selection_start;
     selection.end = store.caret;
     *fetched = 1;
@@ -393,7 +450,7 @@ struct EditFixture {
     return eaten != FALSE;
   }
   Key queue(Kind kind, const char *text, std::uint64_t dependency = 0,
-            std::optional<std::uint32_t> cursor = {}) {
+            std::optional<std::uint32_t> cursor = {}, std::string mark = {}, bool motion = false) {
     auto key = entry->semantic.core().own(kind, true);
     require(key.has_value(), "queue admitted key");
     if (kind == Kind::State) {
@@ -401,7 +458,7 @@ struct EditFixture {
     } else {
       require(entry->semantic.core().propose_effect(*key, dependency) == Result::Accepted,
               "queue proposed effect");
-      entry->semantic.enqueue_effect(*key, text, cursor);
+      entry->semantic.enqueue_effect(*key, text, cursor, std::move(mark), motion);
     }
     return *key;
   }
