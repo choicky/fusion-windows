@@ -61,7 +61,9 @@
 
 #include "fusion/backend.hpp"
 #include "fusion/core.hpp"
+#include "fusion/text_utf16.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -77,7 +79,9 @@ namespace fusion::ipc {
 // 11: BindResponse appends a mode byte after acceptance; SendResponse uses bits 1-7 of
 //     the existing activity byte for the independent input-mode code.
 // 12: entry, admission and preceding application-key state.
-inline constexpr std::uint32_t protocol_version = 12;
+// 13: CommitText placement, optional focus rule on entry and a per-stimulus match bit.
+// 14: optional pass-over mark and module-confirmed pair flag on the same commit.
+inline constexpr std::uint32_t protocol_version = 14;
 
 // Size of the Stage 4B response envelope (one host_incarnation field).
 inline constexpr std::size_t response_envelope_size = 8;
@@ -310,7 +314,8 @@ inline void serialize(std::vector<std::uint8_t> &buf, const BackendStimulus &s) 
   detail::write_u32(buf, s.modifiers);
   detail::write_u32(buf, static_cast<std::uint32_t>(s.candidate_index));
   detail::write_u32(buf, static_cast<std::uint32_t>(s.window_rows));
-  detail::write_u8(buf, static_cast<std::uint8_t>(s.preceding));
+  detail::write_u8(buf, static_cast<std::uint8_t>(s.preceding) |
+                           (s.pair_focus_matches ? 0x80 : 0));
 }
 
 inline std::optional<BackendStimulus> deserialize_stimulus(const std::uint8_t *data,
@@ -325,7 +330,7 @@ inline std::optional<BackendStimulus> deserialize_stimulus(const std::uint8_t *d
   auto index_bits = r.read_u32();
   auto window_rows = r.read_u32();
   auto preceding = r.read_u8();
-  if (!preceding || *preceding > static_cast<std::uint8_t>(ApplicationInput::Other))
+  if (!preceding || (*preceding & 0x7f) > static_cast<std::uint8_t>(ApplicationInput::Other))
     return std::nullopt;
   if (!binding || !stimulus_id || !type_byte || !character || !keysym || !modifiers ||
       !index_bits || !window_rows || !r.at_end())
@@ -363,7 +368,8 @@ inline std::optional<BackendStimulus> deserialize_stimulus(const std::uint8_t *d
   s.modifiers = *modifiers;
   s.candidate_index = index;
   s.window_rows = static_cast<std::int32_t>(*window_rows);
-  s.preceding = static_cast<ApplicationInput>(*preceding);
+  s.preceding = static_cast<ApplicationInput>(*preceding & 0x7f);
+  s.pair_focus_matches = (*preceding & 0x80) != 0;
   if (s.preceding != ApplicationInput::None && s.type > BackendStimulus::Type::Return)
     return std::nullopt;
   return s;
@@ -574,7 +580,14 @@ inline void serialize(std::vector<std::uint8_t> &buf, const BackendOperation &op
   }
   if (op.type == BackendOperation::Type::SetPreedit)
     serialize(buf, op.preedit);
-  detail::write_u8(buf, op.original_key ? 1 : 0);
+  // Tags 2 and 3 are mutually exclusive commit placements.
+  const unsigned tag = op.commit_cursor ? 2 : op.pair_left ? 3 : op.original_key ? 1 : 0;
+  detail::write_u8(buf, static_cast<std::uint8_t>(tag | (op.pass_over.empty() ? 0 : 4) |
+                                                  (op.paired_caret ? 8 : 0)));
+  if (!op.pass_over.empty())
+    detail::write_string(buf, op.pass_over);
+  if (op.commit_cursor)
+    detail::write_u32(buf, *op.commit_cursor);
 }
 
 inline std::optional<BackendOperation> deserialize_operation(detail::Reader &r) {
@@ -598,14 +611,51 @@ inline std::optional<BackendOperation> deserialize_operation(detail::Reader &r) 
       return std::nullopt;
     preedit = std::move(*parsed);
   }
-  auto original_key = r.read_u8();
-  if (!original_key)
+  auto flags = r.read_u8();
+  if (!flags || *flags > 15)
     return std::nullopt;
   BackendOperation op;
+  if (*flags & 8) {
+    if ((*flags & 3) != 2)
+      return std::nullopt;
+    op.paired_caret = true;
+    *flags &= 7;
+  }
+  if (*flags & 4) {
+    auto mark = r.read_string();
+    if (*type_byte != static_cast<unsigned>(BackendOperation::Type::CommitText) || *flags == 5 ||
+        !mark || mark->empty() || mark->size() > 4 || !text->ends_with(*mark) ||
+        (*flags == 4 && *text != *mark) ||
+        std::count_if(mark->begin(), mark->end(),
+                      [](unsigned char c) { return (c & 0xc0) != 0x80; }) != 1 ||
+        !utf16_offset_of_utf8_byte(*mark, mark->size()))
+      return std::nullopt;
+    op.pass_over = std::move(*mark);
+    *flags &= 3;
+  }
   op.type = static_cast<BackendOperation::Type>(*type_byte);
   op.text = std::move(*text);
   op.page = std::move(page);
-  op.original_key = *original_key != 0;
+  op.original_key = *flags == 1;
+  if (*flags == 3) {
+    if (op.type != BackendOperation::Type::CommitText || op.text.size() > 8 ||
+        std::count_if(op.text.begin(), op.text.end(),
+                      [](unsigned char c) { return (c & 0xc0) != 0x80; }) != 2 ||
+        !utf16_offset_of_utf8_byte(op.text, op.text.size()))
+      return std::nullopt;
+    op.pair_left = true;
+  }
+  if (*flags == 2) {
+    auto cursor = r.read_u32();
+    if (op.type != BackendOperation::Type::CommitText || !cursor ||
+        !utf16_offset_of_utf8_byte(op.text, *cursor) ||
+        !utf16_offset_of_utf8_byte(op.text, op.text.size()))
+      return std::nullopt;
+    if (op.paired_caret && (utf16_offset_of_utf8_byte(op.text, *cursor) != 1u ||
+                            utf16_offset_of_utf8_byte(op.text, op.text.size()) != 2u))
+      return std::nullopt;
+    op.commit_cursor = *cursor;
+  }
   op.preedit = std::move(preedit);
   return op;
 }
@@ -684,7 +734,10 @@ read_entry(const std::vector<std::uint8_t> &payload) {
 inline std::vector<std::uint8_t> entry_reply(std::optional<EntryState> state) {
   if (!state)
     return {0, 0};
-  return {static_cast<std::uint8_t>(state->active ? 2 : 1), state->mode};
+  std::vector<std::uint8_t> out{static_cast<std::uint8_t>(state->active ? 2 : 1), state->mode};
+  if (state->pair_focus_class)
+    detail::write_string(out, *state->pair_focus_class);
+  return out;
 }
 
 // R76 v11 BindResponse body (after the 8-byte Host incarnation envelope): the acceptance

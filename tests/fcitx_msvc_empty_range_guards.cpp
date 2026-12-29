@@ -6,8 +6,8 @@
 // before Fcitx produced any result:
 //
 //   A. PinyinEngine::handlePunc -> fcitx::utf8::lengthValidated(empty range).
-//      The frontend deliberately does not declare CommitStringWithCursor, so the
-//      engine takes the branch that validates the empty puncAfter.
+//      The cursor-capable frontend no longer takes that branch. Exercise
+//      the empty range directly as well as checking punctuation delivery.
 //   B. PinyinEngine::keyEvent -> QuickPhrase -> QuickPhraseTempMode ->
 //      InputBuffer::type -> fcitx::utf8::UTF8StringViewIter::update(empty range),
 //      for the shipped QuickPhraseTriggerRegex defaults (".(/|@)$",
@@ -26,6 +26,7 @@
 #include "fusion/backend.hpp"
 
 #include <crtdbg.h>
+#include <fcitx-utils/utf8.h>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -118,8 +119,9 @@ private:
   std::uint64_t next_stimulus_ = 1;
 };
 
-// A. Punctuation: PinyinEngine::handlePunc validates the empty puncAfter.
+// A. Empty suffix and the real cursor-capable punctuation path.
 void punctuation_empty_range(Backend &backend) {
+  require(fcitx::utf8::lengthValidated(std::string{}) == 0, "empty punctuation suffix");
   {
     Scenario composing(backend, 801);
     (void)composing.type("nihao");

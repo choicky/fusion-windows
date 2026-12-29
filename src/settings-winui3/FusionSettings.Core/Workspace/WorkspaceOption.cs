@@ -29,6 +29,11 @@ public sealed class WorkspaceOption
     /// <summary>Resolves the field through the schema that owns it, or returns null if absent.</summary>
     public static WorkspaceOption? Bind(SettingsWorkspace workspace, PresentedOptionKey key)
     {
+        if (key.Domain == OptionDomain.Punctuation)
+        {
+            return BindTo(workspace, SettingsTarget.PunctuationOptions, key.Name);
+        }
+
         if (key.Domain == OptionDomain.Global)
         {
             return BindTo(workspace, SettingsTarget.Global, key.Name);
@@ -56,6 +61,7 @@ public sealed class WorkspaceOption
             .Concat(GetKeys(workspace.SnapshotFor(SettingsTarget.Shuangpin), OptionDomain.Pinyin));
         return pinyin.Concat(GetKeys(workspace.SnapshotFor(SettingsTarget.Global), OptionDomain.Global))
             .Concat(GetKeys(workspace.SnapshotFor(SettingsTarget.Presentation), OptionDomain.Presentation))
+            .Concat(GetKeys(workspace.SnapshotFor(SettingsTarget.PunctuationOptions), OptionDomain.Punctuation))
             .Distinct();
     }
 

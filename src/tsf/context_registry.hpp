@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tsf/pair_edit.hpp"
+
 #include "mock_backend.hpp"
 #include "tsf/candidate_view.hpp"
 #include "tsf/com_ptr.hpp"
@@ -79,6 +81,10 @@ struct ContextEntry {
   // R46: the layout-change sink advised on this context, so a layout that arrives after a
   // TS_E_NOLAYOUT probe re-places the page that is already on screen. Cookie only.
   DWORD layout_sink_cookie = 0;
+  DWORD selection_cookie = TF_INVALID_COOKIE;
+  std::shared_ptr<pair_edit::Fresh> fresh;
+  bool own_selection = false;
+  std::uint64_t backspace_losses = 0;
   // R46: one re-probe is enough for one layout. Set when a notification asks for the async
   // session, cleared when that session runs, so a burst of notifications cannot stack a
   // session per notification behind the same popup.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tsf/entry_work.hpp"
+#include "tsf/pair_motion.hpp"
 
 // Stage 2.5 real TSF text service (development proof slice).
 //
@@ -152,9 +153,11 @@ public:
                                       const std::wstring &text, bool &mutated,
                                       const PreeditPresentation *presentation = nullptr);
   // Returns the fusion EditResult observed by the real mutation, and whether an
-  // effect mutation happened (verified by readback) for reconcile purposes.
+  // effect mutation happened (write succeeded) for reconcile purposes.
   fusion::EditResult apply_effect_text(ContextEntry &entry, TfEditCookie ec,
-                                       const std::wstring &text, bool &mutated);
+                                       const std::wstring &text, bool &mutated,
+                                       std::optional<std::size_t> cursor = {},
+                                       bool *positioned = nullptr);
   bool end_composition(ContextEntry &entry, TfEditCookie ec);
   bool clear_composition_text(ContextEntry &entry, TfEditCookie ec);
   bool request_sync_session(ContextEntry &entry, ITfEditSession *session, HRESULT &outer,
@@ -179,6 +182,18 @@ public:
 #endif
   }
 
+#ifdef FUSION_TSF_COM_FIXTURE
+  // No fixture may fall through to system input.
+  PairMotion::Conditions fixture_conditions{};
+  UINT (*fixture_send)(INPUT *, UINT) = nullptr;
+  bool fixture_input = false;
+  void fixture_enqueue(ContextEntry &entry, const SemanticDecision &decision) {
+    enqueue_frontend_work(entry, decision, pair_motion_.begin());
+  }
+  void fixture_pump() { pump_pair_motion(); }
+  OpenPairs &fixture_open() { return open_pairs_; }
+  PairMotion &fixture_pair_motion() { return pair_motion_; }
+#endif
 #ifdef FUSION_R69_FIXTURE
   void fixture_focus(ITfThreadMgr *manager) {
     thread_mgr_ = ComRef<ITfThreadMgr>(manager);
@@ -189,7 +204,8 @@ public:
   void fixture_backend(std::unique_ptr<Backend> backend) { backend_ = std::move(backend); }
   bool fixture_key(ContextEntry &entry, const KeyAction &action) {
     BOOL eaten = FALSE;
-    dispatch_key_action(entry, action, &eaten, true, nullptr);
+    interrupt_motion(false);
+    dispatch_key_action(entry, action, &eaten, true, nullptr, true, pair_motion_.begin());
     refresh_input_indicator();
     return eaten != FALSE;
   }
@@ -199,7 +215,8 @@ private:
   // Shared real-frontend settlement for a key dispatch and a candidate click:
   // enqueue the ordered callbacks, run one synchronous frontend session, apply the
   // natural-forward/PASS answer when a physical key is present (pfEaten nullable).
-  void enqueue_frontend_work(ContextEntry &entry, const SemanticDecision &decision);
+  void enqueue_frontend_work(ContextEntry &entry, const SemanticDecision &decision,
+                             PairMotion::Origin origin);
   bool finish_forwarded_key(ContextEntry &entry, const KeyAction &action, bool policy_allows,
                             bool may_clear_composition);
   // Show, reposition or hide the candidate surface from the controller projection.
@@ -258,7 +275,8 @@ private:
   void request_cleanup_sync(ContextEntry &entry);
   // Existing key path, entered after the physical event has been classified.
   void dispatch_key_action(ContextEntry &entry, const KeyAction &action, BOOL *pfEaten,
-                           bool policy_allows, const char *mod, bool entry_ready = true);
+                           bool policy_allows, const char *mod, bool entry_ready = true,
+                           PairMotion::Origin origin = {});
   // Enqueue a forwarded physical character on the document FIFO.
   void write_forwarded_character(ContextEntry &entry, char32_t character);
   void handle_owned_state(ContextEntry &entry, const SemanticDecision &decision);
@@ -309,6 +327,33 @@ private:
   // arm, destroyed before the activation ends. `GWLP_USERDATA` is this service, so the window is
   // never left alive with a pointer to a released one (DestroyWindow also drops its posted
   // messages). 0 while no deferred work has ever been armed on this activation.
+  PairMotion pair_motion_;
+  OpenPairs open_pairs_;
+  std::optional<PairMotion::Target> fresh_candidate_;
+  bool pair_backspace(ContextEntry &entry, bool execute);
+  bool own_arrow(ITfContext *context, WPARAM key, LPARAM flags, bool release);
+  void interrupt_motion(bool focus);
+  void check_open_pairs(ContextEntry &entry, Binding binding);
+  void observe_application_key(ContextEntry &entry, const KeyAction &action);
+  struct Press {
+    WPARAM key;
+    LPARAM flags;
+    LONG time;
+    bool operator==(const Press &) const = default;
+  };
+  std::optional<Press> counted_;
+  void remember_pair(ContextEntry &entry, TfEditCookie ec, const std::wstring &text);
+  static constexpr UINT pair_message = WM_APP + 3;
+  static constexpr UINT_PTR pair_timer = 1;
+  void pump_pair_motion();
+  enum class Placement { Write, Wait, Passed };
+  bool prepare_close(ContextEntry &entry, TfEditCookie ec, Key key, std::optional<Key> &reset);
+  Placement try_right(ContextEntry &entry, TfEditCookie ec, const PairMotion::Target &target,
+                      const std::wstring &mark, const PendingWork &work,
+                      std::optional<Ticket> &ticket);
+  PairMotion::Result send_motion(std::optional<Ticket> *ticket = nullptr);
+  bool waiting_for_right(const ContextEntry &entry) const;
+  PairMotion::Conditions pair_conditions(const PairMotion::Target &target);
   HWND deferred_reset_window_ = nullptr;
   bool handling_key_ = false; // reentrancy guard (D072 §7.5)
   // Diagnostics only: how many context teardowns had to record unresolved

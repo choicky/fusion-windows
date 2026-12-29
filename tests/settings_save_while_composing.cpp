@@ -568,6 +568,14 @@ void check_application_state() {
       require(state.has_value(), "real entry");
       return state->active;
     };
+    // This case checks alternating quote state across an English visit.
+    constexpr char punctuation[] = "fcitx://config/addon/punctuation";
+    require(host.settings_get_config(punctuation, snapshot, error) == SettingsStatus::Ok,
+            "save the shared fixture's pairing preference");
+    const auto previous_punctuation = snapshot.values;
+    require(host.settings_set_config(punctuation,
+                                     value_tree("TypePairedPunctuationsTogether", "False"),
+                                     snapshot, error) == SettingsStatus::Ok, "select alternating quotes");
     BackendStimulus quote{d.binding, 0, BackendStimulus::Type::Character, '"'};
     quote.keysym = '"';
     require(Driver::committed(d.send(quote)) == "“", "open quotation before entry");
@@ -592,6 +600,9 @@ void check_application_state() {
     require(released.context_was_active && mode(d.binding),
             "manual Shift remains active across repeat focus events");
     require(Driver::committed(d.send(quote)) == "”", "quotation closes across English entry");
+    require(host.settings_set_config(punctuation, previous_punctuation, snapshot, error) ==
+                SettingsStatus::Ok && snapshot.values == previous_punctuation,
+            "restore the shared fixture's pairing preference");
     auto save_rules = [&] {
       require(host.settings_set_config(ipc::application_uri, update(host, policy), snapshot, error) ==
                   SettingsStatus::Ok, "change rules");

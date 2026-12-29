@@ -247,15 +247,18 @@ bool SemanticController::prepare_entry(EntryFacts facts, bool from_key) {
   const auto link = link_status();
   const auto epoch = mode_epoch_;
   facts.pending |= !pending_.empty() || engine_has_composition_work();
+  pair_focus_class_.reset();
   const auto state = real_backend_->enter(core_.binding(), facts);
   if (!state || epoch != mode_epoch_ || !semantic_ready())
     return false;
+  pair_focus_class_ = state->pair_focus_class;
   cached_mode_ = CachedMode{state->active, link.host_incarnation, link.connection_generation};
   record_bind_mode_sample(state->mode, link);
   return true;
 }
 
 void SemanticController::fence_previous_incarnation() {
+  pair_focus_class_.reset();
   stale_projection_ = true;
   // Host-provided semantic projection from the previous incarnation must never
   // become current STATE for the new one (D072 §23 "zero stale resurrection").
@@ -659,7 +662,7 @@ bool SemanticController::begin_candidate_cursor(int step, SemanticDecision &deci
   return decision.route != SemanticDecision::Route::FailOpen;
 }
 
-void SemanticController::dispatch_real(const BackendStimulus &stimulus,
+void SemanticController::dispatch_real(BackendStimulus stimulus,
                                        SemanticDecision &decision, bool claimed_in_t) {
   auto *sample = KeySample::current;
   const auto start = sample ? sample->clock() : 0;
@@ -668,6 +671,10 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   const LinkStatus indicator_link_before = real_backend_->link_status();
   const std::uint64_t indicator_session_before = real_backend_->session_id();
   const std::uint64_t indicator_epoch_before = mode_epoch_;
+  // The Host chooses the rule. Sample the focused class anew for each key
+  // and candidate dispatch, even when a tab switch caused no TSF entry.
+  stimulus.pair_focus_matches = pair_focus_class_ && !pair_focus_class_->empty() &&
+                                pair_target_matches();
   const auto batch = real_backend_->send(stimulus);
   if (sample)
     sample->finish_send(start, batch.transport_generated);
@@ -768,8 +775,8 @@ void SemanticController::dispatch_real(const BackendStimulus &stimulus,
   // natively (R36 Return, R37 the editing keys, R44 the number keys). So when the engine
   // itself answers ForwardKey for a key that carries a printable character, the shell
   // delivers that character — the same character the Linux frontend would have passed to
-  // the application. Nothing is synthesized: it is the key the user pressed, at the position
-  // the engine left the document.
+  // the application. This path never synthesizes input. D098 permits only a separate,
+  // guarded pair motion in TextService.
   //
   // Only for a key T claimed, and only when this context was already active: a key T leaves
   // alone (a digit, an idle editing key) keeps the route it had, the key that first activates
@@ -1163,7 +1170,9 @@ void SemanticController::enqueue_state(Key key, std::string text,
   pending_.push_back(PendingWork{Kind::State, key, std::move(text), std::move(preedit)});
 }
 
-void SemanticController::enqueue_effect(Key key, std::string text) {
+void SemanticController::enqueue_effect(Key key, std::string text,
+                                        std::optional<std::uint32_t> cursor, std::string pass_over,
+                                        bool motion) {
   const bool live =
       std::any_of(core_.records().begin(), core_.records().end(), [&](const Record &record) {
         return record.key == key && record.key.binding == core_.binding() &&
@@ -1174,7 +1183,8 @@ void SemanticController::enqueue_effect(Key key, std::string text) {
   if (std::any_of(pending_.begin(), pending_.end(),
                   [&](const PendingWork &w) { return w.key == key; }))
     return;
-  pending_.push_back(PendingWork{Kind::Effect, key, std::move(text)});
+  pending_.push_back(
+      PendingWork{Kind::Effect, key, std::move(text), {}, cursor, std::move(pass_over), motion});
 }
 
 void SemanticController::settle_queued_states(EditResult observed) {

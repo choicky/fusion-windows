@@ -28,6 +28,7 @@ public enum SettingsTarget
     /// The official Fcitx zh_CN punctuation subconfiguration, owned by the punctuation addon.
     /// </summary>
     Punctuation,
+    PunctuationOptions,
 }
 
 /// <summary>
@@ -64,6 +65,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
     /// value; this window only edits it through the Host.
     /// </summary>
     public const string PresentationUri = "fcitx://config/candidate-presentation";
+    public const string PunctuationOptionsUri = "fcitx://config/addon/punctuation";
 
     /// <summary>
     /// The official sub-configuration URI used by Fcitx's own controller for the punctuation
@@ -301,6 +303,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
     public SettingsSnapshot? GlobalSnapshot { get; private set; }
 
     public SettingsSnapshot? PresentationSnapshot { get; private set; }
+    public SettingsSnapshot? PunctuationOptionsSnapshot { get; private set; }
 
     public SettingsSnapshot? PunctuationSnapshot { get; private set; }
 
@@ -309,6 +312,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
     public SettingsDraft? GlobalDraft { get; private set; }
 
     public SettingsDraft? PresentationDraft { get; private set; }
+    public SettingsDraft? PunctuationOptionsDraft { get; private set; }
 
     public SettingsDraft? PunctuationDraft { get; private set; }
 
@@ -329,6 +333,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         SettingsTarget.Shuangpin => ShuangpinSnapshot,
         SettingsTarget.Global => GlobalSnapshot,
         SettingsTarget.Presentation => PresentationSnapshot,
+        SettingsTarget.PunctuationOptions => PunctuationOptionsSnapshot,
         SettingsTarget.Punctuation => PunctuationSnapshot,
         _ => null,
     };
@@ -337,6 +342,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
     {
         SettingsTarget.Global => GlobalDraft,
         SettingsTarget.Presentation => PresentationDraft,
+        SettingsTarget.PunctuationOptions => PunctuationOptionsDraft,
         SettingsTarget.Punctuation => PunctuationDraft,
         SettingsTarget.Pinyin => PinyinDraft,
         SettingsTarget.Shuangpin => PinyinDraft,
@@ -378,6 +384,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
     public int PendingChangeCount =>
         (PinyinDraft?.PendingPaths.Count ?? 0) + (GlobalDraft?.PendingPaths.Count ?? 0) +
         (PresentationDraft?.PendingPaths.Count ?? 0) +
+        (PunctuationOptionsDraft?.PendingPaths.Count ?? 0) +
         Math.Max(PunctuationRowsDirty ? 1 : 0, PunctuationDraft?.PendingPaths.Count ?? 0) +
         (Methods?.HasChanges == true ? 1 : 0) + (CustomPhrases?.HasChanges == true ? 1 : 0) +
         (QuickPhrases?.HasChanges == true ? 1 : 0) + (Applications?.HasChanges == true ? 1 : 0) +
@@ -499,6 +506,12 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
             {
                 return Fail(presentation.Status, presentation.Error);
             }
+            var punctuationOptions = await _client.GetConfigAsync(PunctuationOptionsUri, cancellationToken)
+                .ConfigureAwait(true);
+            if (!punctuationOptions.IsOk)
+            {
+                return Fail(punctuationOptions.Status, punctuationOptions.Error);
+            }
 
             var punctuation = await _client.GetConfigAsync(PunctuationUri, cancellationToken)
                 .ConfigureAwait(true);
@@ -518,6 +531,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
             var incarnation = pinyin.HostIncarnation;
             if (shuangpin.HostIncarnation != incarnation || global.HostIncarnation != incarnation ||
                 presentation.HostIncarnation != incarnation ||
+                punctuationOptions.HostIncarnation != incarnation ||
                 punctuation.HostIncarnation != incarnation ||
                 methods.HostIncarnation != incarnation)
             {
@@ -533,6 +547,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
             ShuangpinSnapshot = shuangpin.Value;
             GlobalSnapshot = global.Value;
             PresentationSnapshot = presentation.Value;
+            PunctuationOptionsSnapshot = punctuationOptions.Value;
             PunctuationSnapshot = punctuation.Value;
 
             if (recreateDrafts)
@@ -541,6 +556,8 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
                 GlobalDraft = SettingsDraft.FromSnapshot(ConfigIdentity.ForUri(GlobalUri), global.Value!);
                 PresentationDraft = SettingsDraft.FromSnapshot(
                     ConfigIdentity.ForUri(PresentationUri), presentation.Value!);
+                PunctuationOptionsDraft = SettingsDraft.FromSnapshot(
+                    ConfigIdentity.ForUri(PunctuationOptionsUri), punctuationOptions.Value!);
                 PunctuationDraft = SettingsDraft.FromSnapshot(
                     ConfigIdentity.ForUri(PunctuationUri), punctuation.Value!);
                 Methods = new ImListDraft(methods.Value!);
@@ -553,6 +570,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
                 PinyinDraft?.RefreshBaseline(pinyin.Value!);
                 GlobalDraft?.RefreshBaseline(global.Value!);
                 PresentationDraft?.RefreshBaseline(presentation.Value!);
+                PunctuationOptionsDraft?.RefreshBaseline(punctuationOptions.Value!);
                 PunctuationDraft?.RefreshBaseline(punctuation.Value!);
                 MergeMethods(methods.Value!);
             }
@@ -772,6 +790,7 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
         PinyinDraft?.RevertAll();
         GlobalDraft?.RevertAll();
         PresentationDraft?.RevertAll();
+        PunctuationOptionsDraft?.RevertAll();
         PunctuationDraft?.RevertAll();
         ResetPunctuationRowsFromDraft();
         Methods?.Revert();
@@ -1001,6 +1020,15 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
             Record(reports, busy, SavePage.Presentation, await SaveConfigurationAsync(
                 PresentationUri, SettingsTarget.Presentation, presentationDraft.BuildChangeSet(),
                 presentationDraft.PendingPaths.ToHashSet(StringComparer.Ordinal), "候选窗口",
+                cancellationToken).ConfigureAwait(true));
+        }
+
+        if (Wants(only, PresentationMap.PhrasePunctuation) &&
+            PunctuationOptionsDraft is { HasChanges: true } options)
+        {
+            Record(reports, busy, PresentationMap.PhrasePunctuation, await SaveConfigurationAsync(
+                PunctuationOptionsUri, SettingsTarget.PunctuationOptions, options.BuildChangeSet(),
+                options.PendingPaths.ToHashSet(StringComparer.Ordinal), PresentationMap.PhrasePunctuation,
                 cancellationToken).ConfigureAwait(true));
         }
 
@@ -1249,6 +1277,9 @@ public sealed partial class SettingsWorkspace : INotifyPropertyChanged
                 break;
             case SettingsTarget.Presentation:
                 PresentationSnapshot = snapshot;
+                break;
+            case SettingsTarget.PunctuationOptions:
+                PunctuationOptionsSnapshot = snapshot;
                 break;
             case SettingsTarget.Punctuation:
                 PunctuationSnapshot = snapshot;

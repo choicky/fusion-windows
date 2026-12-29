@@ -169,6 +169,8 @@ struct EntryFacts {
 struct EntryState {
   bool active = false; // admission, independent of the display observation
   std::uint8_t mode = 0;
+  // Only for clients eligible for a post-commit Left. Empty means process alone.
+  std::optional<std::string> pair_focus_class;
 };
 
 struct BackendStimulus {
@@ -222,6 +224,7 @@ struct BackendStimulus {
   // five and hiding two of them.
   std::int32_t window_rows = 0;
   ApplicationInput preceding = ApplicationInput::None;
+  bool pair_focus_matches = false;
 };
 
 // Mirror of the Fcitx page contract (fcitx::CandidateLayoutHint, candidatelist.h)
@@ -384,6 +387,11 @@ struct BackendOperation {
   // Set only for SetPreedit from a frontend that observes the fcitx::Text contract.
   // Absent means plain text with the caret at its end (Mock Backend, test doubles).
   std::optional<FormattedPreedit> preedit;
+  // CommitText only. UTF-8 byte boundary, like preedit. Absent means at the end.
+  std::optional<std::uint32_t> commit_cursor;
+  std::string pass_over;     // Shared punctuation module result, one closing mark or empty.
+  bool paired_caret = false; // Only a module-confirmed pair can arm Backspace.
+  bool pair_left = false; // CommitText at end, one conditional Left after settlement
 };
 // R76: compact input-mode code carried beside the legacy activity Boolean. Defined once
 // here at the lowest shared layer so the Host (engine-loop sample) and the TIP (display
@@ -679,6 +687,8 @@ struct FcitxBackendOptions {
   // refusals with whether the binding already exists and the live context count.
   // The observer must return without throwing. Null disables the notification.
   void (*on_bind_refused)(bool already_bound, std::size_t live_contexts) noexcept = nullptr;
+  // Optional process-name source for isolated engine fixtures. Production uses the pipe PID.
+  std::string (*fixture_executable)(std::uint64_t context) = nullptr;
 };
 FUSION_FCITX_API std::unique_ptr<Backend> make_fcitx_backend(FcitxBackendOptions options = {});
 } // namespace fusion

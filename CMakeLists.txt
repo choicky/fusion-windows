@@ -180,7 +180,7 @@ if(BUILD_TESTING)
       add_test(NAME stage3c_client COMMAND stage3c)
     endif()
 
-    # R76 protocol 12 on private pipes. Only the full build also samples the engine.
+    # R76 protocol 14 on private pipes. Only the full build also samples the engine.
     add_executable(r76_wire_modes
       tests/r76_wire_modes.cpp
       src/ipc/pipe_client.cpp
@@ -301,7 +301,7 @@ if(BUILD_TESTING)
       "${FUSION_GENERATED_INCLUDE_DIR}")
     target_compile_features(candidate_refresh PRIVATE cxx_std_20)
     target_compile_definitions(candidate_refresh PRIVATE FUSION_WITH_FCITX5 FUSION_R69_FIXTURE
-      UNICODE _UNICODE)
+      FUSION_TSF_COM_FIXTURE UNICODE _UNICODE)
     target_compile_options(candidate_refresh PRIVATE /W4 /WX /utf-8)
     if(FUSION_WITH_FCITX5)
       target_link_libraries(candidate_refresh PRIVATE MockBackend FusionFcitxHost ole32 advapi32
@@ -311,7 +311,7 @@ if(BUILD_TESTING)
       target_link_libraries(candidate_refresh PRIVATE MockBackend ole32 advapi32 user32 gdi32)
     endif()
     add_test(NAME candidate_refresh_ownership COMMAND candidate_refresh ownership)
-    foreach(mode dpi_key dpi_action reverse posted two_changes feedback burst)
+    foreach(mode dpi_key dpi_action reverse posted two_changes feedback burst pair_typing)
       add_test(NAME candidate_refresh_${mode} COMMAND candidate_refresh ${mode})
     endforeach()
 
@@ -319,6 +319,7 @@ if(BUILD_TESTING)
 
   if(FUSION_WITH_FCITX5)
     add_test(NAME candidate_refresh_grouping COMMAND candidate_refresh grouping)
+    add_test(NAME candidate_refresh_engine_pair COMMAND candidate_refresh engine_pair)
 
     # The enhanced Chinese runtime inside the Host: the packed English lexicon supplies a
     # candidate for a Latin word and commits it, a Chinese syllable still commits the
@@ -447,10 +448,10 @@ if(BUILD_TESTING)
     # cmake/patches/fcitx5-msvc.patch (fcitx-utils/utf8.h). Drives the real Fcitx
     # engine directly; it does not exercise or change TSF key admission.
     add_executable(fcitx_msvc_empty_range_guards tests/fcitx_msvc_empty_range_guards.cpp)
-    target_include_directories(fcitx_msvc_empty_range_guards PRIVATE include)
+    target_include_directories(fcitx_msvc_empty_range_guards PRIVATE include cmake/fcitx-native/compat)
     target_compile_features(fcitx_msvc_empty_range_guards PRIVATE cxx_std_20)
     target_compile_options(fcitx_msvc_empty_range_guards PRIVATE /W4 /WX /utf-8)
-    target_link_libraries(fcitx_msvc_empty_range_guards PRIVATE FusionFcitxHost)
+    target_link_libraries(fcitx_msvc_empty_range_guards PRIVATE FusionFcitxHost Fcitx5::Utils)
     add_test(NAME fcitx_msvc_empty_range_guards COMMAND fcitx_msvc_empty_range_guards)
   elseif(WIN32 AND MSVC AND FUSION_TIP_IPC)
     include(cmake/R69Tests.cmake)
@@ -672,7 +673,7 @@ if(BUILD_TESTING)
     target_include_directories(tsf_orchestration PRIVATE "${FUSION_GENERATED_INCLUDE_DIR}")
     target_compile_definitions(tsf_orchestration PRIVATE FUSION_TSF_COM_FIXTURE UNICODE _UNICODE)
     target_link_libraries(tsf_orchestration PRIVATE ole32 advapi32 user32 gdi32)
-    foreach(test commit_after_refused_preedit commit_after_refused_start commit_cleanup async_order
+    foreach(test commit_after_refused_preedit commit_after_refused_start commit_cleanup async_order paired_commit
                  refused_selection_settext refused_selection_getrange
                  termination_preserving_cleanup termination_clearing_cleanup)
       add_test(NAME tsf_orchestration_${test} COMMAND tsf_orchestration ${test})
@@ -842,6 +843,18 @@ if(BUILD_TESTING)
       # Use the actual policy from build-native's source tree, only in the test.
       set(FUSION_PINYIN_SOURCE "${FUSION_FCITX5_ROOT}/../upstream/fcitx5-chinese-addons/im/pinyin"
           CACHE PATH "Pinned pinyin source directory for the Windows symbol test")
+      # Test data comes from the pinned module. No pair table in the TIP.
+      set(pair_source "${FUSION_PINYIN_SOURCE}/../../modules/punctuation/punctuation.cpp")
+      if(EXISTS "${pair_source}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${pair_source}")
+        file(READ "${pair_source}" pair_module)
+        string(REGEX MATCH "constexpr MarkPair pairs\\[\\] = [^;]+" pair_table "${pair_module}")
+        if(NOT pair_table)
+          message(FATAL_ERROR "Cannot locate the pinned punctuation pairs")
+        endif()
+        file(CONFIGURE OUTPUT "${FUSION_GENERATED_INCLUDE_DIR}/pair_fixture.inc" CONTENT "${pair_table};" @ONLY)
+        target_compile_definitions(tsf_orchestration PRIVATE FUSION_PAIR_TABLE_TEST)
+      endif()
       if(EXISTS "${FUSION_PINYIN_SOURCE}/symbolplacement.cpp")
         target_link_libraries(candidate_emoji PRIVATE dwrite)
         target_sources(candidate_emoji PRIVATE "${FUSION_PINYIN_SOURCE}/symbolplacement.cpp")

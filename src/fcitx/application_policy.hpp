@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <windows.h>
 
@@ -43,6 +44,36 @@ inline constexpr Terminal terminals[] = {
     {"kitty_portable.exe", "KiTTY"},
     {"Hyper.exe", "Hyper"},
 };
+
+enum class PairMode { Off, Caret, Left };
+
+struct PairRule {
+  PairMode mode = PairMode::Off;
+  std::string_view focus_class;
+
+  PairMode resolve(bool matches) const {
+    return focus_class.empty() || matches ? mode : PairMode::Off;
+  }
+};
+
+// Input is the normalized executable identity. Only the Host owns this list.
+inline PairRule pair_rule(std::wstring_view key) {
+  static constexpr struct {
+    std::wstring_view process;
+    PairRule rule;
+  } rules[] = {
+      {L"notepad.exe", {PairMode::Caret, {}}},
+      {L"winword.exe", {PairMode::Caret, {}}},
+      {L"code.exe", {PairMode::Left, {}}},
+      {L"foxitpdfreader.exe", {PairMode::Left, {}}},
+      {L"wps.exe", {PairMode::Left, "_WwG"}},
+      {L"wxwork.exe", {PairMode::Left, "WeWorkWindow"}},
+  };
+  for (const auto &item : rules)
+    if (item.process == key)
+      return item.rule;
+  return {};
+}
 
 inline std::wstring identity(const std::string &name) {
   if (name.empty() || name.size() > 4 * 255 ||

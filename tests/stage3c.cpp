@@ -53,8 +53,8 @@ struct Document {
   std::string committed, preedit;
   void apply(SemanticController &controller, const SemanticDecision &decision) {
     for (const auto &work : decision.frontend) {
-      std::cout << "callback " << static_cast<int>(work.operation.type) << " ["
-                << work.operation.text << "] seq=" << work.key.sequence << '\n';
+      std::cout << "callback " << static_cast<int>(work.operation.type)
+                << " seq=" << work.key.sequence << '\n';
       if (work.operation.type == BackendOperation::Type::SetPreedit) {
         preedit = work.operation.text;
         require(controller.settle_state(work.key, EditResult::AppliedReadback) == Result::Accepted,
@@ -166,7 +166,37 @@ void state_only_routing() {
               cleanups == 1 && drains == 0,
           "pending fail-open cleanup fences the forwarded command");
 }
+void reconnect_after_close() {
+  CallbackBackend backend;
+  backend.link = {LinkState::Established, 1, 1};
+  backend.next.disposition = BackendBatch::Disposition::Consumed;
+  backend.next.operations = {{BackendOperation::Type::CommitText, "】"},
+                             {BackendOperation::Type::SetPreedit, ""}};
+  backend.next.operations.front().pass_over = "】";
+  SemanticController controller(975, 64, backend);
+  const auto d = controller.begin_key(physical('1'), true);
+  require(d.frontend.size() == 2, "one marked effect and its empty reset");
+  const auto effect = d.frontend.front().key;
+  const auto state = d.frontend.back().key;
+  controller.enqueue_effect(effect, "】", {}, "】", true);
+  controller.enqueue_state(state, "");
+  auto ticket = controller.open_effect(effect);
+  require(ticket &&
+              controller.settle_effect(*ticket, EditResult::AppliedReadback) == Result::Accepted,
+          "settle close first");
+  backend.link = {LinkState::Established, 2, 2};
+  (void)controller.prepare_entry({}, true);
+  require(
+      controller.semantic_ready() && controller.pending().size() == 1 &&
+          !controller.open_effect(effect) && controller.state_applicable(state) &&
+          controller.settle_front_state(state, EditResult::AppliedReadback) == Result::Accepted &&
+          !controller.state_applicable(state) && controller.pending().empty() && backend.sent == 1,
+      "rebind between the two ledger entries never replays either one");
+  controller.destroy();
+}
+
 void fallback() {
+  reconnect_after_close();
   CallbackBackend backend;
   backend.next.disposition = BackendBatch::Disposition::Consumed;
   backend.next.operations = {{BackendOperation::Type::CommitText, "first"},
@@ -1292,20 +1322,103 @@ int main() {
                 "a declined symbol was not delivered as itself");
         symbols.destroy();
       }
+      {
+        FcitxBackendOptions options;
+        options.fixture_executable = [](std::uint64_t id) {
+          return std::string(id == 973 ? "wps.exe" : "notepad.exe");
+        };
+        auto server = make_fcitx_backend(options);
+        SemanticController editor(973, 64, *server);
+        static std::string_view focused;
+        static unsigned reads;
+        editor.set_pair_focus_reader([](std::string_view expected) {
+          ++reads;
+          return expected == "_WwG" && focused == expected;
+        });
+        require(editor.prepare_entry({}, true), "one WPS entry");
+        Document pair_document;
+        for (auto name : {"_WwG", "EXCEL7", "_WwG", "EXCEL6", "Chrome_WidgetWin_0", "_wwg", ""}) {
+          focused = name;
+          const bool writer = focused == "_WwG";
+          auto check = [&](const SemanticDecision &d) {
+            const auto commit = std::find_if(d.frontend.begin(), d.frontend.end(), [](const auto &w) {
+              return w.operation.type == BackendOperation::Type::CommitText;
+            });
+            require(commit != d.frontend.end() && commit->operation.pair_left == writer &&
+                        !commit->operation.commit_cursor, "only Writer requests Left");
+            pair_document.apply(editor, d);
+            (void)editor.finish_pass();
+            require(editor.pair_idle(), "no composition after punctuation");
+          };
+          const auto before = reads;
+          check(editor.begin_key(symbol_key('('), true));
+          focused = writer ? "EXCEL7" : "_WwG";
+          pair_document.apply(editor, editor.begin_key(symbol_key('['), true));
+          focused = name;
+          check(editor.begin_candidate_action(CandidateAction::Select, 0));
+          require(reads == before + 3, "read once per key and again on candidate choice");
+        }
+        focused = "_WwG";
+        pair_document.apply(editor, editor.begin_key(physical('n'), true));
+        pair_document.apply(editor, editor.begin_key(physical('i'), true));
+        const auto combined = editor.begin_key(symbol_key('('), true);
+        require(combined.frontend.size() >= 2 &&
+                    std::count_if(combined.frontend.begin(), combined.frontend.end(),
+                                  [](const auto &w) { return w.operation.pair_left; }) == 1,
+                "only last effect requests Left after word");
+        pair_document.apply(editor, combined);
+        require(editor.pair_idle(), "no composition after combined commit");
+        auto check_close = [&](const SemanticDecision &d) {
+          require(!d.frontend.empty() && d.frontend.back().operation.pass_over == "）",
+                  "closing mark is the final FIFO operation");
+          pair_document.apply(editor, d);
+          require(editor.pair_idle(), "no composition after closing mark");
+        };
+        check_close(editor.begin_key(symbol_key(')'), true));
+        pair_document.apply(editor, editor.begin_key(physical('n'), true));
+        pair_document.apply(editor, editor.begin_key(physical('i'), true));
+        check_close(editor.begin_key(symbol_key(')'), true));
+        SemanticController caret(974, 64, *server);
+        require(caret.prepare_entry({}, true), "one caret entry");
+        for (auto *client : {&editor, &caret}) {
+          require(client->uses_pair_motion() == (client == &editor), "distinct placement modes");
+          for (int via = 0; via < 3; ++via) {
+            pair_document.apply(*client, client->begin_key(symbol_key(']'), true));
+            const auto choice = via == 0
+                                    ? client->begin_candidate_action(CandidateAction::Select, 0)
+                                    : client->begin_key(symbol_key(via == 1 ? '1' : ' '), true);
+            require(!pair_document.preedit.empty() && choice.frontend.size() == 2 &&
+                        choice.frontend.front().operation.pass_over == "】" &&
+                        choice.frontend.back().operation.type ==
+                            BackendOperation::Type::SetPreedit &&
+                        choice.frontend.back().operation.text.empty() && !choice.forward,
+                    "candidate close replaces active preedit then clears projection");
+            pair_document.apply(*client, choice);
+            require(client->pair_idle(), "no composition after candidate close");
+          }
+        }
+        caret.destroy();
+        editor.destroy();
+      }
       // (d) The engine still owns the punctuation it maps: the same key produces the
       // official full-width character, and the shell adds nothing to it.
       const struct {
         char key;
         const char *expected;
-      } punctuated[] = {{',', "，"}, {'.', "。"}, {'?', "？"}, {':', "："}, {'(', "（"}};
+      } punctuated[] = {{',', "，"}, {'.', "。"}, {'?', "？"}, {':', "："}, {'(', "（）"}};
       for (const auto &row : punctuated) {
-        auto symbol_backend = make_fcitx_backend();
+        FcitxBackendOptions options;
+        options.fixture_executable = [](std::uint64_t) { return std::string("notepad.exe"); };
+        auto symbol_backend = make_fcitx_backend(options);
         SemanticController symbols(972, 64, *symbol_backend);
         Document symbol_doc;
         auto d = symbols.begin_key(symbol_key(row.key), true);
         symbol_doc.apply(symbols, d);
         (void)symbols.finish_pass();
-        std::cout << "punctuated " << row.key << "=[" << symbol_doc.committed << "]\n";
+        if (row.key == '(')
+          require(std::any_of(d.frontend.begin(), d.frontend.end(), [](const auto &work) {
+                    return work.operation.commit_cursor == 3u;
+                  }), "opening punctuation carries an interior caret");
         require(d.eaten && symbol_doc.committed == row.expected,
                 "the engine no longer converts punctuation the way it did");
         symbols.destroy();
@@ -1641,7 +1754,10 @@ int main() {
       require(press.forward && press.frontend.empty(), "the engine did not hand the Shift back");
       release.release = true;
       require(english.routes_release(release), "a lone Shift release is relayed");
-      english_doc.apply(english, english.release_key(release));
+      const auto toggle = english.release_key(release);
+      require(toggle.backend_session_id && !toggle.transport_generated && toggle.forward,
+              "genuine composing toggle can forward the release");
+      english_doc.apply(english, toggle);
       require(english.raw_buffer().empty(), "the toggle left a projection");
       // The first letter after the toggle is the one that carries the answer: the engine is now
       // in its off state and hands the character back, while the cached mode still says the key
@@ -1687,7 +1803,11 @@ int main() {
       const auto press_back = english.begin_key(back_release, true);
       require(press_back.frontend.empty(), "the returning Shift press produced callbacks");
       back_release.release = true;
-      english_doc.apply(english, english.release_key(back_release));
+      const auto toggle_back = english.release_key(back_release);
+      require(toggle_back.backend_session_id && !toggle_back.transport_generated &&
+                  toggle_back.forward,
+              "genuine idle toggle can forward the release");
+      english_doc.apply(english, toggle_back);
       require(english.engine_has_work_for(letter),
               "the engine's on state was not learned back from its own batch");
       const auto before = english_doc.committed.size();

@@ -6,7 +6,8 @@
 // assertion about a save also checks the canonical Fcitx data file: an in-memory readback
 // alone would not prove that anything was stored.
 
-#include "fusion/backend.hpp"
+#include "fusion/ipc_protocol.hpp"
+#include "fusion/settings_protocol.hpp"
 
 #include <aclapi.h>
 #include <windows.h>
@@ -265,9 +266,18 @@ public:
   Scenario(const Scenario &) = delete;
   Scenario &operator=(const Scenario &) = delete;
 
-  BackendBatch character(char value) {
+  std::optional<EntryState> enter() { return backend_->enter(binding_, {}); }
+  void reset() { require(backend_->reset(binding_), "fixture reset"); }
+  BackendBatch special(BackendStimulus::Type type, std::uint32_t symbol) {
+    BackendStimulus stimulus{binding_, next_stimulus_++, type};
+    stimulus.keysym = symbol;
+    return backend_->send(stimulus);
+  }
+
+  BackendBatch character(char value, bool matches = false) {
     BackendStimulus stimulus{binding_, next_stimulus_++, BackendStimulus::Type::Character,
                              value};
+    stimulus.pair_focus_matches = matches;
     return backend_->send(stimulus);
   }
 
@@ -276,6 +286,115 @@ private:
   Binding binding_;
   std::uint64_t next_stimulus_ = 1;
 };
+
+std::string executable(std::uint64_t context) {
+  switch (context) {
+  case 483:
+  case 484:
+    return "NoTePaD.ExE";
+  case 485:
+    return "WINWORD.EXE";
+  case 490:
+    return "cOdE.ExE";
+  case 491:
+    return "FoxitPDFReader.exe";
+  case 492:
+    return "WPS.exe";
+  case 493:
+    return "WXWork.exe";
+  case 494:
+    return "excel.exe";
+  case 495:
+    return "msedge.exe";
+  case 496:
+    return "FoxitPDFEditor.exe";
+  case 497:
+    return "unknown.exe";
+  default:
+    return {};
+  }
+}
+
+void application_pairs(Backend &backend) {
+  for (int id = 490; id <= 498; ++id) {
+    Scenario app(backend, id);
+    const auto state = app.enter();
+    require(state.has_value(), "enter application fixture");
+    const std::string expected = id == 492 ? "_WwG" : id == 493 ? "WeWorkWindow" : "";
+    if (id < 494)
+      require(state->pair_focus_class == expected, "exact focus requirement");
+    else
+      require(!state->pair_focus_class, "off does not request window facts");
+    for (bool matches : {true, false, true}) {
+      const bool left = id < 492 || (id < 494 && matches);
+      const auto batch = app.character('(', matches);
+      const auto close = app.character(')', matches);
+      require(std::count_if(close.operations.begin(), close.operations.end(),
+                            [](const auto &op) { return op.pass_over == "）"; }) == int(left),
+              "only listed application and matching class receive a closing mark");
+      require(last_commit(batch) == (left ? "（）" : "（") && commit_count(batch) == 1 &&
+                  std::count_if(batch.operations.begin(), batch.operations.end(),
+                                [](const auto &op) { return op.pair_left; }) == int(left) &&
+                  std::none_of(batch.operations.begin(), batch.operations.end(),
+                               [](const auto &op) { return op.commit_cursor.has_value(); }),
+              "one entry follows each new focus fact");
+    }
+    if (id == 492) {
+      for (bool matches : {true, false, true}) {
+        app.character('[', !matches);
+        const auto batch = app.character('1', matches);
+        require(last_commit(batch) == (matches ? "【】" : "【"), "fresh candidate fact");
+      }
+    }
+    if (id == 490) {
+      app.character('n');
+      app.character('i');
+      const auto batch = app.character('(');
+      require(commit_count(batch) == 2 &&
+                  std::count_if(batch.operations.begin(), batch.operations.end(),
+                                [](const auto &op) { return op.pair_left; }) == 1,
+              "word and pair request just one Left");
+    }
+  }
+}
+
+// Compare entire wire answers including disposition, preedit, candidates and mode.
+// Rebind the same IDs for identical record and stimulus numbering.
+std::vector<std::vector<std::uint8_t>> replay(Backend &backend) {
+  Scenario app(backend, 494), other(backend, 495);
+  std::vector<std::vector<std::uint8_t>> answers;
+  auto record = [&](const BackendBatch &batch) {
+    require(batch.disposition != BackendBatch::Disposition::Reject, "replay admitted");
+    ipc::serialize(answers.emplace_back(), batch);
+  };
+  for (char c : std::string("\"\"''\"ni("))
+    record(app.character(c));
+  require(other.enter().has_value(), "focus second application");
+  record(other.character('"'));
+  require(app.enter().has_value(), "resume first application");
+  record(app.character('"'));
+  record(app.character('"'));
+  using Type = BackendStimulus::Type;
+  auto toggle = [&] {
+    record(app.special(Type::Return, 0xffe1));
+    const auto release = app.special(Type::KeyRelease, 0xffe1);
+    record(release);
+    require(release.mode != 0, "observed toggle mode");
+    return release.mode != static_cast<std::uint8_t>(InputModeCode::Inactive);
+  };
+  require(!toggle(), "English visit");
+  record(app.character('n'));
+  require(toggle(), "return from English");
+  record(app.character('"'));
+  record(app.character('"'));
+  app.reset();
+  record(app.character('"'));
+  record(app.character('['));
+  record(app.character('1'));
+  record(app.character('['));
+  record(app.special(Type::Space, 0x20));
+  return answers;
+}
 
 void run(Backend &backend) {
   SettingsSnapshot snapshot;
@@ -354,14 +473,135 @@ void run(Backend &backend) {
             "one press of # commits ASCII '#' after the full-width row is removed");
   }
   {
-    // The shipped PunctuationConfig leaves TypePairedPunctuationsTogether off, so the addon
-    // alternates the two halves of this one row across presses. That is the observable proof
-    // that AltMapping survived as a pair rather than becoming a second candidate row.
+    constexpr char options[] = "fcitx://config/addon/punctuation";
+    constexpr char key[] = "TypePairedPunctuationsTogether";
+    SettingsSnapshot config;
+    require(backend.settings_get_config(options, config, error) == SettingsStatus::Ok &&
+                config.values.entries.at(key).scalar == "True", "pairing defaults on");
+    auto malformed = SettingsValue::object();
+    malformed.entries[key] = SettingsValue::string("invalid");
+    require(backend.settings_set_config(options, malformed, config, error) == SettingsStatus::Invalid,
+            "reject invalid switch values before saving");
+    auto set_pairing = [&](const char *value) {
+      auto update = SettingsValue::object();
+      update.entries[key] = SettingsValue::string(value);
+      require(backend.settings_set_config(options, update, config, error) == SettingsStatus::Ok &&
+                  config.values == update, "pairing switch saved and read back");
+    };
+    auto expect_pair = [](const BackendBatch &batch, const char *expected) {
+      require(std::count_if(
+                  batch.operations.begin(), batch.operations.end(),
+                  [](const auto &op) { return op.commit_cursor == 3u && op.paired_caret; }) == 1 &&
+                  last_commit(batch) == expected,
+              "one commit with an interior caret");
+    };
+    Scenario direct(backend, 483);
+    const auto quote = direct.character('"');
+    require(commit_count(quote) == 1, "quote is one commit");
+    expect_pair(quote, "“”");
+    auto can_pass = [](const BackendBatch &batch, const std::string &mark) {
+      return std::count_if(batch.operations.begin(), batch.operations.end(), [&](const auto &op) {
+               return op.type == BackendOperation::Type::CommitText && op.pass_over == mark;
+             }) == 1;
+    };
+    require(can_pass(quote, "”") && can_pass(direct.character('\''), "’"),
+            "same-key quotes carry the module result");
+    direct.character('(');
+    require(can_pass(direct.character(')'), "）"), "immediate close");
+    direct.character('n');
+    direct.character('i');
+    const auto word_close = direct.character(')');
+    require(commit_count(word_close) == 2 && last_commit(word_close) == "）" &&
+                can_pass(word_close, "）"),
+            "word precedes closing operation");
+    Scenario candidate(backend, 484);
+    require(!commit_count(candidate.character('[')), "open punctuation candidates");
+    expect_pair(candidate.character('1'), "【】");
+    require(!commit_count(candidate.character(']')), "closing candidates");
+    require(can_pass(candidate.character('1'), "】"), "closing candidate carries the mark");
+    Scenario composing(backend, 485);
+    composing.character('n');
+    composing.character('i');
+    const auto combined = composing.character('(');
+    require(commit_count(combined) == 2, "word precedes the pair");
+    expect_pair(combined, "（）");
+
+    SettingsSnapshot output;
+    require(backend.settings_get_config(ipc::traditional_uri, output, error) == SettingsStatus::Ok,
+            "read conversion for punctuation");
+    auto conversion = [&](bool enabled, int index) {
+      auto next = SettingsValue::object();
+      next.entries["Enabled"] = SettingsValue::string(enabled ? "True" : "False");
+      next.entries["Profile"] = SettingsValue::string(std::to_string(index));
+      const auto update = ipc::application_update(output.values, next);
+      require(backend.settings_set_config(ipc::traditional_uri, update, output, error) ==
+                  SettingsStatus::Ok,
+              "set conversion for punctuation");
+    };
+    for (int index = 0; index < 4; ++index) {
+      conversion(true, index);
+      expect_pair(direct.character('('), "（）");
+      require(can_pass(direct.character(')'), "）") && can_pass(direct.character('"'), "”"),
+              "converted commits carry the final closing mark");
+    }
+    conversion(false, 0);
+    application_pairs(backend);
+    const auto off = replay(backend);
+    set_pairing("False");
+    require(replay(backend) == off, "off application equals disabled pairing on every record");
+    const auto disabled = direct.character(')');
+    require(std::none_of(disabled.operations.begin(), disabled.operations.end(),
+                         [](const auto &op) { return !op.pass_over.empty(); }),
+            "switch off suppresses pass-over");
     Scenario scenario(backend, 482);
     const auto open = scenario.character('"');
     const auto close = scenario.character('"');
+    for (const auto *batch : {&open, &close})
+      require(commit_count(*batch) == 1 &&
+                  std::none_of(batch->operations.begin(), batch->operations.end(),
+                               [](const auto &op) { return op.commit_cursor.has_value(); }),
+              "switch off keeps ordinary commit records");
+    set_pairing("True");
     require(last_commit(open) == "“" && last_commit(close) == "”",
             "the paired punctuation row still commits both halves through the engine");
+  }
+
+  // Modifier-only shortcuts select on release, after the press has passed.
+  {
+    constexpr char pinyin[] = "fcitx://config/inputmethod/pinyin";
+    SettingsSnapshot current;
+    require(backend.settings_get_config(pinyin, current, error) == SettingsStatus::Ok,
+            "load candidate shortcut");
+    auto update = SettingsValue::object();
+    auto &shortcut = update.entries["SecondCandidate"];
+    shortcut = SettingsValue::object();
+    shortcut.entries["0"] = SettingsValue::string("Shift_R");
+    SettingsSnapshot saved;
+    require(backend.settings_set_config(pinyin, update, saved, error) == SettingsStatus::Ok,
+            "set modifier-only second candidate");
+    const std::vector<Row> choices{{"[", "!", ""}, {"[", "【", ""}};
+    require(backend.settings_set_config(uri, value_of(choices), saved, error) == SettingsStatus::Ok,
+            "pair as second candidate");
+    {
+      Scenario editor(backend, 490);
+      using Type = BackendStimulus::Type;
+      require(editor.enter().has_value() && !commit_count(editor.character('[')),
+              "show punctuation choices");
+      require(!commit_count(editor.special(Type::Return, 0xffe2)), "no commit on modifier press");
+      const auto release = editor.special(Type::KeyRelease, 0xffe2);
+      require(release.disposition == BackendBatch::Disposition::Consumed &&
+                  commit_count(release) == 1 && last_commit(release) == "【】" &&
+                  std::count_if(release.operations.begin(), release.operations.end(),
+                                [](const auto &op) { return op.pair_left; }) == 1,
+              "modifier release selects a paired candidate with one motion");
+    }
+    const auto &previous = current.values.entries.at("SecondCandidate");
+    // Fcitx reads an empty key list as an empty scalar but writes an empty map.
+    shortcut = previous.is_map ? previous : SettingsValue::object();
+    require(backend.settings_set_config(pinyin, update, saved, error) == SettingsStatus::Ok,
+            "restore candidate shortcut");
+    require(backend.settings_set_config(uri, value_of(rows), saved, error) == SettingsStatus::Ok,
+            "restore edited map");
   }
 
   // A genuine write refusal: hold the Fcitx data file open without delete sharing, submit a
@@ -489,7 +729,9 @@ int main() {
     return 0;
   }
   try {
-    const auto backend = make_fcitx_backend(FcitxBackendOptions{/*user_path=*/true});
+    FcitxBackendOptions options{/*user_path=*/true};
+    options.fixture_executable = executable;
+    const auto backend = make_fcitx_backend(options);
     require(backend->healthy(), "real backend not ready");
     run(*backend);
     std::cout << "PASS punctuation editor: official subconfig, checked save, one-press #, paired "

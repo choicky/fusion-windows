@@ -23,7 +23,7 @@ repository entry point only.
 - `include/fusion/core.hpp` — portable FusionCore public model (Key/Kind/Result/Ticket, …).
 - `include/fusion/host.hpp` — Stage 2 `fusion::Host` Host-side boundary (backend `Intent` → Core operations).
 - `include/fusion/backend.hpp` — Stage 3B/4A/5 `fusion::Backend` interface and `BackendStimulus`/`BackendBatch`/`BackendOperation` types, plus the Stage 5 `CandidatePage`/`CandidateEntry`/`CandidateLayout` page projection and the non-key candidate action stimulus types. R76 part 1 defines the input-mode enum once at this lowest shared layer (`InputModeCode` unknown=0, inactive=1, shuangpin=2, pinyin=3, other active=4, `input_mode_bits_mask=0x7F`, `classify_input_mode`) plus `Backend::bind_with_mode` and `BackendBatch::mode` for display-only mode transport (legacy `context_was_active` unchanged).
-- `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is defined there (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows; later revisions up to 10 added dictionary/settings fields; R76 added the mode observation in 11, and 12 adds application entry, key admission and the preceding application input category).
+- `include/fusion/ipc_protocol.hpp` — Stage 4A IPC protocol: length-prefixed binary framing and serialization (platform-free). `protocol_version` is defined there (3 added the candidate action types + `CandidatePage`; 4 added the preedit segment/format/cursor contract and the panel rows; later revisions up to 10 added dictionary/settings fields; R76 added the mode observation in 11, 12 added application entry, key admission and the preceding application input category, 13 added the optional commit caret, and 14 adds the pass-over mark and immediate pair deletion flag).
 - `include/fusion/tray_settings_request.hpp` — R75/D093 single naming authority for the private, versioned, asynchronous, payload-free candidate-window Settings request and availability notification. Its registered message names carry the installation version directory, user SID and session id; the TIP and `FusionTray` share only this header, including the tray window's readiness property (`FusionTraySettingsReady-v1`, set only while the tray can handle Settings and removed before a withdrawal broadcast) and the single token-to-SID helper.
 - `src/core.cpp` — FusionCore implementation.
 - `src/tsf/` — Stage 2.5 real TSF/COM development shell (`FusionTsf` DLL): service, edit sessions, key map, semantic adapter, diagnostics, registration; `lifecycle.hpp` (Stage 4C) holds the lifecycle obligation table and the teardown summary shared by the sinks and their tests; `candidate_view.{hpp,cpp}` (Stage 5, refreshed in R75) is the in-process candidate surface split by responsibility into `candidate_view.cpp` (lifetime, reflow, window messages, tray bridge and hit testing), `candidate_view_paint.cpp` (panel drawing) and `candidate_view_detail.cpp` (full-text box, shared wrapping and pointer crossing). Geometry, displayed runs and half-open hit targets live once in the portable `candidate_layout.hpp`; colours, contrast and High Contrast live once in `candidate_palette.{hpp,cpp}`, shared by the panel and the detail box. A pointer hit reports a non-key action, while the gear bypasses candidate dispatch and asks a compatible live tray for its existing Settings action (the surface uses GDI32/USER32 and lazy DirectWrite for emoji, never Fcitx/LibIME); `display_attribute.{hpp,cpp}` + `preedit_presentation.hpp` present the Fcitx preedit format as TSF display attributes and the engine cursor as the composition caret. `candidate_view_shapes.hpp` is the private R75 antialiasing rasteriser for the gear, chevrons and selection block: each shape is sampled 8×8 into a coverage mask and blended with the actual background into a 32-bit DIB with `SetDIBitsToDevice`, writing only non-zero-coverage pixels so background pixels of a mask never erase anything underneath. The selection rasterises one radius×radius corner tile keyed by radius, mirrors it to the four corners and fills the rest solid (the same pixels as the full rounded rectangle); the per-view cache stays bounded at 64 entries and is released with the view (no GDI object, GDI+/Direct2D or process-wide library state). The TSF DLL builds on WIN32+MSVC regardless of `FUSION_WITH_FCITX5`. `FUSION_TIP_IPC=ON` (implied by `FUSION_WITH_FCITX5=ON`) links the IPC backend to talk to FusionHost.exe. R76 part 1 adds the input-mode provider in its own files: `input_indicator_decision.hpp` (pure display table), `input_indicator.{hpp,cpp}` (`GUID_LBI_INPUTMODE` button, lifetime/notification controller and icon resources); `service.cpp` only projects the focused context's already-observed facts into it and holds no language-bar item implementation.
@@ -396,7 +396,7 @@ existing `FusionCore` ledger.
 **Identity.** `HostServer` owns one incarnation identity per Host process/instance
 (a PoC engineering value from process id + monotonic clock + a process-local sequence; 0 is
 reserved for "no incarnation"). The Hello response publishes it and every Host response
-payload is prefixed with it (`[8 bytes: host_incarnation]`, `protocol_version` raised to 2 in Stage 4B, 3 in Stage 5, 4 at the Stage 5 closure, and subsequently through 12). The
+payload is prefixed with it (`[8 bytes: host_incarnation]`, `protocol_version` raised to 2 in Stage 4B, 3 in Stage 5, 4 at the Stage 5 closure, and subsequently through 14). The
 client refuses a response whose incarnation is not the one its connection established, and
 `LinkStatus` exposes `{state, host_incarnation, connection_generation}` — the two causal
 distinctions D072 §11 already named.
@@ -737,7 +737,7 @@ and both accept `-TranscriptPath <file>` so the whole run — including the part
 log. A version directory that a process still holds is kept and reported, never force-deleted; a `.ps1` call is checked
 with `$?`/`try`/`catch`, never with `$LASTEXITCODE` (a script call does not set it unless the callee calls `exit`).
 
-Settings and the Host check the exact IPC protocol version during Hello. Protocol 12 supports Settings API 1 through 7. API 7 adds a status-only reply to an empty save-personal-data request for live backup. It also adds learned word search and edits (0x35–0x38). The Host lists and edits through the pinned pinyin addon on the engine thread. A page cursor detects changes to the ordered results between requests. Quick phrases require 5. API 6 adds configuration trees for application overrides and the session-only recent list. Only the application policy SetConfig takes Expected and Next trees. A stale baseline returns Conflict without changing any rule. The Host migrates ActiveByDefault to Chinese before recording the one-time marker in conf/fusion-application-state.conf. Relaunch components from the same build after upgrading.
+Settings and the Host check the exact IPC protocol version during Hello. Protocol 14 carries the commit placement described under [Paired punctuation](#paired-punctuation). Sign out after upgrading to unload older TIPs. Protocol 14 supports Settings API 1 through 7. API 7 adds a status-only reply to an empty save-personal-data request for live backup. It also adds learned word search and edits (0x35–0x38). The Host lists and edits through the pinned pinyin addon on the engine thread. A page cursor detects changes to the ordered results between requests. Quick phrases require 5. API 6 adds configuration trees for application overrides and the session-only recent list. Only the application policy SetConfig takes Expected and Next trees. A stale baseline returns Conflict without changing any rule. The Host migrates ActiveByDefault to Chinese before recording the one-time marker in conf/fusion-application-state.conf. Relaunch components from the same build after upgrading.
 
 **Personal backup and restore (R82, D097).** A manual backup uses API 7 to save and snapshot learned data
 on the engine thread. Only a restore uses the restart mutex,
@@ -882,12 +882,75 @@ the task, the pipe, the claim and the stop event are all
 single user × session, so a machine with several interactive users needs the install per user; and the installer is
 unsigned — signing and the distribution channel are still undecided (U4), and no MSI is produced.
 
+## Paired punctuation
+
+The Host looks up the normalized client executable once per binding in
+`src/fcitx/application_policy.hpp`. With pairing enabled, Notepad and Word receive a UTF-8
+byte offset (CommitText tag 2). The TIP converts it to UTF-16 and sets the selection during
+the insertion edit. A refusal leaves the text in place and contributes to the diagnostic
+summary `EFFECT_HOST_MODIFIED reason=commit-caret`.
+
+VS Code and Foxit PDF Reader use tag 3, as do WPS Writer and WeCom in their listed focused
+window classes. Entry returns an optional length-prefixed class requirement for this route.
+An empty requirement means the executable suffices. For a required class the TIP checks the
+focused window on its own thread at every dispatch, including candidate clicks. Bit 7 of
+the preceding-input byte carries the match. A tab change needs no new entry.
+
+Tag 3 inserts at the end. A successful write (AppliedReadback) and accepted settlement
+allow one extended Left. A readback mismatch or refused selection is still recorded but
+does not veto the motion. The TIP checks the current TSF context, focus,
+foreground, required class, queue and composition on its own message window. With a modifier
+held it checks again on a timer for up to 1000 ms from settlement. A new press, focus change
+or new work cancels the request. Both directions check the current thread's pending keyboard
+input (the high word of GetQueueStatus for QS_KEY) just before sending. This cannot
+see another thread's queue, keys already removed or future input. Windows cannot bind
+SendInput to a window. Focus can change after the final check.
+
+Protocol 14 keeps the placement in the two low bits. Bit 2 adds the shared module's
+passOverMark result before any caret offset. Bit 3 identifies a module-confirmed pair
+with a caret. Settings API remains 7.
+
+- In Notepad and Word a matching next mark and empty selection allow a selection-only
+  edit. Otherwise the original commit runs. Only a fresh pair permits a synchronous,
+  non-mutating read/write Backspace probe. Dispatch checks the selection and both marks
+  again, deleting the pair or applying ordinary Backspace in one edit. A refused edit
+  after a claim is counted and never queued.
+- For the four motion clients, a complete Left starts tracking just the closing mark
+  and the number of intervening characters. A matching Right stays at the FIFO head
+  while waiting. Only a selection or a different character contradicts the
+  prediction and makes a same-key quote open a new pair on the first check.
+  A reported end, like unavailable text, still permits Right for a tracked pair.
+  Once Right is armed, interruption or refusal writes just the closing mark through
+  normal recovery. A missed mouse move can leave the mark missing at the end.
+  Engine-owned navigation and a standalone Shift toggle with a genuine reply
+  preserve tracking, even when the engine forwards the release. Native navigation,
+  other shortcuts, resets, link changes and uncertain character boundaries end it.
+- A closing candidate consumes its selection gesture. The TIP clears its own preedit
+  and verifies that the composition ended and the selection collapsed at that site.
+  Only the empty reset already satisfied by that cleanup can trail a waiting Right.
+  The effect and reset still settle separately in FIFO order.
+- A marked down/up batch is sent once. Zero accepted events leaves the text path in
+  charge. One accepted event gets a single release-only repair, even if that repair
+  fails. No press is repeated. If the application drops the marker, the TIP also
+  recognizes the first non-repeated extended press of the accepted arrow in the
+  same context and focus. Tests and dispatch of that press and its release pass
+  through without ending the pair. Release, another press, a focus or context
+  change, a new motion or 1000 ms ends the expectation. A marker remains valid
+  independently. PAIR_MOTION reports only the outcome and skip reason.
+  With diagnostics enabled, PAIR_CHECK records the first check once per close
+  (match, end, other, selection or unknown).
+
+All other clients, including unknown identities and unmatched classes, receive single marks.
+The Host uses the punctuation addon's own per-context and per-key state for alternating quotes.
+The addon clears it on `InputContextReset`. Restoration needs surrounding text, which this
+frontend does not advertise. The TIP never probes the caret to choose a route.
+
 ## R76 — Windows input indicator (taskbar mode item)
 
 Authority: `fusion-controller` `docs/windows-input-indicator.md` (D094, D072, D084 U6,
 D089, D092). The display has no click action. Registration and guarded legacy cleanup are described above.
 
-**Wire v12 (C++ and C#).** Entry returns separate admission and display bytes. The Host
+**Wire v14 (C++ and C#).** Entry starts with separate admission and display bytes. The Host
 uses the connection process and window facts to decide the visit. It applies changes through
 Fcitx without sending a key. The TIP passes a category (digit, other or none) with the next
 non-modifier key. The punctuation module decides its effect. Idle digits remain application-owned.
@@ -1011,7 +1074,7 @@ Notifications and icon resources:
   `add-item-failed`, `icon-load-failed`, `notify-failed`, `remove-item-failed`), with no key,
   candidate, document, conversion or method text.
 
-**Tests.** `r76_wire_modes` (wire v12 round-trip, bounds, codes and legacy bit semantics),
+**Tests.** `r76_wire_modes` (wire v14 round-trip, bounds, codes and legacy bit semantics),
 `r76_indicator_display` (all mode codes 0..127 table mapping and priority, sample identity,
 rebind/reset/link invalidation, dropped release, `context_was_active` independence and
 zero engine queries across focus churn), `r76_input_indicator` (item contract, accessible

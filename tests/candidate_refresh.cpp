@@ -64,6 +64,14 @@ CandidatePage make_page(int entries) {
 class SnapshotBackend final : public Backend {
 public:
   bool bind(Binding) override { return true; }
+  std::optional<EntryState> enter(Binding, EntryFacts) override {
+    if (!scripted)
+      return std::nullopt;
+    EntryState result{};
+    result.active = true;
+    result.pair_focus_class.emplace();
+    return result;
+  }
   bool reset(Binding) override { return true; }
   void unbind(Binding) override {}
   bool healthy() const override { return true; }
@@ -79,6 +87,14 @@ public:
     batch.binding = stimulus.binding;
     batch.stimulus_id = stimulus.stimulus_id;
     batch.disposition = BackendBatch::Disposition::Consumed;
+    if (scripted) {
+      batch.context_was_active = true;
+      batch.admission = active;
+      batch.disposition =
+          forward ? BackendBatch::Disposition::Forward : BackendBatch::Disposition::Consumed;
+      batch.operations = operations;
+      return batch;
+    }
     BackendOperation snapshot;
     snapshot.type = BackendOperation::Type::CandidateSnapshot;
     snapshot.page = page;
@@ -86,6 +102,10 @@ public:
     return batch;
   }
 
+  bool scripted = false;
+  bool active = true;
+  bool forward = false;
+  std::vector<BackendOperation> operations;
   CandidatePage page;
   BackendStimulus last{};
   int sends = 0;
@@ -163,6 +183,134 @@ struct Fixture {
             "candidate page shown");
   }
 };
+
+// Drive actual T/K callbacks with scripted engine results. No system input.
+void pair_typing() {
+  using Type = BackendOperation::Type;
+  static unsigned left, right;
+  auto run = [](WPARAM key, bool composing, const char *inside, bool erase,
+                const char *pair = "（）", const char *close = "）", bool report_end = false) {
+    Fixture owner;
+    auto &f = owner.fixture;
+    auto &backend = *owner.backend;
+    auto &store = f.context.store;
+    backend.scripted = true;
+    f.service.fixture_conditions = {
+        true, true, true, true, false, reinterpret_cast<HWND>(f.entry), reinterpret_cast<HWND>(&f)};
+    left = right = 0;
+    f.service.fixture_send = [](INPUT *events, UINT count) {
+      require(count == 2, "one complete arrow");
+      if (events->ki.wVk == VK_LEFT)
+        ++left;
+      else if (events->ki.wVk == VK_RIGHT)
+        ++right;
+      return count;
+    };
+    backend.operations = {{Type::CommitText, pair}};
+    backend.operations.front().pair_left = true;
+    require(f.claim('A') && f.press('A'), "admitted opening");
+    f.service.fixture_pump();
+    require(left == 1 && f.service.fixture_open().active(), "open before typing");
+    if (report_end) {
+      f.echo_arrow(VK_LEFT, EditFixture::Callbacks::Test);
+      require(f.service.fixture_open().active(), "unmarked Left keeps pair before typing");
+    }
+    const wchar_t closing = std::string_view(close) == "）"  ? L'）'
+                            : std::string_view(close) == "”" ? L'”'
+                                                             : L'’';
+    store.selection_start = --store.caret;
+    if (composing) {
+      backend.operations = {{Type::SetPreedit, "old"}};
+      require(f.claim('B') && f.press('B') && f.entry->composition, "start composing");
+    }
+    if (key == VK_SHIFT) {
+      for (int i = 0; i < 2; ++i) {
+        backend.operations.clear();
+        backend.forward = true;
+        require(f.claim(key), "route modifier press");
+        f.press(key);
+        if (!i && composing)
+          backend.operations = {{Type::CommitText, "word"}, {Type::SetPreedit, ""}};
+        backend.forward = !composing;
+        if (erase && composing)
+          store.refuse_all_writes = true;
+        BOOL eaten = FALSE;
+        NeutralKeyboard keyboard;
+        require(f.service.OnTestKeyUp(&f.context, key, 0, &eaten) == S_OK && eaten &&
+                    f.service.OnKeyUp(&f.context, key, 0, &eaten) == S_OK &&
+                    backend.last.type == BackendStimulus::Type::KeyRelease,
+                "routed lone Shift");
+        backend.forward = false;
+        if (erase && composing) {
+          require(!f.service.fixture_open().active(), "refused toggle commit ends placement");
+          return;
+        }
+        require(f.service.fixture_open().active(), "lone Shift preserves placement");
+        if (i == 0) {
+          backend.operations = {{Type::CommitText, "W"}};
+          backend.active = false;
+          require(f.claim('W') && f.press('W'), "first letter between toggles");
+          for (auto native : {'O', 'R', 'D'}) {
+            require(!f.claim(native), "application owns following letters");
+            store.text.insert(store.caret, 1, static_cast<wchar_t>(native));
+            store.selection_start = ++store.caret;
+          }
+          backend.active = true;
+        }
+      }
+      require(store.caret == (composing ? 15u : 11u), "toggle commits and native letters once");
+    } else if (inside) {
+      backend.operations = {{Type::CommitText, inside}};
+      require(f.claim('B') && f.press('B'), "interior commit");
+      if (erase) {
+        require(!f.claim(VK_BACK), "application owns deletion");
+        store.text.erase(--store.caret, 1);
+        store.selection_start = store.caret;
+      }
+    } else if (composing) {
+      backend.operations = {{Type::CommitText, report_end ? "nihao" : "word"},
+                            {Type::SetPreedit, ""}};
+      require(f.claim(key) && f.press(key) && !f.entry->composition, "engine uses editing key");
+    } else {
+      require(!f.claim(key) && !f.service.fixture_open().active(), "native key ends placement");
+      return;
+    }
+    const auto writes = store.writes;
+    if (report_end)
+      require(store.text.substr(7, store.caret - 7) == (key == VK_RETURN ? L"nihao" : L"WORD"),
+              "letters inside before the closing key");
+    store.report_end = report_end;
+    const bool quote = std::string_view(close) != "）";
+    backend.operations = {{Type::CommitText, quote ? pair : close}};
+    backend.operations.front().pair_left = quote;
+    backend.operations.front().pass_over = close;
+    require(f.claim('C') && f.press('C'), "admitted closing");
+    f.service.fixture_pump();
+    require(left == 1 && right == 1 && store.writes == writes && store.text.back() == closing &&
+                !f.service.fixture_open().active(),
+            "one Right and no duplicate after typing");
+    if (report_end)
+      f.echo_arrow(VK_RIGHT, EditFixture::Callbacks::Test);
+  };
+  for (auto key : {VK_RETURN, VK_TAB, VK_ESCAPE, VK_DELETE, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN,
+                   VK_PRIOR, VK_NEXT, VK_HOME, VK_END}) {
+    run(key, true, nullptr, false);
+    run(key, false, nullptr, false);
+  }
+  for (auto key : {VK_CONTROL, VK_MENU})
+    run(key, false, nullptr, false);
+  for (auto text : {"——", "……", "·", "￥", "“”", "‘’", "‐‧￠￦"})
+    for (bool erase : {false, true})
+      run(0, false, text, erase);
+  for (bool composing : {false, true})
+    run(VK_SHIFT, composing, nullptr, false);
+  run(VK_SHIFT, true, nullptr, true);
+  for (auto key : {VK_SHIFT, VK_RETURN}) {
+    run(key, key == VK_RETURN, nullptr, false, "（）", "）", true);
+    run(key, key == VK_RETURN, nullptr, false, "“”", "”", true);
+    run(key, key == VK_RETURN, nullptr, false, "‘’", "’", true);
+  }
+}
 
 CandidatePage make_scroll_page() {
   CandidatePage page;
@@ -441,6 +589,83 @@ void run_two_changes() {
 }
 
 #ifndef FUSION_CLIENT_TESTS_ONLY
+void engine_pair() {
+  static unsigned left, right;
+  for (int mode = 0; mode < 3; ++mode) {
+    const bool composing = mode == 1;
+    FcitxBackendOptions options;
+    options.fixture_executable = [](std::uint64_t) { return std::string("code.exe"); };
+    EditFixture f(make_fcitx_backend(options));
+    auto &store = f.context.store;
+    f.service.fixture_conditions = {
+        true, true, true, true, false, reinterpret_cast<HWND>(f.entry), reinterpret_cast<HWND>(&f)};
+    left = right = 0;
+    f.service.fixture_send = [](INPUT *events, UINT count) {
+      require(count == 2, "complete marked batch");
+      if (events->ki.wVk == VK_LEFT)
+        ++left;
+      else if (events->ki.wVk == VK_RIGHT)
+        ++right;
+      return count;
+    };
+    auto dispatch = [&](int vk, char ch, bool shift) {
+      require(f.service.fixture_key(*f.entry, translate_key(vk, false, false, false, ch, shift)),
+              "real dispatch");
+    };
+    auto toggle = [&] {
+      NeutralKeyboard keyboard;
+      require(f.claim(VK_LSHIFT), "relay Shift");
+      f.press(VK_LSHIFT);
+      BOOL eaten = FALSE;
+      require(f.service.OnTestKeyUp(&f.context, VK_LSHIFT, 0, &eaten) == S_OK && eaten &&
+                  f.service.OnKeyUp(&f.context, VK_LSHIFT, 0, &eaten) == S_OK && !eaten,
+              "real routed release keeps Forward");
+      require(f.service.fixture_open().active(), "real toggle keeps placement");
+    };
+    dispatch('9', '(', true);
+    f.service.fixture_pump();
+    require(left == 1 && f.service.fixture_open().active(), "real engine opening");
+    store.selection_start = --store.caret;
+    if (composing) {
+      dispatch('N', 'n', false);
+      dispatch('I', 'i', false);
+      require(f.entry->composition, "compose before switching");
+    }
+    toggle();
+    require(!f.entry->composition && store.caret > (composing ? 7u : 6u), "switch settles text");
+    const auto prior = store.caret;
+    dispatch('W', 'W', true);
+    auto native = [&](int vk, wchar_t value) {
+      require(!f.claim(vk), "native English typing");
+      store.text.insert(store.caret, 1, value);
+      store.selection_start = ++store.caret;
+    };
+    native('O', L'o');
+    native('R', L'r');
+    native('D', L'd');
+    require(store.text.substr(prior, 4) == L"Word", "exactly one English word");
+    if (mode == 2) {
+      NeutralKeyboard keyboard;
+      BYTE keys[256]{};
+      keys[VK_SHIFT] = 0x80;
+      BOOL eaten = TRUE;
+      require(SetKeyboardState(keys) &&
+                  f.service.OnTestKeyDown(&f.context, '0', 0, &eaten) == S_OK && !eaten && !right,
+              "English half-width close stays native");
+      store.text.insert(store.caret, 1, L')');
+      store.selection_start = ++store.caret;
+    }
+    toggle();
+    const auto writes = store.writes;
+    dispatch('0', ')', true);
+    f.service.fixture_pump();
+    require(left == 1 && right == 1 && store.writes == writes &&
+                store.caret + 1 == store.text.size() && store.text.back() == L'）' &&
+                !f.service.fixture_open().active(),
+            "one Right and no second mark after real toggles");
+  }
+}
+
 void run_grouping() {
   FcitxBackendOptions options;
   options.fixture_candidate_layout = "AutoScroll";
@@ -630,7 +855,9 @@ int main(int argc, char **argv) {
   fusion::tsf::CandidateView::set_default_tray_bridge(fusion::tsf::CandidateView::no_tray_bridge());
   try {
     const std::string mode = argv[1];
-    if (mode == "latency")
+    if (mode == "pair_typing")
+      fusion::test::pair_typing();
+    else if (mode == "latency")
       fusion::test::latency();
     else if (mode == "burst")
       fusion::test::layout_burst();
@@ -649,6 +876,8 @@ int main(int argc, char **argv) {
     else if (mode == "two_changes")
       fusion::test::run_two_changes();
 #ifndef FUSION_CLIENT_TESTS_ONLY
+    else if (mode == "engine_pair")
+      fusion::test::engine_pair();
     else if (mode == "grouping")
       fusion::test::run_grouping();
 #endif
