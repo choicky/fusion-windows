@@ -24,7 +24,7 @@
 
 | 类别 | 功能 |
 |---|---|
-| 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文、按应用设置默认中英文、数字后的标点保持半角、输出繁体中文（设置或托盘切换） |
+| 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文、按应用设置默认中英文、数字后的标点保持半角、在部分软件里成对输入括号和引号、输出繁体中文（设置或托盘切换） |
 | 中英混输 | 英文单词候选、中英混合候选、中英文之间自动加空格（可选） |
 | 候选窗口 | 三种布局、字体和字号、每页候选数、鼠标点选、长候选查看全文、深色模式、彩色表情、齿轮按钮直接打开设置 |
 | 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看词库来源与许可证，导入自己的词库（包括搜狗 `.scel` 文件），自动学习，忘记词语。在“学过的词”里按汉字或拼音查找、添加词、改拼音、批量删除和导出 |
@@ -35,7 +35,7 @@
 
 ## 接下来
 
-- **成对符号**：输入一对引号或括号后，光标停在中间。
+- **每个软件更多自己的默认设置**：例如标点和输入方式。
 
 顺序和最新进度以[路线图](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next)为准。
 
@@ -117,7 +117,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 
 | Area | Features |
 |---|---|
-| Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English, a default language per application, half-width punctuation after numbers, Traditional Chinese output from Settings or the tray |
+| Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English, a default language per application, half-width punctuation after numbers, paired brackets and quotation marks in some applications, Traditional Chinese output from Settings or the tray |
 | Mixed input | English word candidates, mixed Chinese–English candidates, optional automatic spacing |
 | Candidate window | Three layouts, font and size, candidates per page, mouse selection, full text for long candidates, dark mode, colour emoji, a gear button that opens Settings |
 | Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own (including Sogou `.scel` files), learning, forget a word. Use 学过的词 to search by characters or pinyin, add words, correct readings, delete several words and export the list |
@@ -128,9 +128,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 
 ## Next
 
-- **Paired symbols.** In [supported applications](docs/development.md#paired-punctuation), the caret
-  stays inside a new pair and typing its closing mark skips over it. In Notepad and Word,
-  immediate Backspace removes both marks.
+- **More defaults per application.** For example punctuation and input method.
 
 The [roadmap](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next) has the order and latest status.
 
