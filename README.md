@@ -14,22 +14,20 @@
 - **第三方词库直接用**：在设置里就能下载雾凇、白霜、万象、中文维基等词库，也能直接导入**搜狗词库**（`.scel` 文件），不用自己转换格式或改配置。每个词库都能单独启用、停用或删除，下载的词库还能更新。
 - **同音字筛选**：同音字太多时，按一下筛选键，再输入几位码，就能缩小候选范围。有两种方式可选：**墨奇辅助码筛选**（按字形）和**笔画筛选**，也可以关闭。
 - **每个软件有自己的默认中英文**：终端一开始就默认英文，其他软件默认中文，可以在设置或托盘菜单里逐个修改。
-- **学过的词看得见、改得了**：按汉字或拼音查找输入法学过的词，可以添加、改拼音、批量删除和导出，还能连同设置和短语一起备份、恢复。
+- **学过的词看得见、改得了**：按汉字或拼音查找输入法学过的词，可以添加、改拼音、批量删除和导出，还能连同设置和短语一起备份成一个 ZIP 文件（没有加密），需要时恢复。
 - **数据留在自己电脑上**：开源，没有广告，不用注册账号，也没有云端输入。安装和打字都不需要联网，只有自己下载词库或检查更新时才会用到网络。
 
-## 已有功能
+## 其他功能
 
 | 类别 | 功能 |
 |---|---|
-| 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文、输出繁体中文（设置或托盘切换） |
-| 中英混输 | 英文单词候选、中英混合候选、中英文之间自动加空格（可选） |
+| 输入 | 全拼、多种双拼方案、模糊音、按键纠错、联想、单按左 Shift 切换中英文、英文单词候选、中英文之间自动加空格（可选）、输出繁体中文（设置或托盘切换） |
 | 标点 | 自定义标点映射、数字后的标点保持半角、在部分软件里成对输入括号和引号 |
-| 生僻字和选字 | 拆字、笔画（输入 `h` 开头）、从词语中选单字，笔画或墨奇辅助码筛选（可选） |
+| 生僻字和选字 | 拆字、笔画（输入 `h` 开头）、从词语中选单字 |
 | 候选窗口 | 竖排、横排和自动卷轴三种布局（自动卷轴平时一行，翻页时展开成多行），字体、字号和每页候选数，鼠标点选，长候选查看全文，跟随系统深色模式和强调色，彩色表情 |
-| 词库 | 第三方词库的下载（可暂停、继续）、更新和删除，查看来源与许可证，导入自己的 `.dict`、`.txt` 或搜狗 `.scel` 词库，自动学习，忘记词语，管理学过的词 |
+| 词库 | 导入自己的 `.dict` 或 `.txt` 词库，下载可以暂停和继续，查看词库来源与许可证，自动学习，忘记词语 |
 | 短语与符号 | 自定义短语、快捷短语、符号和表情候选 |
 | 设置 | 中文设置窗口，常用选项都能直接改，候选窗口上的齿轮按钮可以打开它 |
-| 数据 | 把设置、学过的词和短语备份成一个 ZIP 文件，并从中恢复。备份文件没有加密 |
 | 运行维护 | 单文件安装包、支持 32 位和 64 位应用程序、手动检查更新、任务栏图标显示“双”“拼”“英”、托盘程序、后台意外退出或卡住时自动重启 |
 
 ## 接下来
@@ -106,22 +104,20 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 - **Third-party dictionaries, ready to use.** Download Rime Ice, Rime Frost, Wanxiang, Chinese Wikipedia and others from the settings app, or import **Sogou dictionaries** (`.scel` files) directly, without converting files or editing configuration. Each one can be enabled, disabled or removed separately, and downloaded ones can be updated.
 - **Filtering characters that sound the same.** When many characters share a reading, press the filter key and type a few code letters to narrow the list. Choose **MoQi auxiliary codes** (by character shape) or **strokes**, or turn it off.
 - **Default language per application.** Terminals start in English from the beginning and other applications in Chinese. Change each one in Settings or the tray menu.
-- **Learned words you can see and edit.** Search them by characters or pinyin, add words, correct readings, delete several and export the list. Back them up and restore them together with settings and phrases.
+- **Learned words you can see and edit.** Search them by characters or pinyin, add words, correct readings, delete several and export the list. Back them up together with settings and phrases to one ZIP file (not encrypted) and restore them.
 - **Your data stays on your PC.** Open source, with no ads, account or cloud input. Installation and typing need no network connection. Only downloading a dictionary or checking for updates yourself does.
 
-## Available now
+## Other features
 
 | Area | Features |
 |---|---|
-| Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English, Traditional Chinese output from Settings or the tray |
-| Mixed input | English word candidates, mixed Chinese–English candidates, optional automatic spacing |
+| Typing | Full Pinyin, several Shuangpin schemes, fuzzy Pinyin, typo correction, prediction, left Shift to switch between Chinese and English, English word candidates, optional automatic spacing between Chinese and English, Traditional Chinese output from Settings or the tray |
 | Punctuation | Custom punctuation mapping, half-width punctuation after numbers, paired brackets and quotation marks in some applications |
-| Rare characters and selection | Input by character parts or by strokes (starting with `h`), picking one character from a word, optional stroke or MoQi auxiliary-code filtering |
+| Rare characters and selection | Input by character parts or by strokes (starting with `h`), picking one character from a word |
 | Candidate window | Vertical, horizontal and auto-scroll layouts (auto-scroll starts as one row and expands when you page), font, size and candidates per page, mouse selection, full text for long candidates, system dark mode and accent colour, colour emoji |
-| Dictionaries | Download (with pause and resume), update and remove third-party dictionaries, view their sources and licences, import your own `.dict`, `.txt` or Sogou `.scel` files, learning, forget a word, manage learned words |
+| Dictionaries | Import your own `.dict` or `.txt` files, pause and resume downloads, view sources and licences, learning, forget a word |
 | Phrases and symbols | Custom phrases, quick phrases, symbol and emoji candidates |
 | Settings | A settings app in Chinese for the common options, also opened by the gear button on the candidate window |
-| Data | Back up settings, learned words and phrases to one ZIP file and restore them. The file is not encrypted |
 | Maintenance | Single-file installer, support for 32-bit and 64-bit applications, manual update check, a taskbar icon that shows 双 (Shuangpin), 拼 (Pinyin) or 英 (English), tray app, automatic restart when the background process exits unexpectedly or hangs |
 
 ## Next
