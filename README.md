@@ -32,9 +32,7 @@
 
 ## 接下来
 
-- **每个软件更多自己的默认设置**：例如标点和输入方式。
-
-顺序和最新进度以[路线图](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next)为准。
+计划和最新进度见[路线图](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next)。
 
 ## 暂不支持
 
@@ -122,9 +120,7 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 
 ## Next
 
-- **More defaults per application.** For example punctuation and input method.
-
-The [roadmap](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next) has the order and latest status.
+See the [roadmap](https://github.com/choicky/fusion-controller/blob/main/docs/ROADMAP.md#current-next) for plans and the latest status.
 
 ## Not supported yet
 
