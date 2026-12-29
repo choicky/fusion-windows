@@ -11,8 +11,8 @@
 ## 特色
 
 - **拼音和英文连着打**：不用切换到英文，一整句里可以夹着英文。例如全拼输入 `woxiangmaiiphone`，候选里就有“我想买iPhone”。
-- **第三方词库下载即用**：在设置里就能下载雾凇、白霜、万象、中文维基等词库，不用自己找文件和改配置。每个词库都能单独启用、停用、更新或删除。
-- **墨奇辅助码筛选**：同音字太多时，按筛选键再输入一两位墨奇码，就能缩小候选范围。也可以改用笔画筛选，或者关闭。
+- **第三方词库直接用**：在设置里就能下载雾凇、白霜、万象、中文维基等词库，也能直接导入**搜狗词库**（`.scel` 文件），不用自己转换格式或改配置。每个词库都能单独启用、停用或删除，下载的词库还能更新。
+- **同音字筛选**：同音字太多时，按一下筛选键，再补一两个码，就能缩小候选范围。有两种方式可选：**墨奇辅助码筛选**（按字形）和**笔画筛选**，也可以关闭。
 - **每个软件有自己的默认中英文**：终端一开始就默认英文，其他软件默认中文，可以在设置或托盘菜单里逐个修改。
 - **学过的词看得见、改得了**：按汉字或拼音查找输入法学过的词，可以添加、改拼音、批量删除和导出，还能连同设置和短语一起备份、恢复。
 - **数据留在自己电脑上**：开源，没有广告，不用注册账号，也没有云端输入。安装和打字都不需要联网，只有自己下载词库或检查更新时才会用到网络。
@@ -103,8 +103,8 @@ This is a personal project and is not affiliated with the Fcitx project. For And
 ## Highlights
 
 - **Pinyin and English in one go.** A sentence can contain English without switching modes. In full Pinyin, `woxiangmaiiphone` offers 我想买iPhone as a candidate.
-- **Third-party dictionaries, ready to use.** Download Rime Ice, Rime Frost, Wanxiang, Chinese Wikipedia and others from the settings app, without looking for files or editing configuration. Each one can be enabled, disabled, updated or removed separately.
-- **MoQi auxiliary-code filtering.** When many characters share a reading, press the filter key and type one or two MoQi code letters to narrow the list. You can use stroke filtering instead or turn it off.
+- **Third-party dictionaries, ready to use.** Download Rime Ice, Rime Frost, Wanxiang, Chinese Wikipedia and others from the settings app, or import **Sogou dictionaries** (`.scel` files) directly, without converting files or editing configuration. Each one can be enabled, disabled or removed separately, and downloaded ones can be updated.
+- **Filtering characters that sound the same.** When many characters share a reading, press the filter key and add a code letter or two to narrow the list. Choose **MoQi auxiliary codes** (by character shape) or **strokes**, or turn it off.
 - **Default language per application.** Terminals start in English from the beginning and other applications in Chinese. Change each one in Settings or the tray menu.
 - **Learned words you can see and edit.** Search them by characters or pinyin, add words, correct readings, delete several and export the list. Back them up and restore them together with settings and phrases.
 - **Your data stays on your PC.** Open source, with no ads, account or cloud input. Installation and typing need no network connection. Only downloading a dictionary or checking for updates yourself does.
