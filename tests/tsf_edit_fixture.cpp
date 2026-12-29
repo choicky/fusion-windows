@@ -470,6 +470,153 @@ void pair_edits() {
   }
 }
 
+void arrow_echoes() {
+  using Shape = EditFixture::Callbacks;
+  static unsigned left, right;
+  for (auto shape : {Shape::Test, Shape::Key, Shape::Both, Shape::RepeatedTest}) {
+    for (bool marked : {false, true}) {
+      EditFixture f;
+      auto &s = f.context.store;
+      f.entry->semantic.fixture_motion_client();
+      f.service.fixture_conditions = {true,
+                                      true,
+                                      true,
+                                      true,
+                                      false,
+                                      reinterpret_cast<HWND>(f.entry),
+                                      reinterpret_cast<HWND>(&f)};
+      left = right = 0;
+      f.service.fixture_send = [](INPUT *events, UINT count) {
+        require(count == 2, "whole arrow");
+        if (events->ki.wVk == VK_LEFT)
+          ++left;
+        else if (events->ki.wVk == VK_RIGHT)
+          ++right;
+        return count;
+      };
+      auto commit = [&](const char *text, bool opening, const char *mark) {
+        auto &core = f.entry->semantic.core();
+        auto key = core.own(Kind::Effect, true);
+        require(key && core.propose_effect(*key, 0) == Result::Accepted, "nested effect");
+        BackendOperation op{BackendOperation::Type::CommitText, text};
+        op.pair_left = opening;
+        op.pass_over = mark;
+        SemanticDecision d;
+        d.frontend.push_back({op, *key});
+        f.service.fixture_enqueue(*f.entry, d);
+        f.service.apply_frontend(*f.entry, 1);
+        f.service.fixture_pump();
+      };
+      commit("（）", true, "");
+      require(left == 1, "outer Left");
+      f.echo_arrow(VK_LEFT, shape, marked);
+      require(f.service.fixture_open().next(L'）'), "own Left keeps outer pair");
+      s.selection_start = --s.caret;
+      commit("“”", true, "”");
+      require(left == 2, "inner Left");
+      f.echo_arrow(VK_LEFT, shape, marked);
+      s.selection_start = --s.caret;
+      commit("abc", false, "");
+      commit("“”", true, "”");
+      require(right == 1, "inner Right");
+      f.echo_arrow(VK_RIGHT, shape, marked);
+      require(f.service.fixture_open().next(L'）'), "own Right keeps outer pair");
+      s.selection_start = ++s.caret;
+      commit("）", false, "）");
+      require(right == 2 && left == 2 && s.writes == 3 && s.text == L"prefix（“abc”）" &&
+                  !f.service.fixture_open().active(),
+              "one Right per pair and no extra mark");
+      f.echo_arrow(VK_RIGHT, shape, marked);
+    }
+  }
+}
+
+void arrow_boundaries() {
+  using Motion = tsf::PairMotion;
+  using Result = Motion::Result;
+  enum Case {
+    None,
+    Refused,
+    Waiting,
+    Repaired,
+    Released,
+    Other,
+    Focus,
+    Context,
+    Timeout,
+    Replaced,
+    Repeat,
+    Keypad,
+    Earlier
+  };
+  constexpr LPARAM extended = 1L << 24;
+  for (auto scenario : {None, Refused, Waiting, Repaired, Released, Other, Focus, Context, Timeout,
+                        Replaced, Repeat, Keypad, Earlier}) {
+    EditFixture f;
+    f.entry->semantic.fixture_motion_client();
+    auto &motion = f.service.fixture_pair_motion();
+    auto &facts = f.service.fixture_conditions;
+    auto origin = motion.begin();
+    origin.focus = reinterpret_cast<HWND>(f.entry);
+    origin.foreground = reinterpret_cast<HWND>(&f);
+    facts = {true, true, true, true, false, origin.focus, origin.foreground};
+    const Key key{f.entry->semantic.core().binding(), 1};
+    if (scenario == Earlier) {
+      f.stamp_message();
+      // The message is already out of the queue when the send occurs.
+      while (GetTickCount() == static_cast<DWORD>(GetMessageTime()))
+        Sleep(1);
+    }
+    if (scenario != None) {
+      const auto now = GetTickCount64() - (scenario == Timeout ? Motion::limit_ms : 0);
+      motion.watch({origin, f.entry, f.entry->generation, key, L'）'});
+      require(motion.settle(f.entry, f.entry->generation, key, true, now), "ready to send");
+      const auto result =
+          motion.pump([&] { return now; }, [&](const auto &) { return facts; },
+                      [&](INPUT *, UINT count) {
+                        require(scenario != Waiting, "pending input prevents send");
+                        return scenario == Refused ? 0u : scenario == Repaired ? 1u : count;
+                      },
+                      [&] { return scenario == Waiting; });
+      require(result == (scenario == Waiting    ? Result::Input
+                         : scenario == Refused  ? Result::Failed
+                         : scenario == Repaired ? Result::Released
+                                                : Result::Sent),
+              "expected send result");
+    }
+    if (scenario != Earlier)
+      f.stamp_message();
+    const auto previous = SetMessageExtraInfo(0);
+    auto &pairs = f.service.fixture_open();
+    auto track = [&] {
+      pairs.push(f.entry, f.entry->generation, key.binding, facts.focus, facts.foreground, L'）');
+    };
+    track();
+    if (scenario == Released || scenario == Repaired) {
+      f.echo_arrow(VK_LEFT, EditFixture::Callbacks::RepeatedTest);
+      require(pairs.active(), "accepted press and its release preserve tracking");
+    } else if (scenario == Other) {
+      f.claim(VK_SPACE);
+      require(pairs.active(), "text preserves the pair but expires the arrow");
+    } else if (scenario == Focus) {
+      f.service.OnSetFocus(FALSE);
+      f.service.OnSetFocus(TRUE);
+      track();
+    } else if (scenario == Context) {
+      ++f.entry->generation;
+      track();
+    } else if (scenario == Replaced) {
+      motion.begin();
+    }
+    BOOL eaten = FALSE;
+    const LPARAM flags = scenario == Keypad ? 0 : extended | (scenario == Repeat ? 1L << 30 : 0);
+    require(f.service.OnTestKeyDown(&f.context, VK_LEFT, flags, &eaten) == S_OK && !eaten &&
+                !pairs.active(),
+            "user Left ends tracking");
+    SetMessageExtraInfo(previous);
+  }
+}
+
 void native_inside_pair() {
   for (const auto key : {VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_HOME, VK_END, VK_RETURN, VK_ESCAPE,
                          VK_TAB, VK_DELETE, VK_INSERT, VK_CONTROL, VK_MENU, VK_F2}) {
@@ -812,6 +959,8 @@ void candidate_close() {
 void paired_commit() {
   candidate_close();
   native_inside_pair();
+  arrow_echoes();
+  arrow_boundaries();
   pass_motion();
   reported_end("）", "）", L"）");
   reported_end("“”", "”", L"“”");

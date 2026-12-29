@@ -931,7 +931,12 @@ with a caret. Settings API remains 7.
   The effect and reset still settle separately in FIFO order.
 - A marked down/up batch is sent once. Zero accepted events leaves the text path in
   charge. One accepted event gets a single release-only repair, even if that repair
-  fails. No press is repeated. PAIR_MOTION reports only the outcome and skip reason.
+  fails. No press is repeated. If the application drops the marker, the TIP also
+  recognizes the first non-repeated extended press of the accepted arrow in the
+  same context and focus. Tests and dispatch of that press and its release pass
+  through without ending the pair. Release, another press, a focus or context
+  change, a new motion or 1000 ms ends the expectation. A marker remains valid
+  independently. PAIR_MOTION reports only the outcome and skip reason.
   With diagnostics enabled, PAIR_CHECK records the first check once per close
   (match, end, other, selection or unknown).
 

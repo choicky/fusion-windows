@@ -463,6 +463,33 @@ struct EditFixture {
     }
     return *key;
   }
+  enum class Callbacks { Test, Key, Both, RepeatedTest };
+  static void stamp_message() {
+    // Give the callbacks a real message time without sending input.
+    MSG message{};
+    constexpr UINT stamp = WM_APP + 71;
+    require(PostThreadMessageW(GetCurrentThreadId(), stamp, 0, 0) &&
+                PeekMessageW(&message, reinterpret_cast<HWND>(-1), stamp, stamp, PM_REMOVE),
+            "private message timestamp");
+  }
+  void echo_arrow(WPARAM key, Callbacks shape, bool marked = false) {
+    stamp_message();
+    const auto previous = SetMessageExtraInfo(marked ? PairMotion::marker : 0);
+    for (bool up : {false, true}) {
+      const LPARAM flags = (1L << 24) | (up ? static_cast<LPARAM>(0xc0000000u) : 0);
+      BOOL eaten = TRUE;
+      auto test = up ? &TextService::OnTestKeyUp : &TextService::OnTestKeyDown;
+      auto dispatch = up ? &TextService::OnKeyUp : &TextService::OnKeyDown;
+      if (shape != Callbacks::Key)
+        require((service.*test)(&context, key, flags, &eaten) == S_OK && !eaten, "echo T passes");
+      if (shape == Callbacks::RepeatedTest)
+        require((service.*test)(&context, key, flags, &eaten) == S_OK && !eaten, "echo T repeats");
+      if (shape != Callbacks::Test)
+        require((service.*dispatch)(&context, key, flags, &eaten) == S_OK && !eaten,
+                "echo K passes");
+    }
+    SetMessageExtraInfo(previous);
+  }
   void start_old_preedit() {
     queue(Kind::State, "old");
     require(service.apply_frontend(*entry, 1) == 1 && context.store.text == L"prefixold",

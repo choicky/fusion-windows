@@ -131,9 +131,43 @@ public:
   template <class Down> static bool modifiers_held(Down down) {
     return down(VK_SHIFT) || down(VK_CONTROL) || down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN);
   }
-  static bool own(WPARAM key, LPARAM flags) {
-    return (key == VK_LEFT || key == VK_RIGHT) && (flags & (1L << 24)) &&
-           static_cast<ULONG_PTR>(GetMessageExtraInfo()) == marker;
+
+  // Some applications strip dwExtraInfo. Recognize only the first extended
+  // press after an accepted send, including repeated tests of that message.
+  template <class SameContext>
+  bool own(WPARAM key, LPARAM flags, bool release, SameContext same_context) {
+    const bool arrow = (key == VK_LEFT || key == VK_RIGHT) && (flags & (1L << 24));
+    const bool marked = arrow && static_cast<ULONG_PTR>(GetMessageExtraInfo()) == marker;
+    if (!expected_)
+      return marked;
+    auto &echo = *expected_;
+    if (GetTickCount64() - echo.sent >= limit_ms || !same_context(echo.target)) {
+      expected_.reset();
+      return marked;
+    }
+    const WPARAM expected_key = echo.target.right ? VK_RIGHT : VK_LEFT;
+    if (!arrow || key != expected_key) {
+      if (!release || key == expected_key)
+        expected_.reset();
+      return marked;
+    }
+    // GetMessageTime wraps at 32 bits. Subtract in the same width.
+    // A message removed from the queue before SendInput is not our press.
+    const auto time = static_cast<DWORD>(GetMessageTime());
+    if (time - static_cast<DWORD>(echo.sent) >= limit_ms ||
+        (!release && ((flags & (1L << 30)) || echo.up || (echo.down && *echo.down != time))) ||
+        (release && !echo.down)) {
+      expected_.reset();
+      return marked;
+    }
+    // Retain only the answer for duplicate callbacks of this release.
+    if (release) {
+      if (!echo.up)
+        echo.up = time;
+      return marked || *echo.up == time;
+    }
+    echo.down = time;
+    return true;
   }
 
   enum class Result {
@@ -167,6 +201,7 @@ public:
   void cancel(Result reason = Result::Cancelled) {
     const bool pending = target_.has_value();
     ++epoch_;
+    expected_.reset();
     target_.reset();
     armed_at_.reset();
     if (pending)
@@ -177,6 +212,7 @@ public:
     return {epoch_, GetFocus(), GetForegroundWindow()};
   }
   void watch(Target target) {
+    expected_.reset();
     if (target.origin.epoch != epoch_)
       finish(Result::Cancelled);
     else if (!target.origin.focus)
@@ -262,7 +298,10 @@ public:
     }
     if (waiting())
       return finish(Result::Input);
+    const auto sent = clock();
     const auto count = send(events, 2);
+    if (count && current(target.origin))
+      expected_ = Expected{target, sent, {}, {}};
     if (count == 1)
       return finish(send(events + 1, 1) == 1 ? Result::Released : Result::ReleaseFailed);
     return finish(count == 2 ? Result::Sent : Result::Failed);
@@ -275,6 +314,13 @@ private:
     return result;
   }
 
+  struct Expected {
+    Target target;
+    ULONGLONG sent;
+    std::optional<DWORD> down;
+    std::optional<DWORD> up;
+  };
+  std::optional<Expected> expected_;
   Report report_;
   std::uint64_t epoch_ = 1;
   std::optional<Target> target_;

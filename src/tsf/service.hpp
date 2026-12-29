@@ -331,6 +331,7 @@ private:
   OpenPairs open_pairs_;
   std::optional<PairMotion::Target> fresh_candidate_;
   bool pair_backspace(ContextEntry &entry, bool execute);
+  bool own_arrow(ITfContext *context, WPARAM key, LPARAM flags, bool release);
   void interrupt_motion(bool focus);
   void check_open_pairs(ContextEntry &entry, Binding binding);
   void observe_application_key(ContextEntry &entry, const KeyAction &action);

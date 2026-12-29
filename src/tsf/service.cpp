@@ -1158,7 +1158,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *pic, WPARAM wparam, LPARAM l
   if (pfEaten == nullptr)
     return E_INVALIDARG;
   *pfEaten = FALSE;
-  if (PairMotion::own(wparam, lparam))
+  if (own_arrow(pic, wparam, lparam, false))
     return S_OK;
   const Press press{wparam, lparam, GetMessageTime()};
   interrupt_motion(false);
@@ -1253,7 +1253,7 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lpa
     return E_INVALIDARG;
   }
   *pfEaten = FALSE;
-  if (PairMotion::own(wparam, lparam))
+  if (own_arrow(pic, wparam, lparam, true))
     return S_OK;
   if (counted_ && counted_->key == wparam)
     counted_.reset();
@@ -1295,7 +1295,7 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *pic, WPARAM wparam, LPARAM lparam,
     return E_INVALIDARG;
   }
   *pfEaten = FALSE;
-  if (PairMotion::own(wparam, lparam))
+  if (own_arrow(pic, wparam, lparam, true))
     return S_OK;
   if (pic == nullptr) {
     return S_OK;
@@ -1409,7 +1409,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *pic, WPARAM wparam, LPARAM lpara
     return E_INVALIDARG;
   }
   *pfEaten = FALSE;
-  if (PairMotion::own(wparam, lparam))
+  if (own_arrow(pic, wparam, lparam, false))
     return S_OK;
   const Press press{wparam, lparam, GetMessageTime()};
   interrupt_motion(false);
@@ -2905,6 +2905,21 @@ bool TextService::waiting_for_right(const ContextEntry &entry) const {
   return pair_motion_.waiting_right() && target->entry == &entry &&
          target->generation == entry.generation && !entry.semantic.pending().empty() &&
          entry.semantic.pending().front().key == target->key;
+}
+
+bool TextService::own_arrow(ITfContext *context, WPARAM key, LPARAM flags, bool release) {
+  return pair_motion_.own(key, flags, release, [&](const PairMotion::Target &target) {
+    auto *entry = find_entry_alive(target.entry, target.generation);
+    if (!entry || entry->context != context ||
+        entry->semantic.core().binding() != target.key.binding)
+      return false;
+#ifdef FUSION_TSF_COM_FIXTURE
+    return fixture_conditions.focus == target.origin.focus &&
+           fixture_conditions.foreground == target.origin.foreground;
+#else
+    return GetFocus() == target.origin.focus && GetForegroundWindow() == target.origin.foreground;
+#endif
+  });
 }
 
 void TextService::interrupt_motion(bool focus) {

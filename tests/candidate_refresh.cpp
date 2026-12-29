@@ -211,6 +211,10 @@ void pair_typing() {
     require(f.claim('A') && f.press('A'), "admitted opening");
     f.service.fixture_pump();
     require(left == 1 && f.service.fixture_open().active(), "open before typing");
+    if (report_end) {
+      f.echo_arrow(VK_LEFT, EditFixture::Callbacks::Test);
+      require(f.service.fixture_open().active(), "unmarked Left keeps pair before typing");
+    }
     const wchar_t closing = std::string_view(close) == "）"  ? L'）'
                             : std::string_view(close) == "”" ? L'”'
                                                              : L'’';
@@ -285,6 +289,8 @@ void pair_typing() {
     require(left == 1 && right == 1 && store.writes == writes && store.text.back() == closing &&
                 !f.service.fixture_open().active(),
             "one Right and no duplicate after typing");
+    if (report_end)
+      f.echo_arrow(VK_RIGHT, EditFixture::Callbacks::Test);
   };
   for (auto key : {VK_RETURN, VK_TAB, VK_ESCAPE, VK_DELETE, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN,
                    VK_PRIOR, VK_NEXT, VK_HOME, VK_END}) {
